@@ -32,6 +32,7 @@ import { AdminFinanceController } from './admin-finance.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { EmailModule } from '../email/email.module';
 import { MONEY_REDRIVE_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB } from './payouts';
+import { ERASED_BALANCE_FORFEIT_JOB } from './erased-balance';
 import { assertReceiptFont } from './receipts';
 import { QueueService } from '../queue/queue.service';
 import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
@@ -104,6 +105,8 @@ export class PaymentsModule implements OnModuleInit {
       await this.queue.schedule('payouts', MONEY_REDRIVE_JOB, {}, { pattern: '*/10 * * * *' });
       // The daily reconciliation of yesterday (UTC) against the provider: alerts, never corrects.
       await this.queue.schedule('payouts', RECONCILE_JOB, {}, { pattern: '0 5 * * *' });
+      // MR-6 × F-14: an erased account's unpaid balance goes to the platform once the hold after its erasure is over.
+      await this.queue.schedule('payouts', ERASED_BALANCE_FORFEIT_JOB, {}, { pattern: '30 5 * * *' });
       if (this.provider.simulated) await this.queue.schedule('stripe-events', SUBSCRIPTION_RENEWAL_JOB, {}, { pattern: '*/5 * * * *' });
     } catch {
       // Non-fatal, like the other crons: Redis may be unavailable at boot; the lazy renewal on the

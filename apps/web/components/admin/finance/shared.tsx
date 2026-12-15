@@ -4,7 +4,8 @@
 // statuses are text in the MR-7 pill classes; every money action goes through ONE confirmation dialog that restates
 // the amount and the target, asks for the motif and carries a fresh idempotency key per opening (a retried click
 // replays the first answer server-side, never a second refund).
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import Link from 'next/link';
 import {
   FINANCE_REASON_MAX,
   FINANCE_TIMELINE_LABEL,
@@ -17,6 +18,16 @@ import { apiErrorMessage } from '../../../lib/apiError';
 import { useModalDialog } from '../../../lib/useModalDialog';
 import Parts from '../../Parts';
 import '../../revenus/revenus.css';
+
+/** A person in a finance row: a link to their financial summary, or plain text for an erased account (F-14: it has none). */
+export function PersonLink({ id, name, deleted, style }: { id: string; name: string; deleted?: boolean; style?: CSSProperties }) {
+  if (deleted) return <span style={style}>{name}</span>;
+  return (
+    <Link href={`/admin/finances/utilisateurs/${id}`} style={style}>
+      {name}
+    </Link>
+  );
+}
 
 /** « 12,50 € », « -3,00 € »: always the cents, always the currency. */
 export const euros = (cents: number) => `${(cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;

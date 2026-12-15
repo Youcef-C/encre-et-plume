@@ -1,12 +1,14 @@
 import { NotificationsFanoutProcessor } from './notifications-fanout.processor';
 import { PUBLIC_CONTENT } from '../../moderation/visibility';
 
+const live = (id: string, participantId: string) => ({ id, participantId, participant: { deletedAt: null }, work: null });
+
 describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
   const setup = (resultsPublishedAt: Date | null, resultsAnnouncedAt: Date | null = null) => {
     const prisma = {
       contest: { findUnique: jest.fn().mockResolvedValue({ title: 'Prix', resultsPublishedAt, resultsAnnouncedAt }), updateMany: jest.fn() },
       notification: { findFirst: jest.fn().mockResolvedValue(null) },
-      contestEntry: { findMany: jest.fn().mockResolvedValue([{ id: 'e1', participantId: 'p1' }, { id: 'e2', participantId: 'p2' }]) },
+      contestEntry: { findMany: jest.fn().mockResolvedValue([live('e1', 'p1'), live('e2', 'p2')]) },
     };
     const queues = { enqueue: jest.fn() };
     const notifications = { create: jest.fn() };
@@ -38,6 +40,24 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
     ]);
     expect(queues.enqueue.mock.calls[0][2].message).toContain('clôturé');
     expect(prisma.contest.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', closedAnnouncedAt: null }, data: { closedAnnouncedAt: expect.any(Date) } });
+  });
+
+  it("owner 2026-12-15: a kept entry of an erased participant is announced to its work's live co-authors instead, each told once", async () => {
+    const { p, prisma, queues } = setup(new Date());
+    const gone = { participant: { deletedAt: new Date() } };
+    prisma.contestEntry.findMany.mockResolvedValue([
+      live('e1', 'p1'),
+      { id: 'e2', participantId: 'x1', ...gone, work: { creators: [{ accountId: 'co1' }, { accountId: 'p1' }] } }, // p1 also enters on their own
+      { id: 'e3', participantId: 'x2', ...gone, work: null }, // an erased artist's illustration: nobody left to tell
+    ]);
+    await p.process({ contestId: 'c1' }, { name: 'contest-results' } as never);
+    // Every accepted entry, the erased participants' included; the audience is the live current co-authors.
+    expect(prisma.contestEntry.findMany.mock.calls[0][0].where).toEqual({ contestId: 'c1', accepted: true });
+    expect(prisma.contestEntry.findMany.mock.calls[0][0].select.work.select.creators.where).toEqual({ retiredAt: null, account: { deletedAt: null } });
+    expect(queues.enqueue.mock.calls.map((c) => [c[2].recipientId, c[3].idempotencyKey])).toEqual([
+      ['p1', 'contest-results-e1-first'],
+      ['co1', 'contest-results-e2-co1-first'],
+    ]);
   });
 
   it('does nothing once announced', async () => {

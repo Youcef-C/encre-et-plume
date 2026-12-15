@@ -1,8 +1,9 @@
 'use client';
 
 // PUB-7: contest page. Rules and prizes, the « Participer » form (a published work or illustration),
-// the public entries with the vote toggle, and, on my own entry, the feedback the jury released.
-// Server-enforced: the deadline, one entry per account, no vote on your own entry.
+// the public entries with the vote toggle, and, on my own entry, the feedback the jury released and its
+// withdrawal (AD-9, owner 2026-12-15: until the results are out, two steps like every destructive move).
+// Server-enforced: the deadline, one entry per account, no vote on your own entry, who may withdraw.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { ContestDetail, ContestEntriesResponse, ContestEntryItem, ContestEntryFeedback } from '@encre-et-plume/shared';
@@ -126,12 +127,27 @@ function Feedback({ contestId, entryId }: { contestId: string; entryId: string }
   );
 }
 
-function Entry({ entry, contest, notify }: { entry: ContestEntryItem; contest: ContestDetail; notify: (m: string) => void }) {
+function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryItem; contest: ContestDetail; notify: (m: string) => void; onWithdrawn: () => void }) {
   const { account } = useSession();
   const gate = useAuthGate(account);
   const [vote, setVote] = useState({ votes: entry.votes, hasVoted: entry.hasVoted });
   const [busy, setBusy] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  async function withdraw() {
+    setBusy(true);
+    try {
+      await api.withdrawContestEntry(contest.id, entry.id);
+      notify('Participation retirée.');
+      onWithdrawn();
+    } catch (err) {
+      notify(errMsg(err, 'Impossible de retirer la participation.'));
+      setConfirming(false);
+    } finally {
+      setBusy(false);
+    }
+  }
   const votable = contest.publicVoting && contest.status === 'active' && !contest.resultsPublished && !entry.isOwn;
   const winner = contest.resultsPublished && entry.rank !== null && entry.rank <= 3;
 
@@ -161,7 +177,7 @@ function Entry({ entry, contest, notify }: { entry: ContestEntryItem; contest: C
         {contest.resultsPublished && entry.rank !== null && <span style={{ fontFamily: 'var(--font-display)', fontSize: 20, textTransform: 'uppercase' }}>{rankLabel(entry.rank)}</span>}
         <Link href={s.href} className="ep-contest-link" style={{ fontWeight: 700, fontSize: 14 }}>{s.title}</Link>
         <div style={{ fontSize: 13 }}>
-          <Link href={`/${entry.participant.slug}`} className="ep-contest-link">{entry.participant.name}</Link>
+          {entry.participant.slug ? <Link href={`/${entry.participant.slug}`} className="ep-contest-link">{entry.participant.name}</Link> : entry.participant.name}
         </div>
         <div style={{ fontSize: 12 }}>
           <Parts items={[`${s.likes} ${s.likes > 1 ? 'mentions j’aime' : 'mention j’aime'}`, ...(vote.votes !== null ? [`${vote.votes} ${vote.votes > 1 ? 'votes' : 'vote'}`] : [])]} />
@@ -188,12 +204,28 @@ function Entry({ entry, contest, notify }: { entry: ContestEntryItem; contest: C
             {showFeedback && <Feedback contestId={contest.id} entryId={entry.id} />}
           </>
         )}
+        {entry.canWithdraw &&
+          (confirming ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>La participation, ses votes et les retours du jury seront supprimés.</span>
+              <button type="button" className="ep-btn-danger" disabled={busy} aria-busy={busy || undefined} onClick={() => void withdraw()} style={{ minHeight: 44 }}>
+                Confirmer le retrait
+              </button>
+              <button type="button" className="ep-btn-secondary" disabled={busy} onClick={() => setConfirming(false)} style={{ minHeight: 44 }}>
+                Annuler
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation, ${s.title}`} onClick={() => setConfirming(true)} style={{ minHeight: 44 }}>
+              Retirer la participation
+            </button>
+          ))}
       </div>
     </li>
   );
 }
 
-function Entries({ contest, version, notify }: { contest: ContestDetail; version: number; notify: (m: string) => void }) {
+function Entries({ contest, version, notify, onWithdrawn }: { contest: ContestDetail; version: number; notify: (m: string) => void; onWithdrawn: () => void }) {
   const first = useFetchState(() => api.getContestEntries(contest.id), [contest.id, version]);
   const [more, setMore] = useState<ContestEntriesResponse | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -233,7 +265,7 @@ function Entries({ contest, version, notify }: { contest: ContestDetail; version
     <>
       <ul className="ep-contest-entries" aria-label="Participations">
         {items.map((e) => (
-          <Entry key={e.id} entry={e} contest={contest} notify={notify} />
+          <Entry key={e.id} entry={e} contest={contest} notify={notify} onWithdrawn={onWithdrawn} />
         ))}
       </ul>
       {nextCursor && (
@@ -295,7 +327,7 @@ export default function ContestClient({ id }: { id: string }) {
             </section>
           )}
           <h2 style={{ ...label, margin: '28px 0 12px' }}>Participations</h2>
-          <Entries contest={c} version={version} notify={notify} />
+          <Entries contest={c} version={version} notify={notify} onWithdrawn={() => setVersion((v) => v + 1)} />
         </div>
         <aside className="ep-card" aria-label="Participer" style={{ overflow: 'hidden' }}>
           <div style={{ background: 'var(--bar)', color: 'var(--bar-text)', padding: 18 }}>

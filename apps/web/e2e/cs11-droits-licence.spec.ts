@@ -134,3 +134,25 @@ test.describe('CS-11 Droits & licence, e2e-cs11-droits (A leader, B member)', ()
     expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 });
+
+test('CS11-E8 (owner 2026-12-15): an erased co-author is listed as a part owner, never asked (the rights read is mocked)', async ({ page }) => {
+  await login(page, A_EMAIL);
+  await page.route(`${API}/projects/${SLUG}/rights`, (route) =>
+    route.request().method() !== 'GET'
+      ? route.fallback()
+      : route.fulfill({
+          json: {
+            agreement: { version: 1, ownershipModel: 'equal', soleOwner: null, clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, notes: null, updatedAt: '2026-12-01T10:00:00.000Z', updatedBy: 'A' },
+            members: [
+              { accountId: 'a', name: 'A', avatar: null, acceptedAt: '2026-12-02T10:00:00.000Z', former: false, required: true },
+              { accountId: 'gone', name: 'Utilisateur supprimé', avatar: null, acceptedAt: null, former: true, required: false, erased: true },
+            ],
+            solo: true,
+            complete: true,
+            viewer: { canEdit: true, accepted: true, former: false },
+          },
+        }),
+  );
+  await page.goto(RIGHTS);
+  await expect(consentRow(page, 'Utilisateur supprimé')).toContainText("Compte supprimé : sa part reste inscrite, son accord n'est pas demandé");
+});

@@ -4,11 +4,10 @@
 // correction is a new entry). A new one starts from the person: the search leads to their financial summary, where
 // « Ajuster le solde » asks for the signed amount and the motif.
 import { useState } from 'react';
-import Link from 'next/link';
 import { getBalanceAdjustments } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
 import { PersonSearch } from '../ActionLogAdmin';
-import { ListState, Pager, euros, fmtTime } from './shared';
+import { ListState, Pager, PersonLink, euros, fmtTime } from './shared';
 import { Section } from './TransactionsView';
 
 export const signed = (cents: number) => (cents > 0 ? `+${euros(cents)}` : euros(cents));
@@ -52,7 +51,7 @@ export default function AdjustmentsView() {
                       {fmtTime(a.createdAt)}
                     </td>
                     <td role="cell" data-label="Personne" className="ep-rev-td-name">
-                      <Link href={`/admin/finances/utilisateurs/${a.creator.id}`}>{a.creator.displayName}</Link>
+                      <PersonLink id={a.creator.id} name={a.creator.displayName} deleted={a.creator.deleted} />
                     </td>
                     <td role="cell" data-label="Montant" className="ep-rev-td-mine" style={{ whiteSpace: 'nowrap' }}>
                       {signed(a.amountCents)}

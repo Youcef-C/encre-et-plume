@@ -17,6 +17,7 @@ vi.mock('next/link', () => ({
 vi.mock('../components/studio/StudioProject', () => ({ useStudioProject: () => ({ slug: 'lames-de-brume' }) }));
 vi.mock('../lib/api', () => ({
   getGroupMembers: vi.fn(),
+  updateGroupMember: vi.fn(),
   updateRevenueSplit: vi.fn(),
   answerGroupProposal: vi.fn(),
   withdrawGroupProposal: vi.fn(),
@@ -227,6 +228,76 @@ describe('5D — members × part', () => {
     expect(screen.queryByRole('button', { name: /^Modifier/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).toBeNull();
     expect(screen.queryByRole('spinbutton')).toBeNull();
+  });
+});
+
+// Owner decision 2026-12-15 (Q2): the group's managers grant or revoke « Fusion » per member; leadership always holds it.
+describe('5D — the « Fusion » right', () => {
+  const lea: GroupMemberDto = { ...yuki, id: 'wc-lea', accountId: 'acc-lea', name: 'Léa Bonnet', slug: 'lea', sharePct: 0, permissions: ['ecriture', 'fusion'], effectivePermissions: ['ecriture', 'fusion'] };
+  const co: GroupMemberDto = { ...yuki, id: 'wc-co', accountId: 'acc-co', name: 'Inès Roche', slug: 'ines', groupRole: 'coleader', sharePct: 0, effectivePermissions: ['ecriture', 'corrections', 'fusion'] };
+  const card = async () => screen.findByRole('region', { name: 'Droit « Fusion »' });
+
+  it('a leader grants it to a member: the toggle sends the member’s rights with « Fusion »', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ members: [owner, yuki, lea, co] }));
+    vi.mocked(api.updateGroupMember).mockResolvedValue(group({ members: [owner, { ...yuki, permissions: ['ecriture', 'corrections', 'fusion'], effectivePermissions: ['ecriture', 'corrections', 'fusion'] }, lea, co] }));
+    renderPage();
+    const box = within(await card()).getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' });
+    expect(box).not.toBeChecked();
+    expect(box).toBeEnabled();
+    await userEvent.click(box);
+    expect(api.updateGroupMember).toHaveBeenCalledWith('wc-yuki', { permissions: ['ecriture', 'corrections', 'fusion'] });
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Droit « Fusion »' })).getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' })).toBeChecked());
+  });
+
+  it('a leader revokes it', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ members: [owner, yuki, lea, co] }));
+    vi.mocked(api.updateGroupMember).mockResolvedValue(group({ members: [owner, yuki, { ...lea, permissions: ['ecriture'], effectivePermissions: ['ecriture'] }, co] }));
+    renderPage();
+    await userEvent.click(within(await card()).getByRole('checkbox', { name: 'Fusion pour Léa Bonnet' }));
+    expect(api.updateGroupMember).toHaveBeenCalledWith('wc-lea', { permissions: ['ecriture'] });
+  });
+
+  it('leadership always holds it: checked and locked, said in text', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ members: [owner, yuki, lea, co] }));
+    renderPage();
+    const c = within(await card());
+    for (const name of ['Moi', 'Inès Roche']) {
+      const box = c.getByRole('checkbox', { name: `Fusion pour ${name}` });
+      expect(box).toBeChecked();
+      expect(box).toBeDisabled();
+    }
+    expect(c.getAllByText('toujours')).toHaveLength(2);
+  });
+
+  it('a co-leader toggles it too (fix round 1 ruling), never on their own row', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({ members: [owner, yuki, lea, co], viewer: { memberId: 'wc-co', groupRole: 'coleader', canManage: true, isLeader: false } }),
+    );
+    renderPage({ ...account, id: 'acc-co' } as AccountSummary);
+    const c = within(await card());
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' })).toBeEnabled();
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Inès Roche' })).toBeDisabled();
+  });
+
+  it('a plain member reads it without changing it', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({ members: [owner, yuki, lea, co], viewer: { memberId: 'wc-yuki', groupRole: 'member', canManage: false, isLeader: false } }),
+    );
+    renderPage({ ...account, id: 'acc-yuki' } as AccountSummary);
+    const c = within(await card());
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Léa Bonnet' })).toBeChecked();
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Léa Bonnet' })).toBeDisabled();
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Moi' })).toBeDisabled();
+  });
+
+  it('surfaces the server’s refusal and keeps the toggle as it was', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ members: [owner, yuki] }));
+    vi.mocked(api.updateGroupMember).mockRejectedValue({ message: 'Trop de changements de droits sur ce projet. Réessayez plus tard.' });
+    renderPage();
+    const c = within(await card());
+    await userEvent.click(c.getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' }));
+    expect(await c.findByRole('alert')).toHaveTextContent('Trop de changements de droits sur ce projet.');
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' })).not.toBeChecked();
   });
 });
 

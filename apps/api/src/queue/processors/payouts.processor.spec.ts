@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { PayoutsProcessor } from './payouts.processor';
 import { PAYOUT_JOB, RECONCILE_JOB } from '../../payments/payouts';
 import { REFUND_JOB } from '../../payments/refunds';
+import { ERASED_BALANCE_FORFEIT_JOB } from '../../payments/erased-balance';
 import { PayoutRejectedError, RefundRejectedError } from '../../payments/payment-provider';
 
 describe('PayoutsProcessor', () => {
@@ -23,6 +24,13 @@ describe('PayoutsProcessor', () => {
     expect(provider.moneyBetween).toHaveBeenCalledTimes(1);
     expect(metrics.setReconciliationDrift).toHaveBeenCalledWith('payout_unknown', 0);
     expect(redis.set).toHaveBeenCalledWith('reconciliation:last', expect.any(String), 'EX', expect.any(Number)); // every instance's /metrics
+  });
+
+  it('MR-6 × F-14: the daily job moves the old unpaid balances of erased accounts to the platform (paged)', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]), $transaction: jest.fn() };
+    await new PayoutsProcessor(prisma as never, {} as never, {} as never, {} as never).process({}, { name: ERASED_BALANCE_FORFEIT_JOB } as never);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1); // the first candidates page: none
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   describe('MR-7: the refund job', () => {

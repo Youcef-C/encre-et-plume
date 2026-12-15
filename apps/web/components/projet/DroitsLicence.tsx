@@ -155,7 +155,7 @@ export default function DroitsLicence({ slug }: { slug: string }) {
                 style={{ minWidth: 220, padding: '10px 12px' }}
               >
                 <option value="">Choisir une personne</option>
-                {data.members.map((m) => (
+                {data.members.filter((m) => !m.erased).map((m) => (
                   <option key={m.accountId} value={m.accountId}>
                     {m.name}
                   </option>
@@ -263,18 +263,18 @@ export default function DroitsLicence({ slug }: { slug: string }) {
         <h3 id={`${id}-consents`} style={h3}>
           Consentements
         </h3>
-        {data.solo ? (
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Projet solo : votre accord est implicite à la première publication.</p>
-        ) : (
-          <ul aria-labelledby={`${id}-consents`} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {data.members.map((m) => (
+        {data.solo && <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Projet solo : votre accord est implicite à la première publication.</p>}
+        {/* A solo project lists only the parts of erased co-authors (owner 2026-12-15): still part owners, never asked. */}
+        {(!data.solo || data.members.some((m) => m.erased)) && (
+          <ul aria-labelledby={`${id}-consents`} style={{ listStyle: 'none', margin: data.solo ? '8px 0 0' : 0, padding: 0 }}>
+            {data.members.filter((m) => !data.solo || m.erased).map((m) => (
               <li
                 key={m.accountId}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 0', borderBottom: '1px solid var(--line)', fontSize: 13 }}
               >
                 <MemberAvatar avatar={m.avatar} size={26} />
                 {/* A former co-author keeps the credit and the rights (CPI L113-3): listed, told apart, never dropped. */}
-                {m.former ? <Parts items={[m.name, 'a quitté le groupe']} /> : <b>{m.name}</b>}
+                {m.former && !m.erased ? <Parts items={[m.name, 'a quitté le groupe']} /> : <b>{m.name}</b>}
                 <span
                   style={{
                     marginLeft: 'auto',
@@ -286,7 +286,13 @@ export default function DroitsLicence({ slug }: { slug: string }) {
                   }}
                 >
                   {m.acceptedAt && <CheckIcon size={12} aria-hidden="true" />}
-                  {m.acceptedAt ? `Accepté le ${dateLabel(m.acceptedAt)}` : m.required ? 'En attente' : 'Non requis (ces termes ne font qu’ajouter des droits)'}
+                  {m.acceptedAt
+                    ? `Accepté le ${dateLabel(m.acceptedAt)}`
+                    : m.erased
+                      ? "Compte supprimé : sa part reste inscrite, son accord n'est pas demandé"
+                      : m.required
+                        ? 'En attente'
+                        : 'Non requis (ces termes ne font qu’ajouter des droits)'}
                 </span>
               </li>
             ))}

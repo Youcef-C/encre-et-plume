@@ -110,3 +110,22 @@ test('the talent negotiates, then signs through the confirmation step', async ({
   await expect(page.getByText('Signé', { exact: true })).toBeVisible();
   expect(moves).toEqual(['negotiation', 'signed']);
 });
+
+test('the talent signs a fresh proposal directly, without negotiating first (owner 2026-12-15)', async ({ page }) => {
+  await signedInAs(page, 'utilisateur');
+  let current: Record<string, unknown> = CONTRACT;
+  const moves: unknown[] = [];
+  await page.route(`${API}/me/contracts?**`, (route) => route.fulfill({ json: list([current]) }));
+  await page.route(`${API}/me/contracts/c1`, (route) => {
+    const { status } = route.request().postDataJSON() as { status: string };
+    moves.push(status);
+    current = { ...current, status, signedAt: AT, history: [...(current['history'] as unknown[]), { status, at: AT, side: 'talent' }] };
+    return route.fulfill({ json: current });
+  });
+
+  await page.goto('/contrats');
+  await page.getByRole('button', { name: 'Signer' }).click();
+  await page.getByRole('button', { name: 'Confirmer la signature' }).click();
+  await expect(page.getByText('Signé', { exact: true })).toBeVisible();
+  expect(moves).toEqual(['signed']);
+});

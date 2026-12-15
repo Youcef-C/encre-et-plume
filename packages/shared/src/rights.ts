@@ -47,6 +47,9 @@ export interface RightsMemberDto {
   former: boolean;
   /** A former co-author's consent is not needed for a version that only grants more than what they accepted. */
   required: boolean;
+  /** CS-11 (owner 2026-12-15): the account was deleted. Still a part owner (they worked on it), named « Utilisateur
+   *  supprimé »; never asked to consent (`required` false), a consent given before stays on the record. */
+  erased?: boolean;
 }
 
 /** GET /projects/{slug}/rights (also returned by the PATCH and the consent). */

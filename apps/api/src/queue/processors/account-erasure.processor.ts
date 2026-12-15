@@ -14,6 +14,7 @@ import { deleteSoleProjects } from '../../projects/project-purge';
 import { redistributeShare, snapshotSplit } from '../../payments/ledger';
 import { createPayout, enqueuePayout } from '../../payments/payouts';
 import { EmailService } from '../../email/email.service';
+import { denyEmail } from '../../accounts/email-denylist';
 import { voidContractsOfErasedTalent, voidNotice } from '../../editeur/contract-void';
 import { syncRightsOptOuts } from '../../projects/rights';
 import { joinOutcomeMessage, lockGroup, rightsConsentNotice, settleJoinRequests } from '../../projects/members.service';
@@ -149,6 +150,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
     //   record the rest of the group and a publisher contract rely on; tied to the tombstone, names served anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
+    // ✓ BannedEmail (owner 2026-12-15) — KEPT: a banned account's address (keyed hash only) stays refused at sign-up
     // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 
     let voided: { id: string; editorId: string; title: string | null }[] = [];
@@ -275,10 +277,9 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 
       // ContestVote (PUB-7) → DELETE. A personal choice; tallies already exclude a tombstoned voter.
       await p.contestVote.deleteMany({ where: { voterId: accountId } });
-      // ContestEntry → DELETE while the results are unpublished (a withdrawal: frees the work for a
-      //   co-creator, its votes and jury notes cascade); KEEP once published (the ranking is a public
-      //   record others rely on; public reads already hide a tombstoned participant).
-      await p.contestEntry.deleteMany({ where: { participantId: accountId, contest: { resultsPublishedAt: null } } });
+      // ContestEntry → KEEP, running contests included (owner 2026-12-15): a co-created entry is the group's too, and a
+      //   sole author's stays like their published work; reads serve the person as « Utilisateur supprimé ». A remaining
+      //   live co-author may withdraw it until the results are out, staff may disqualify it (AD-9).
 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.
@@ -354,7 +355,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   funds not available yet retries, then the re-drive), when it has a verified one and none in flight
       //   (queued after commit, idempotent like any payout).
       //   A remainder it cannot be paid (under the minimum, or no payout account) stays recorded as owed to
-      //   the tombstone: its unpaid shares. PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
+      //   the tombstone: its unpaid shares, for ERASED_BALANCE_HOLD_MONTHS; then the daily `erased-balance-forfeit`
+      //   job moves it to the platform (owner 2026-12-15, payments/erased-balance.ts). PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
       //   account: bank details, no purpose left; the payout keeps its destination). Payout / PayoutItem →
       //   KEEP (accounting retention, L123-22), naming the tombstone id only.
       //   AD-12: payouts frozen by an admin → no final payout either: the balance stays owed to the tombstone, the
@@ -415,6 +417,11 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   other rights-holder of the bound title left, or no title) are closed as VOID here, at the source, recorded
       //   as the platform's act (no actor, reason account_erased). Nobody has to try signing first.
       voided = await voidContractsOfErasedTalent(tx, accountId, new Date());
+
+      // 8c. Owner 2026-12-15: a BANNED account's address stays refused at sign-up after the erasure frees it. The ban
+      //   already denylisted it (a keyed hash, never the address); written again here for a ban older than the denylist
+      //   (idempotent). An unban or a lifted appeal removes it through the tombstone's id.
+      if (account.bannedAt) await denyEmail(p, accountId, account.email);
 
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)

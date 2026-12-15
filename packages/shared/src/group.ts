@@ -59,7 +59,7 @@ export type GroupEventKind =
   | 'leader_changed'
   | 'share_changed'
   | 'project_deleted'
-  | 'project_restored'
+  | 'project_restored' // CS-16 history only: no restore since the owner's 2026-12-15 decision
   | 'rights_changed' // CS-11: new terms (a new version), every consent reset
   | 'rights_consented' // CS-11: a member accepted the version in force
   | 'proposal_made' // CS-10: a split / demotion / removal that waits for consent
@@ -80,6 +80,7 @@ export interface GroupActivityItem {
   creatorRole: string | null; // invited / joined: the craft · role_changed: the new craft, when it changed
   groupRole?: GroupRole; // leader_changed: the status reached
   permissions?: GroupPermission[]; // role_changed: the toggles held after, when they changed
+  fusion?: boolean; // role_changed: the « Fusion » right granted (true) or revoked (false), when it moved
   share?: { from: number; to: number }; // share_changed, in %
   rightsVersion?: number; // rights_changed / rights_consented: the agreement version
   /** proposal_made / proposal_answered (CS-10): what was proposed, and the answer given. */

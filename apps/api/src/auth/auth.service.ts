@@ -25,8 +25,11 @@ import { Prisma } from '@prisma/client';
 import type { Account } from '@prisma/client';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
 import { activeSanction } from '../accounts/sanction';
+import { accountByEmail, emailUnavailable } from '../accounts/email-denylist';
 
 const BCRYPT_ROUNDS = 10;
+/** A fixed hash of a random, discarded password, at BCRYPT_ROUNDS: login compares against it when no account matches. */
+const DUMMY_PASSWORD_HASH = '$2a$10$PZWbAx7zyQeUQTUNnUrCpuHRuesvFTwZh4hHfY/EZShv06lNQS.2W';
 // ACID: the DB unique constraints are the real concurrency control for email/slug —
 // check-then-insert has a TOCTOU window, so P2002 must be handled, not 500.
 const SLUG_CREATE_RETRIES = 3;
@@ -88,9 +91,10 @@ export class AuthService {
   ) {}
 
   async signup(dto: SignupDto, ip?: string): Promise<{ account: AccountSummary }> {
-    // Fast-path check for good UX; the unique constraint below is the actual guarantee.
-    const exists = await this.prisma.account.findUnique({ where: { email: dto.email } });
-    if (exists) throw emailTakenException();
+    // Fast-path check for good UX; the unique constraint below is the actual guarantee. Owner 2026-12-15: taken in its
+    // normal form (case, spaces, Gmail variants) OR denylisted after a ban (even an erased account's): ONE answer, so a
+    // ban is never told apart from a taken address.
+    if (await emailUnavailable(this.prisma, dto.email)) throw emailTakenException();
 
     // User-chosen handle (format already DTO-validated) → friendly pre-check, same UX as email.
     const username = dto.username;
@@ -188,9 +192,10 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<{ account: AccountSummary; token: string } | TwoFactorRequiredResponse> {
-    const account = await this.prisma.account.findUnique({ where: { email: dto.email } });
-    const valid =
-      account !== null && (await bcrypt.compare(dto.password, account.passwordHash));
+    // Fix round 2: the exact address, else the one account holding its normal form (sign-up refuses variants: no lockout).
+    const account = await accountByEmail(this.prisma, dto.email, (where) => this.prisma.account.findUnique({ where }));
+    // An unknown address costs the same bcrypt compare as a wrong password (no timing gap between the two).
+    const valid = (await bcrypt.compare(dto.password, account?.passwordHash ?? DUMMY_PASSWORD_HASH)) && account !== null;
 
     if (!valid || !account) {
       throw new UnauthorizedException({

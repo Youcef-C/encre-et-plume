@@ -30,7 +30,7 @@ const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
 const connections = { ensureConnected: jest.fn().mockResolvedValue(undefined) };
 const service = () =>
   new InvitationsService(prisma as never, notifications as never, connections as never, new BlocksService(prisma as never), queue as never);
-const members = () => new MembersService(prisma as never, notifications as never);
+const members = () => new MembersService(prisma as never, notifications as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never); // Q14 limiter: always under
 const memberId = async (workId: string, accountId: string) => (await prisma.workCreator.findFirstOrThrow({ where: { workId, accountId }, select: { id: true } })).id;
 const told = (accountId: string, re: RegExp) => notifications.create.mock.calls.filter((c) => c[0].recipientId === accountId && re.test(c[0].message ?? '')).length;
 

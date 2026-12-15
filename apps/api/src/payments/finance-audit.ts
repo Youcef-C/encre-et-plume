@@ -1,12 +1,13 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type FinanceAudit, type PrismaClient } from '@prisma/client';
-import type { AdminFinanceAction, FinanceActionResult } from '@encre-et-plume/shared';
+import type { AdminFinanceAction, ERASED_BALANCE_FORFEIT, FinanceActionResult } from '@encre-et-plume/shared';
 
 type Tx = Prisma.TransactionClient;
 
 export interface FinanceAuditEntry {
-  actorId: string;
-  action: AdminFinanceAction;
+  /** The admin; null for the platform's own act (MR-6 × F-14: an erased account's old balance, `erased_balance_forfeit`). */
+  actorId: string | null;
+  action: AdminFinanceAction | typeof ERASED_BALANCE_FORFEIT;
   targetType: 'payment' | 'account' | 'dispute' | 'subscription';
   targetId: string;
   amountCents?: number | null;
@@ -32,7 +33,8 @@ const toResult = (a: FinanceAudit, replayed: boolean): FinanceActionResult => ({
   replayed,
 });
 
-const isKeyTaken = (e: unknown) =>
+/** The FinanceAudit idempotency key is already used (a replay, or a racing writer). */
+export const isKeyTaken = (e: unknown) =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && JSON.stringify(e.meta?.target ?? '').includes('idempotencyKey');
 
 /**

@@ -1,8 +1,8 @@
-import { ConflictException, ForbiddenException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS, type DeleteProjectResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { GROUP_GATE_CREATORS, canManageProject, isGroupLeader } from './members.service';
+import { GROUP_GATE_CREATORS, isGroupLeader } from './members.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const graceMs = PROJECT_DELETION_GRACE_DAYS * DAY_MS;
@@ -13,8 +13,8 @@ const dates = (deletedAt: Date): DeleteProjectResponse => ({
 });
 
 /**
- * CS-16 « Supprimer le projet »: soft delete with a grace window, restorable by a leader. The hard
- * purge is a maintenance sweep (project-purge.ts). Deleting never touches the Work, so credits
+ * CS-16 « Supprimer le projet »: soft delete with a grace window, then the hard purge, a maintenance
+ * sweep (project-purge.ts). No restore (owner decision 2026-12-15, « No restore for now »). Deleting never touches the Work, so credits
  * (`WorkCreator`), earnings and anything published survive; a published project cannot be deleted.
  * Every step is written to the group history (`GroupEvent`) and notified: nothing silent.
  */
@@ -54,30 +54,11 @@ export class ProjectDeletionService {
     });
     if (!stamped) return this.remove(accountId, slug); // re-read: the other delete's dates, idempotently
     const purge = new Date(now.getTime() + graceMs).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-    await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ». Il peut être restauré jusqu’au ${purge}.`);
+    await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ». Il sera supprimé définitivement le ${purge}.`);
     return dates(now);
   }
 
-  /** Any manager (leader, co-leader, owner) may undo a delete: a co-leader must be able to reverse a decision that hits them. */
-  async restore(accountId: string, slug: string): Promise<DeleteProjectResponse> {
-    const project = await this.load(accountId, slug);
-    if (!canManageProject(project as never, accountId)) throw new ForbiddenException('Seuls les responsables du projet peuvent le restaurer.');
-    const none = { deletedAt: null, purgeAt: null };
-    if (!project.deletedAt) return none;
-    if (Date.now() - project.deletedAt.getTime() > graceMs) throw new GoneException('Le délai de restauration est dépassé.');
-    // conditional, so two concurrent restores write one history event and notify once
-    const restored = await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.project.updateMany({ where: { id: project.id, deletedAt: { not: null } }, data: { deletedAt: null, deletedById: null } });
-      if (!count) return false;
-      await tx.groupEvent.create({ data: { projectId: project.id, workId: project.workId, actorId: accountId, kind: 'project_restored' } });
-      return true;
-    });
-    if (!restored) return none;
-    await this.notifyOthers(project, accountId, (who) => `${who} a restauré le projet « ${project.title} ».`);
-    return none;
-  }
-
-  /** Sees deleted rows on purpose (restore needs them), so it does its own membership check: stranger 404 (no leak), member 403 later. */
+  /** Sees deleted rows on purpose (a repeated delete answers its dates), so it does its own membership check: stranger 404 (no leak), member 403 later. */
   private async load(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
       where: { slug },

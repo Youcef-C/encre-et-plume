@@ -75,15 +75,10 @@ export class ProjectsController {
     return this.service.setArchived(req.accountId, slug, false);
   }
 
-  // CS-16 « Supprimer le projet » / « Restaurer » — leader-only (gate in the service).
+  // CS-16 « Supprimer le projet » — leader-only (gate in the service). No restore (owner, 2026-12-15).
   @Delete(':slug')
   remove(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<DeleteProjectResponse> {
     return this.deletion.remove(req.accountId, slug);
-  }
-
-  @Post(':slug/restore')
-  restoreDeleted(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<DeleteProjectResponse> {
-    return this.deletion.restore(req.accountId, slug);
   }
 
   @Post(':slug/pages')

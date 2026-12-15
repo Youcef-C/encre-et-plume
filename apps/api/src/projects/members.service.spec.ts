@@ -123,7 +123,11 @@ describe('MembersService', () => {
       ),
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
-    service = new MembersService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService);
+    // Q14: the permission-change limiter, always under the limit here (its own block below drives it).
+    service = new MembersService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService, {
+      incrOrThrow: jest.fn().mockResolvedValue(1),
+      expire: jest.fn(),
+    } as never);
   };
 
   beforeEach(build);
@@ -466,6 +470,88 @@ describe('MembersService', () => {
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['fusion'] } });
     });
 
+    // Owner decision 2026-12-15 (Q2): the « Fusion » toggle. The group's managers (owner, leaders, co-leaders; fix
+    // round 1 ruling) grant or revoke it per member; leadership always holds it; nobody grants a right to themselves;
+    // every change lands in the group history.
+    describe('the « Fusion » right', () => {
+      const LEA = (o: Record<string, unknown> = {}) =>
+        YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2, account: { id: 'acc-lea', displayName: 'Léa', avatar: null, profileSlug: 'lea' }, ...o });
+
+      it('a leader grants it to a member, written to the group history as a role change', async () => {
+        await service.updateMember('acc-me', 'wc-yuki', { permissions: ['ecriture', 'corrections', 'fusion'] });
+        expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { permissions: ['ecriture', 'corrections', 'fusion'] } });
+        expect(prisma.groupEvent.createMany).toHaveBeenCalledWith({
+          data: [
+            expect.objectContaining({
+              actorId: 'acc-me',
+              subjectId: 'acc-yuki',
+              kind: 'role_changed',
+              before: { permissions: ['ecriture', 'corrections'] },
+              after: { permissions: ['ecriture', 'corrections', 'fusion'] },
+            }),
+          ],
+        });
+      });
+
+      it('a leader who is not the owner revokes it', async () => {
+        setProject(PROJECT([CREATOR({ groupRole: 'member' }), YUKI({ groupRole: 'leader' }), LEA({ permissions: ['ecriture', 'fusion'] })], { ownerId: 'acc-other' }));
+        prisma.workCreator.findUnique.mockResolvedValue({ workId: 'work-1' });
+        await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture'] });
+        expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['ecriture'] } });
+      });
+
+      it('a co-leader grants or revokes it too (the « gérer le groupe » gate)', async () => {
+        setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), LEA()]));
+        prisma.workCreator.findUnique.mockResolvedValue({ workId: 'work-1' });
+        await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture', 'corrections', 'fusion'] });
+        expect(prisma.workCreator.update).toHaveBeenLastCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['ecriture', 'corrections', 'fusion'] } });
+        setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), LEA({ permissions: ['ecriture', 'fusion'] })]));
+        await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture'] });
+        expect(prisma.workCreator.update).toHaveBeenLastCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['ecriture'] } });
+      });
+
+      it('a plain member cannot touch it (403, the manage gate)', async () => {
+        await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toThrow(ForbiddenException);
+        expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      });
+
+      it('nobody grants a right to themselves: a leader adding « Fusion » to their own row is refused', async () => {
+        setProject(PROJECT([CREATOR({ groupRole: 'member' }), YUKI({ groupRole: 'leader', permissions: ['ecriture'] })], { ownerId: 'acc-other' }));
+        prisma.workCreator.findUnique.mockResolvedValue({ workId: 'work-1' });
+        await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: ['ecriture', 'fusion'] })).rejects.toThrow(
+          new ForbiddenException('Personne ne peut s’accorder un droit à soi-même.'),
+        );
+        expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      });
+
+      it('…nor a co-leader any other right on their own row (it would outlive stepping down)', async () => {
+        setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader', permissions: ['corrections'] })]));
+        await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: ['corrections', 'ecriture'] })).rejects.toThrow(ForbiddenException);
+        expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      });
+
+      it('the history says whether « Fusion » alone was granted or revoked', async () => {
+        const ev = (at: string, before: string[], after: string[]) => ({
+          kind: 'role_changed',
+          createdAt: new Date(at),
+          actorId: 'acc-me',
+          subjectId: 'acc-yuki',
+          actor: { displayName: 'Moi' },
+          subject: { displayName: 'Yuki Moreau' },
+          before: { permissions: before },
+          after: { permissions: after },
+        });
+        prisma.groupEvent.findMany.mockResolvedValue([
+          ev('2026-12-08T10:00:00.000Z', ['ecriture', 'corrections', 'fusion'], []), // « Lecture seule »: a role change, not a toggle
+          ev('2026-12-07T10:00:00.000Z', ['ecriture', 'fusion'], ['ecriture']),
+          ev('2026-12-06T10:00:00.000Z', ['ecriture'], ['ecriture', 'fusion']),
+          ev('2026-12-05T10:00:00.000Z', ['ecriture', 'corrections'], ['ecriture']),
+        ]);
+        const res = await service.getMembers('acc-me', 'lames-de-brume');
+        expect(res.activity.map((a) => a.fusion)).toEqual([undefined, false, true, undefined]);
+      });
+    });
+
     it('403s a plain member (not a group manager)', async () => {
       await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: [] })).rejects.toThrow(
         new ForbiddenException('Réservé aux responsables de groupe.'),
@@ -552,6 +638,49 @@ describe('MembersService', () => {
       await expect(service.updateMember('acc-me', 'wc-nope', { permissions: [] })).rejects.toThrow(
         new NotFoundException('Membre introuvable'),
       );
+    });
+  });
+
+  // Owner decision 2026-12-15 (Q14): no cooldown, but permission / role / « Fusion » changes are rate limited per
+  // actor and project with the platform's Redis counter (fail-closed, like every other limiter).
+  describe('updateMember rate limit', () => {
+    let redis: { incrOrThrow: jest.Mock; expire: jest.Mock };
+    beforeEach(() => {
+      redis = { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn().mockResolvedValue(undefined) };
+      service = new MembersService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService, redis as never);
+    });
+
+    it('counts each change per actor AND project, the window starting with the first', async () => {
+      await service.updateMember('acc-me', 'wc-yuki', { groupRole: 'coleader' });
+      expect(redis.incrOrThrow).toHaveBeenCalledWith('rl:group-perm:acc-me:proj-1');
+      expect(redis.expire).toHaveBeenCalledWith('rl:group-perm:acc-me:proj-1', 3600);
+    });
+
+    it('429s past 30 changes in the hour, before writing anything', async () => {
+      redis.incrOrThrow.mockResolvedValue(31);
+      await expect(service.updateMember('acc-me', 'wc-yuki', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toMatchObject({
+        status: 429,
+        response: expect.objectContaining({ error: 'RATE_LIMITED', message: 'Trop de changements de droits sur ce projet. Réessayez plus tard.' }),
+      });
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      expect(prisma.groupEvent.createMany).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when Redis is down', async () => {
+      redis.incrOrThrow.mockRejectedValue(new Error('redis down'));
+      await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'coleader' })).rejects.toMatchObject({ status: 429 });
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+    });
+
+    it('an invalid body (400) or a refused self-grant (403) never spends the budget', async () => {
+      await expect(service.updateMember('acc-me', 'wc-yuki', { permissions: ['publish'] as never })).rejects.toThrow(BadRequestException);
+      await expect(service.updateMember('acc-me', 'wc-owner', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toThrow(ForbiddenException);
+      expect(redis.incrOrThrow).not.toHaveBeenCalled();
+    });
+
+    it('a refused caller (not a manager) never spends the budget', async () => {
+      await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: [] })).rejects.toThrow(ForbiddenException);
+      expect(redis.incrOrThrow).not.toHaveBeenCalled();
     });
   });
 

@@ -9,6 +9,7 @@ import { MetricsService } from '../../observability/metrics.service';
 import { PAYMENT_PROVIDER, PayoutRejectedError, type PaymentProvider } from '../../payments/payment-provider';
 import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, failPayout, redriveMoney, runScheduledPayouts } from '../../payments/payouts';
 import { reconcile } from '../../payments/reconciliation';
+import { ERASED_BALANCE_FORFEIT_JOB, forfeitErasedBalances } from '../../payments/erased-balance';
 import { EmailService } from '../../email/email.service';
 import { euros } from '../../email/format';
 import { webOrigin } from '../../payments/payment-provider';
@@ -31,6 +32,8 @@ const PAYOUT_MUTEX_S = 120;
  *   alerts, it never corrects money.
  * - `refund` (MR-7): one refund asked of the provider under a Redis mutex, then settled in one transaction
  *   (payments/refunds.ts executeRefund).
+ * - `erased-balance-forfeit` (daily, MR-6 × F-14): an erased account's unpaid balance, once the hold after its erasure
+ *   is over, moves to the platform (payments/erased-balance.ts).
  */
 @Injectable()
 export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refundId?: string }> {
@@ -51,6 +54,11 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refun
   async process(data: { payoutId?: string; refundId?: string }, job: Job): Promise<void> {
     if (job?.name === PAYOUT_RUN_JOB) return this.runScheduled();
     if (job?.name === MONEY_REDRIVE_JOB) return this.redrive();
+    if (job?.name === ERASED_BALANCE_FORFEIT_JOB) {
+      const moved = await forfeitErasedBalances(this.prisma);
+      if (moved) this.logger.log(`erased-balance-forfeit: balances=${moved}`); // a count only (RGPD)
+      return;
+    }
     if (job?.name === RECONCILE_JOB) {
       await reconcile(this.prisma, this.provider, this.metrics, new Date(), { queue: this.queues, redis: this.redis });
       return;

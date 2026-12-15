@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, GoneException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
 import { ProjectDeletionService } from './project-deletion.service';
 
@@ -144,59 +144,17 @@ describe('ProjectDeletionService (CS-16)', () => {
     });
   });
 
-  describe('restore', () => {
-    const deleted = (daysAgo: number) => project({ deletedAt: new Date(Date.now() - daysAgo * DAY) });
-
-    it('clears deletedAt within the window, records history, notifies the others', async () => {
-      load(deleted(3));
-      const res = await service.restore('acc-lead', 'lames-de-brume');
-      expect(res).toEqual({ deletedAt: null, purgeAt: null });
-      expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { id: 'proj-1', deletedAt: { not: null } }, data: { deletedAt: null, deletedById: null } });
-      expect(prisma.groupEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ kind: 'project_restored', actorId: 'acc-lead' }),
-      });
-      expect(notifications.create).toHaveBeenCalledTimes(2);
+  // Owner decision 2026-12-15 (Q1): « No restore for now ». The soft delete and the purge stay; no member restores.
+  describe('no restore', () => {
+    it('the service has no restore operation', () => {
+      expect((service as unknown as Record<string, unknown>).restore).toBeUndefined();
     });
 
-    it('a concurrent restore that lost the race writes no event and notifies nobody', async () => {
-      load(deleted(3));
-      prisma.project.updateMany.mockResolvedValue({ count: 0 });
-      await expect(service.restore('acc-lead', 'lames-de-brume')).resolves.toEqual({ deletedAt: null, purgeAt: null });
-      expect(prisma.groupEvent.create).not.toHaveBeenCalled();
-      expect(notifications.create).not.toHaveBeenCalled();
-    });
-
-    it('410 once the grace window is over but the purge has not run yet', async () => {
-      load(deleted(PROJECT_DELETION_GRACE_DAYS + 1));
-      await expect(service.restore('acc-lead', 'lames-de-brume')).rejects.toBeInstanceOf(GoneException);
-      expect(prisma.project.updateMany).not.toHaveBeenCalled();
-    });
-
-    it('404 once purged (the row is gone)', async () => {
-      load(null);
-      await expect(service.restore('acc-lead', 'lames-de-brume')).rejects.toBeInstanceOf(NotFoundException);
-    });
-
-    it('a co-leader may undo a delete (the decision hit them too), written to the group history', async () => {
-      load(deleted(2));
-      await expect(service.restore('acc-co', 'lames-de-brume')).resolves.toEqual({ deletedAt: null, purgeAt: null });
-      expect(prisma.groupEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ kind: 'project_restored', actorId: 'acc-co', workId: 'work-1' }),
-      });
-      // the leader who deleted it is told, like everyone else but the actor
-      expect(notifications.create.mock.calls.map(([n]) => n.recipientId).sort()).toEqual(['acc-lead', 'acc-yuki']);
-    });
-
-    it('a plain member cannot restore (403), a stranger sees nothing (404)', async () => {
-      load(deleted(1));
-      await expect(service.restore('acc-yuki', 'lames-de-brume')).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(service.restore('acc-stranger', 'lames-de-brume')).rejects.toBeInstanceOf(NotFoundException);
-    });
-
-    it('restoring an active project is a harmless no-op', async () => {
-      const res = await service.restore('acc-lead', 'lames-de-brume');
-      expect(res).toEqual({ deletedAt: null, purgeAt: null });
-      expect(prisma.project.updateMany).not.toHaveBeenCalled();
+    it('the delete notification promises no restore, it gives the purge date', async () => {
+      await service.remove('acc-lead', 'lames-de-brume');
+      const message: string = notifications.create.mock.calls[0][0].message;
+      expect(message).not.toMatch(/restaur/i);
+      expect(message).toContain('supprimé définitivement le');
     });
   });
 });

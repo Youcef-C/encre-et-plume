@@ -44,4 +44,5 @@ Deletion is **reversible for a grace window** rather than an instant irrecoverab
 ## Notes
 
 - **Decision (2026-07-15)**: **soft-delete/archive with a 30-day grace window + restore, then purge** — not an instant hard delete — because a project is a shared artifact and one-click permanent loss is unacceptable. Confirm-by-typing the title guards the action. (If you'd rather have immediate hard-delete, say so — this is the reversible default.)
+- **Owner decision (2026-12-15, Q1 of `docs/owner-answers-2026-12-15.md`)**: « No restore for now ». The soft delete, the grace window and the purge stay; the restore (`POST /projects/{slug}/restore`, the « Restaurer » action and every copy that promised it) is removed. Leaders still see a deleted project under « Supprimés » with its purge date. Supersedes the restore parts of the Frontend, Backend and Acceptance criteria above.
 - **Ponytail**: reuse `ConfirmDialog`, the [[CS-10]] role guard, the [[F-8]] queue for purge, and the existing `deletedAt IS NULL` list-filter pattern; no new soft-delete framework.

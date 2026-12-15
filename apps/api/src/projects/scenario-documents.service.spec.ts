@@ -435,7 +435,8 @@ describe('ScenarioDocumentsService.autosave', () => {
       'lames-de-brume',
       expect.objectContaining({ mediaId: 'media-html', filename: 'scenario-page-5.html', type: 'scenario' }),
     );
-    expect(assets.linkToPage).toHaveBeenCalledWith('acc-me', 'asset-new', expect.objectContaining({ pageId: 'page-1', type: 'scenario' }));
+    // CS-19 Q3: the card's own first draft links directly, even without « Fusion » (it replaces nothing).
+    expect(assets.linkToPage).toHaveBeenCalledWith('acc-me', 'asset-new', expect.objectContaining({ pageId: 'page-1', type: 'scenario' }), { direct: true });
     expect(prisma.scenarioDocument.create).toHaveBeenCalled();
     expect(res.materialized).toEqual({ assetId: 'asset-new', filename: 'scenario-page-5.html', documentId: 'doc-1' });
     expect(gateway.emitMaterialized).toHaveBeenCalledWith('page-1', 'asset-new');

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetItem, AssetVersionItem, MediaResponse } from '@encre-et-plume/shared';
 
@@ -10,6 +10,8 @@ vi.mock('../lib/api', () => ({
   deleteAssetVersion: vi.fn(),
   integrateAssetVersion: vi.fn(),
   rejectAssetVersion: vi.fn(),
+  integrateAssetLink: vi.fn(),
+  rejectAssetLink: vi.fn(),
   getReview: vi.fn(),
   getChapterScenarioVersion: vi.fn(),
   requestUpload: vi.fn(),
@@ -384,5 +386,75 @@ describe('AssetVersionsModal', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Comparer la version 3 avec la version active' }));
       await waitFor(() => expect(api.getReview).toHaveBeenCalledWith('p1', { file: 'a1', from: 2, to: 3 }));
     });
+  });
+});
+
+// Owner decision 2026-12-15 (Q3): a file linked to a planche without « Fusion » is a PROPOSED link, shown and settled
+// here exactly like a proposed version (same chip, same Intégrer / Rejeter, same two-step confirm).
+describe('AssetVersionsModal: links proposed without « Fusion » (CS-19 Q3)', () => {
+  const link = { pageId: 'pg-7', title: 'Planche 7', authorId: 'u2', authorName: 'Théo', createdAt: '2026-12-15T09:00:00.000Z' };
+  const proposedAsset: AssetItem = { ...asset, proposedLinks: [link] };
+  const mount = (o: { canMerge?: boolean; a?: AssetItem } = {}) => {
+    const onUpdated = vi.fn();
+    render(<AssetVersionsModal slug="lames" asset={o.a ?? proposedAsset} canMerge={o.canMerge ?? true} onClose={vi.fn()} onUpdated={onUpdated} />);
+    return onUpdated;
+  };
+  beforeEach(() => {
+    vi.mocked(api.getAssetVersions).mockResolvedValue(versions);
+  });
+
+  it('shows the proposed planche, who proposed it, and « En attente de fusion »', async () => {
+    mount();
+    const row = (await screen.findByText('Proposé pour Planche 7')).closest('li') as HTMLElement;
+    expect(row).toHaveTextContent('Théo');
+    expect(row).toHaveTextContent('En attente de fusion');
+  });
+
+  it('a « Fusion » holder integrates it', async () => {
+    const updated = { ...asset, proposedLinks: [], linkedPages: [{ id: 'pg-7', title: 'Planche 7' }] };
+    vi.mocked(api.integrateAssetLink).mockResolvedValue(updated);
+    const onUpdated = mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Intégrer le lien vers Planche 7' }));
+    expect(api.integrateAssetLink).toHaveBeenCalledWith('a1', 'pg-7');
+    await waitFor(() => expect(onUpdated).toHaveBeenCalledWith(updated));
+  });
+
+  it('a « Fusion » holder rejects it in two steps', async () => {
+    vi.mocked(api.rejectAssetLink).mockResolvedValue({ ...asset, proposedLinks: [] });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Rejeter le lien vers Planche 7' }));
+    expect(api.rejectAssetLink).not.toHaveBeenCalled();
+    const confirm = screen.getByRole('alertdialog');
+    expect(confirm).toHaveTextContent('ruelle-nemu.png ne sera pas lié à « Planche 7 ». Le fichier reste dans Fichiers.');
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Rejeter' }));
+    expect(api.rejectAssetLink).toHaveBeenCalledWith('a1', 'pg-7');
+  });
+
+  it('the proposer without « Fusion » may withdraw it, nobody else may act', async () => {
+    mount({ canMerge: false, a: { ...asset, proposedLinks: [{ ...link, authorId: 'u1' }] } });
+    expect(await screen.findByRole('button', { name: 'Retirer le lien vers Planche 7' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Intégrer le lien/ })).toBeNull();
+  });
+
+  it('another member without « Fusion » sees the chip and no action', async () => {
+    mount({ canMerge: false });
+    expect(await screen.findByText('Proposé pour Planche 7')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /le lien vers Planche 7/ })).toBeNull();
+  });
+
+  it('still shows the proposed planches when the version list fails to load', async () => {
+    vi.mocked(api.getAssetVersions).mockRejectedValue(new Error('réseau'));
+    mount();
+    expect(await screen.findByText('Impossible de charger les versions.', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Proposé pour Planche 7')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Intégrer le lien vers Planche 7' })).toBeInTheDocument();
+  });
+
+  it('someone else settled it first (404/409): the row goes, no error', async () => {
+    vi.mocked(api.integrateAssetLink).mockRejectedValue({ statusCode: 409, message: 'Cette proposition vient d’être intégrée ou retirée.' });
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: 'Intégrer le lien vers Planche 7' }));
+    await waitFor(() => expect(screen.queryByText('Proposé pour Planche 7')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

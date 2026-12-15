@@ -97,6 +97,11 @@ function activityText(a: GroupActivityItem): React.ReactNode {
       return target ? `${actor} a passé ${target} en ${status}` : `${actor} est désormais ${status}`;
     }
     case 'role_changed': {
+      // Owner decision 2026-12-15 (Q2): the « Fusion » toggle reads as granted / revoked.
+      if (a.fusion !== undefined) {
+        const verb = a.fusion ? 'donné' : 'retiré';
+        return target ? `${actor} a ${verb} le droit « Fusion » à ${target}` : `${actor} a ${verb} son droit « Fusion »`;
+      }
       const readOnly = a.permissions && !a.permissions.includes('ecriture') && !a.permissions.includes('corrections');
       const role = readOnly ? 'lecture seule' : a.creatorRole ? craftLabel(a.creatorRole).toLowerCase() : null;
       if (!role) return target ? `${actor} a modifié les droits de ${target}` : `${actor} a modifié ses droits`;

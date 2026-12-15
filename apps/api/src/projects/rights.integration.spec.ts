@@ -30,7 +30,7 @@ const ALL = { publication: true, promotion: true, concours: true, espace_editeur
 const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
 const notifications = { create: jest.fn().mockResolvedValue(null) };
 const rights = () => new RightsService(prisma as never, queue as never);
-const members = () => new MembersService(prisma as never, notifications as never);
+const members = () => new MembersService(prisma as never, notifications as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never); // Q14 limiter: always under
 const contracts = () =>
   new ContractsService(prisma as never, { assertEligible: jest.fn().mockResolvedValue(undefined) } as never, notifications as never, {
     createConversation: jest.fn().mockRejectedValue(new Error('no messaging here')),
@@ -259,4 +259,33 @@ it('a pre-CS-11 group work with a departed member publishes under the defaults; 
   await rights().update(lead, slug, terms({ concours: false }));
   await rights().consent(lead, slug, { version: 2 });
   expect((await rightsStatus(prisma as never, workId)).pending).toEqual([m]);
+});
+
+it('owner 2026-12-15: an erased co-author stays a listed part owner of the agreement and the contract, never asked to consent or sign', async () => {
+  if (!dbAvailable) return;
+  const lead = await account('q9-lead');
+  const co = await account('q9-co');
+  const gone = await account('q9-gone');
+  const editor = await account('q9-editor', { role: 'editor', verified: true });
+  const { slug, workId } = await group('q9', [lead, co, gone]);
+  await rights().update(lead, slug, terms());
+  await rights().consent(gone, slug, { version: 1 }); // given before the erasure: stays on the record
+  // The erasure as the processor leaves it: the account tombstoned, its credit retired (never deleted).
+  await prisma.account.update({ where: { id: gone }, data: { deletedAt: new Date(), displayName: 'Utilisateur supprimé' } });
+  await prisma.workCreator.updateMany({ where: { workId, accountId: gone }, data: { retiredAt: new Date() } });
+
+  const view = await rights().get(lead, slug);
+  expect(view.members.map((m) => [m.accountId, m.erased ?? false])).toEqual([[lead, false], [co, false], [gone, true]]);
+  expect(view.members[2]).toMatchObject({ name: 'Utilisateur supprimé', avatar: null, required: false, acceptedAt: expect.any(String) });
+  await rights().consent(lead, slug, { version: 1 });
+  await rights().consent(co, slug, { version: 1 });
+  expect((await rights().get(co, slug)).complete).toBe(true); // nothing waits on the deleted account
+
+  const c = await contracts().propose(editor, { talentId: lead, terms: { scope: 'Tomes 1 à 2', contractType: 'edition', amountCents: 100000, royaltyPct: null, message: null }, workId });
+  expect(c.cosigners.map((x) => [x.party.id, x.erased ?? false])).toEqual([[lead, false], [co, false], [gone, true]]);
+  await contracts().transition(c.id, lead, 'talent', 'signed');
+  const done = await contracts().transition(c.id, co, 'talent', 'signed');
+  expect(done.status).toBe('signed'); // the live rights-holders signed: complete
+  expect(done.cosigners.at(-1)).toEqual({ party: { id: gone, name: 'Utilisateur supprimé', slug: null, avatar: null }, signedAt: null, erased: true });
+  expect((await prisma.contractSignature.findMany({ where: { contractId: c.id } })).map((s) => s.accountId).sort()).toEqual([lead, co].sort());
 });

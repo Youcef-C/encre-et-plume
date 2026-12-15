@@ -8,6 +8,7 @@ jest.mock('bcryptjs', () => ({
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EmailChangeService } from './email-change.service';
+import { emailHash } from '../accounts/email-denylist';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
@@ -29,6 +30,8 @@ describe('EmailChangeService', () => {
   let prisma: {
     account: { findUnique: jest.Mock; update: jest.Mock };
     emailChangeToken: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    bannedEmail: { findFirst: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
   let emailService: { send: jest.Mock };
@@ -43,6 +46,8 @@ describe('EmailChangeService', () => {
         update: jest.fn(),
         updateMany: jest.fn(),
       },
+      bannedEmail: { findFirst: jest.fn().mockResolvedValue(null) },
+      $queryRaw: jest.fn().mockResolvedValue([]), // the taken check, on the address's normal form (ep_email_key)
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({
         emailChangeToken: {
           update: jest.fn().mockResolvedValue({}),
@@ -76,11 +81,12 @@ describe('EmailChangeService', () => {
       });
     });
 
-    it('throws 409 EMAIL_TAKEN when newEmail is already used', async () => {
-      prisma.account.findUnique
-        .mockResolvedValueOnce({ ...MOCK_ACCOUNT }) // account lookup
-        .mockResolvedValueOnce({ id: 'other' });    // collision check
-      await expect(service.request('acc-1', 'taken@test.com', 'password123')).rejects.toThrow(ConflictException);
+    it('throws 409 EMAIL_TAKEN when newEmail is already used, in any case (its normal form), never by the account itself', async () => {
+      prisma.account.findUnique.mockResolvedValueOnce({ ...MOCK_ACCOUNT }); // account lookup
+      prisma.$queryRaw.mockResolvedValue([{ id: 'other' }]); // collision check
+      await expect(service.request('acc-1', ' Taken@Test.com', 'password123')).rejects.toThrow(ConflictException);
+      expect(prisma.$queryRaw.mock.calls[0]).toContain('taken@test.com'); // the normal form
+      expect(JSON.stringify(prisma.$queryRaw.mock.calls[0])).toContain('"values":["acc-1"]'); // not itself
     });
 
     it('throws 400 when newEmail equals current email', async () => {
@@ -99,6 +105,20 @@ describe('EmailChangeService', () => {
       expect(result.pendingEmail).toBe('new@test.com');
       expect(prisma.emailChangeToken.create).toHaveBeenCalled();
       expect(emailService.send).toHaveBeenCalledWith('email_change_verification', 'new@test.com', expect.any(Object));
+    });
+
+    it('owner 2026-12-15, no ban oracle: a denylisted address answers EXACTLY like a taken one, sends nothing', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT });
+      prisma.$queryRaw.mockResolvedValueOnce([{ id: 'other' }]);
+      const asTaken = await service.request('acc-1', 'Banned@test.com', 'password123').catch((e: unknown) => e);
+      prisma.bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
+      const asBanned = await service.request('acc-1', 'Banned@test.com', 'password123').catch((e: unknown) => e);
+      expect(asBanned).toBeInstanceOf(ConflictException);
+      expect((asBanned as ConflictException).getResponse()).toEqual((asTaken as ConflictException).getResponse());
+      expect((asBanned as ConflictException).getResponse()).toEqual({ statusCode: 409, message: 'Cet e-mail est déjà utilisé.', error: 'EMAIL_TAKEN' });
+      expect(prisma.bannedEmail.findFirst).toHaveBeenCalledWith({ where: { emailHash: emailHash('banned@test.com') }, select: { id: true } });
+      expect(prisma.emailChangeToken.create).not.toHaveBeenCalled();
+      expect(emailService.send).not.toHaveBeenCalled();
     });
 
     it('stashes the dev-latest token in Redis when ENABLE_DEV_AUTH_SEAMS=true', async () => {
@@ -176,14 +196,26 @@ describe('EmailChangeService', () => {
       expect(emailService.send).toHaveBeenCalledWith('email_change_notice', 'old@test.com', expect.any(Object));
     });
 
+    it('owner 2026-12-15: an address denylisted since the request is refused at confirmation too, nothing changes', async () => {
+      prisma.emailChangeToken.findUnique.mockResolvedValue({
+        id: 't1', accountId: 'acc-1', newEmail: 'banned@test.com', expiresAt: FUTURE, consumedAt: null,
+        account: { email: 'old@test.com', displayName: 'Yuki' },
+      });
+      prisma.account.findUnique.mockResolvedValue(null);
+      prisma.bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
+      await expect(service.confirm('valid-token')).rejects.toMatchObject({ response: { statusCode: 409, error: 'EMAIL_TAKEN' } });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('throws 409 EMAIL_TAKEN on TOCTOU collision during confirm', async () => {
       prisma.emailChangeToken.findUnique.mockResolvedValue({
         id: 't1', accountId: 'acc-1', newEmail: 'taken@test.com', expiresAt: FUTURE, consumedAt: null,
         account: { email: 'old@test.com', displayName: 'Yuki' },
       });
-      prisma.account.findUnique.mockResolvedValue({ id: 'other' }); // collision!
+      prisma.$queryRaw.mockResolvedValue([{ id: 'other' }]); // collision!
 
       await expect(service.confirm('valid-token')).rejects.toThrow(ConflictException);
+      expect(JSON.stringify(prisma.$queryRaw.mock.calls[0])).toContain('"values":["acc-1"]'); // never collides with itself
     });
   });
 

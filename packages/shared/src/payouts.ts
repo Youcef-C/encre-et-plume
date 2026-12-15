@@ -12,6 +12,17 @@ export const PAYOUT_MIN_CENTS = 1000;
  * availability delay in France) before it can be paid out.
  */
 export const PAYOUT_PENDING_DAYS = 7;
+/**
+ * MR-6 × F-14 (owner, 2026-12-15): money owed to an erased account that cannot be paid out (under the minimum, no payout
+ * account left) stays owed this many months after the erasure, then goes to the platform's own account. The owner
+ * confirms the period.
+ */
+export const ERASED_BALANCE_HOLD_MONTHS = 12;
+/** That move's reason: the adjustment's stored motif key, the action log's reason. */
+export const ERASED_BALANCE_FORFEIT = 'erased_balance_forfeit';
+/** How the AD-12 « Ajustements » view shows that motif. */
+export const ERASED_BALANCE_FORFEIT_LABEL = `Solde d'un compte supprimé, non versé ${ERASED_BALANCE_HOLD_MONTHS} mois après la suppression : revenu à la plateforme`;
+
 /** The instant before which an earning is available to pay out. */
 export const payoutAvailableBefore = (now = new Date()) => new Date(now.getTime() - PAYOUT_PENDING_DAYS * 24 * 3600 * 1000);
 

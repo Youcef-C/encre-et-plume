@@ -22,6 +22,8 @@ import { MediaService } from '../media/media.service';
 import { CommentsService } from '../comments/comments.service';
 import { ProjectDeletionService } from '../projects/project-deletion.service';
 import { MembersService } from '../projects/members.service';
+import { ContestsService } from '../contests/contests.service';
+import { NotificationsFanoutProcessor } from '../queue/processors/notifications-fanout.processor';
 import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] = (
@@ -521,12 +523,24 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     expect(await prisma.shortlistEntry.count({ where: { OR: [{ editorId: ids.me }, { talentId: ids.me }] } })).toBe(0);
   });
 
-  it('contests: my vote gone, my running entry withdrawn, my entry in published results kept; others intact', async () => {
+  it('contests: my vote gone; my entries KEPT, the running one too (owner 2026-12-15), until a remaining co-author withdraws it', async () => {
     if (!dbAvailable) return;
     expect(await prisma.contestVote.count({ where: { voterId: ids.me } })).toBe(0);
-    expect(await prisma.contestEntry.findUnique({ where: { id: ids.myEntryOpen } })).toBeNull();
     expect(await prisma.contestEntry.findUniqueOrThrow({ where: { id: ids.myEntryClosed } })).toMatchObject({ rank: 1 });
     expect(await prisma.contestEntry.findUnique({ where: { id: ids.otherEntry } })).not.toBeNull();
+    // The co-created entry stays in the running contest, its person served as « Utilisateur supprimé ».
+    const contests = new ContestsService(prisma as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, { assertMayView18Plus: jest.fn() } as never, { create: jest.fn() } as never, { enqueue: jest.fn() } as never);
+    const kept = (await contests.entries(ids.k1, ids.other, false)).items.find((i) => i.id === ids.myEntryOpen);
+    expect(kept).toMatchObject({ participant: { id: ids.me, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null }, isOwn: true, canWithdraw: true });
+    // Its notices go to the remaining live co-author, who also enters on their own: told once.
+    const fanout = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    await new NotificationsFanoutProcessor({ create: jest.fn() } as never, prisma as never, fanout as never).process({ contestId: ids.k1 } as never, { name: 'contest-closed' } as never);
+    expect(fanout.enqueue.mock.calls.map((c) => [c[2].recipientId, c[3].idempotencyKey])).toEqual([[ids.other, `contest-closed-${ids.myEntryOpen}-${ids.other}-first`]]);
+    // The remaining co-author (W2's leader) withdraws it: gone with the votes on it, recorded in the contest audit.
+    await contests.withdraw(ids.other, ids.k1, ids.myEntryOpen);
+    expect(await prisma.contestEntry.findUnique({ where: { id: ids.myEntryOpen } })).toBeNull();
+    expect(await prisma.contestVote.count({ where: { entryId: ids.myEntryOpen } })).toBe(0);
+    expect(await prisma.contestEntryAudit.findFirstOrThrow({ where: { entryId: ids.myEntryOpen } })).toMatchObject({ contestId: ids.k1, actorId: ids.other, action: 'withdraw' });
   });
 
   it('money and credits untouched (accounting + droit de paternité); only the donation message erased', async () => {
@@ -684,7 +698,7 @@ describe('MR-6 × F-14: money owed to the erased person (real Postgres)', () => 
 
 describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on, and stays manageable (real Postgres)', () => {
   const g: Record<string, string> = {};
-  const members = () => new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never);
+  const members = () => new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never);
   const total = async () => (await prisma.workCreator.findMany({ where: { workId: g.work, retiredAt: null }, select: { sharePct: true } })).reduce((s, r) => s + r.sharePct, 0);
 
   afterAll(async () => {
@@ -792,7 +806,7 @@ describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on,
       },
     });
     const row = await prisma.workCreator.findFirstOrThrow({ where: { workId: work.id, accountId: leaver.id } });
-    const leaving = new MembersService(gated as never, { create: jest.fn().mockResolvedValue(null) } as never).revokeMember(leaver.id, row.id);
+    const leaving = new MembersService(gated as never, { create: jest.fn().mockResolvedValue(null) } as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never).revokeMember(leaver.id, row.id);
     await atGate;
     await prisma.account.update({ where: { id: owner.id }, data: { deletedAt: new Date() } });
     await eraserWith({ enqueue: jest.fn().mockResolvedValue(undefined) }).process({ accountId: owner.id }, {} as never);

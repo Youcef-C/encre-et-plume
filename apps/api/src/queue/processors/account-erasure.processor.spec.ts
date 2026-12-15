@@ -7,6 +7,7 @@
  */
 
 import { ConflictException } from '@nestjs/common';
+import { emailHash } from '../../accounts/email-denylist';
 import { AccountErasureProcessor } from './account-erasure.processor';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { PERSONAL_MEDIA_KINDS } from '../../media/media.service';
@@ -140,6 +141,7 @@ function makePrisma() {
       create: jest.fn((args: { data: Record<string, unknown> }) => { txCalls.push({ model: 'payout', op: 'create', args }); return Promise.resolve({ id: 'po-final', ...args.data }); }),
     },
     payoutItem: { createMany: jest.fn((args: unknown) => { txCalls.push({ model: 'payoutItem', op: 'createMany', args }); return Promise.resolve({ count: 1 }); }) },
+    bannedEmail: { createMany: jest.fn((args: unknown) => { txCalls.push({ model: 'bannedEmail', op: 'createMany', args }); return Promise.resolve({ count: 1 }); }) }, // owner 2026-12-15
   });
 
   return {
@@ -533,10 +535,10 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } });
   });
 
-  it('PUB-7: votes deleted; entries withdrawn only while results are unpublished', async () => {
+  it('PUB-7: votes deleted; its contest entries KEPT, running contests included (owner 2026-12-15: a co-author withdraws it)', async () => {
     await run();
     expect(prisma._tx.contestVote.deleteMany).toHaveBeenCalledWith({ where: { voterId: ACCOUNT_ID } });
-    expect(prisma._tx.contestEntry.deleteMany).toHaveBeenCalledWith({ where: { participantId: ACCOUNT_ID, contest: { resultsPublishedAt: null } } });
+    expect(prisma._tx.contestEntry.deleteMany).not.toHaveBeenCalled();
   });
 
   it('MR-3: donations KEPT (accounting), only the free-text message erased', async () => {
@@ -820,6 +822,23 @@ describe('AccountErasureProcessor', () => {
     expect(order.indexOf('$queryRaw.raw')).toBeLessThan(order.indexOf('workCreator.update'));
     // The group events are mirrored into the action log by a trigger: nulled AFTER them, so none keeps its id.
     expect(order.lastIndexOf('groupEvent.createMany')).toBeLessThan(order.indexOf('userActionLog.updateMany'));
+  });
+
+  describe('owner 2026-12-15: a banned person cannot sign up again, even after the erasure', () => {
+    it("a banned account's address is denylisted (keyed hash) before the tombstone frees it: covers bans older than the denylist", async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, bannedAt: new Date('2026-11-01'), deletedAt: new Date() });
+      await processor.process({ accountId: ACCOUNT_ID }, {} as never);
+      const order = prisma._txCalls.map((c) => `${c.model}.${c.op}`);
+      expect(prisma._txCalls.filter((c) => c.model === 'bannedEmail')).toEqual([
+        { model: 'bannedEmail', op: 'createMany', args: { data: [{ accountId: ACCOUNT_ID, emailHash: emailHash('yuki@test.com') }], skipDuplicates: true } },
+      ]);
+      expect(order.indexOf('bannedEmail.createMany')).toBeLessThan(order.indexOf('account.update'));
+    });
+
+    it('an account that is not banned leaves no trace of its address', async () => {
+      await processor.process({ accountId: ACCOUNT_ID }, {} as never);
+      expect(prisma._txCalls.filter((c) => c.model === 'bannedEmail')).toEqual([]);
+    });
   });
 
   describe('MR-6: money owed to the erased person', () => {

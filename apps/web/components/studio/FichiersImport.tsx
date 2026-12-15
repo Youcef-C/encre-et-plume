@@ -23,7 +23,7 @@ import {
   type WorkspacePage,
 } from '@encre-et-plume/shared';
 import { addAssetVersion, createProjectAsset, createProjectAssetFromUrl, listProjectAssets } from '../../lib/api';
-import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
+import { LINK_PROPOSED_NOTICE, PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { apiErrorMessage } from '../../lib/apiError';
 import { formatBytes } from '../../lib/format';
 import { useScrollLock } from '../../lib/useScrollLock';
@@ -62,8 +62,9 @@ export default function FichiersImport({
   chapter: WorkspaceChapter | null;
   chapterPages: WorkspacePage[];
   meId: string | null;
-  /** A file landed — the parent refreshes its lists (CS-19: `proposed` when the head did not move). */
-  onImported: (proposed: boolean) => void;
+  /** A file landed — the parent refreshes its lists (CS-19: a notice when the head did not move, or when the
+   *  planche link is only proposed, Q3). */
+  onImported: (notice: string | null) => void;
   onClose: () => void;
 }) {
   useScrollLock();
@@ -124,6 +125,8 @@ export default function FichiersImport({
   const url = link.trim();
   const canReplace = !!current && rows.length === 1 && !url;
   const ready = (pending.length > 0 || !!url) && !busy && available(kind) && (scope !== 'planche' || !!pageId);
+  const noticeFor = (item: AssetItem | undefined) =>
+    item?.proposedVersion != null ? PROPOSED_NOTICE : scope === 'planche' && item?.proposedLinks?.some((l) => l.pageId === pageId) ? LINK_PROPOSED_NOTICE : null;
 
   async function submit() {
     setBusy(true);
@@ -144,7 +147,7 @@ export default function FichiersImport({
             ? await addAssetVersion(slug, current.id, { mediaId, ...(notify ? { notifyGroup: true } : {}) })
             : await createProjectAsset(slug, { mediaId, filename: row.file.name, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
         setRows((r) => r.filter((x) => x.file !== row.file));
-        onImported(item?.proposedVersion != null);
+        onImported(noticeFor(item));
       } catch (e) {
         const message = e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : null;
         patch(row.file, { status: 'error', message: message || 'Échec de l’import. Réessayez.' });
@@ -156,7 +159,7 @@ export default function FichiersImport({
       try {
         const item = await createProjectAssetFromUrl(slug, { url, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
         setLink('');
-        onImported(item?.proposedVersion != null);
+        onImported(noticeFor(item));
       } catch (e) {
         setLinkError(apiErrorMessage(e, 'Ce lien n’a pas pu être importé.'));
         left++;

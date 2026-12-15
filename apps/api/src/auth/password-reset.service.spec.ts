@@ -24,6 +24,7 @@ describe('PasswordResetService', () => {
   let service: PasswordResetService;
   let prisma: {
     account: { findUnique: jest.Mock; update: jest.Mock };
+    $queryRaw: jest.Mock;
     passwordResetToken: {
       create: jest.Mock;
       findUnique: jest.Mock;
@@ -43,6 +44,7 @@ describe('PasswordResetService', () => {
         findUnique: jest.fn().mockResolvedValue(null),
         update: jest.fn().mockResolvedValue({}),
       },
+      $queryRaw: jest.fn().mockResolvedValue([]), // fix round 2: the normal-form fallback finds nobody
       passwordResetToken: {
         create: jest.fn().mockResolvedValue({}),
         findUnique: jest.fn().mockResolvedValue(null),

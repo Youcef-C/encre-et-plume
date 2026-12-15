@@ -5,6 +5,7 @@ import type { RedisService } from '../redis/redis.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { REMEMBER_ME_MAX_AGE_S } from '../auth/session-epoch.constants';
 import { closePendingAppeal } from './sanction';
+import { allowEmailsOf, denyEmail } from './email-denylist';
 
 export const BAN_NOTE = 'Compte banni';
 export const UNBAN_NOTE = 'Compte rétabli';
@@ -99,6 +100,7 @@ export async function applyBan(
   const sanction = await tx.sanction.create({
     data: { userId, type: 'ban', reason: input.reason, sourceContext: input.sourceContext ?? null, sourceId: input.sourceId ?? null, startsAt: now, actorId, reportId: input.reportId ?? null },
   });
+  await denyEmail(tx, userId, target.email); // owner 2026-12-15: no re-signup with this address, even after an erasure
 
   const reportId = input.reportId ?? null;
   const candidates = {
@@ -146,6 +148,7 @@ export async function applyUnban(
   if (!closed.count) throw new ConflictException("Ce compte n'est pas banni.");
   await tx.account.update({ where: { id: userId }, data: { bannedAt: null } });
   await closePendingAppeal(tx, sanction.id, actorId, reason ?? 'Compte rétabli'); // AD-13: the appeal is moot once the ban is lifted
+  await allowEmailsOf(tx, userId); // the address may sign up again (an appeal lifted for a ban lands here too)
 
   const hides = await tx.moderationAction.findMany({ where: { sanctionId: sanction.id, action: 'hide' }, select: { id: true, targetType: true, targetId: true } });
   const touched = none();

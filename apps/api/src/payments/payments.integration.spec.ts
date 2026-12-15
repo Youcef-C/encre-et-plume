@@ -143,7 +143,7 @@ describe('MR-1 money path (real Postgres)', () => {
     await deliver(earned); // …stored and enqueued, but the worker has not run yet
 
     // CS-10 revocation through the real service: pins v1 and versions v2 (owner 100 %) in its transaction.
-    await new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never).revokeMember(ids.owner, ids.coauthorRow);
+    await new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never).revokeMember(ids.owner, ids.coauthorRow);
     await processor.process({ eventId: earned.id }, {} as never); // applied after the removal
 
     const lagged = await prisma.earning.findUniqueOrThrow({ where: { providerRef: `in_it_2_${tag}` }, include: { split: true } });

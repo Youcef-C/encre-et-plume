@@ -30,14 +30,15 @@ const INCLUDE = {
   editor: { select: { ...PARTY, role: true, verified: true } },
   talent: { select: PARTY },
   events: { orderBy: [{ at: 'asc' }, { id: 'asc' }], select: { status: true, at: true, actorId: true, reason: true } },
-  // CS-11: the bound title and its rights-holders (current AND former co-authors, an erased account excepted), who
-  // must all sign. The group's rights base comes from `rightsStatusMany` for the whole page (no N+1).
+  // CS-11: the bound title and its rights-holders: current AND former co-authors, who must all sign, and (owner
+  // 2026-12-15) erased ones, whose part stays held but who are never asked to sign. The group's rights base comes from
+  // `rightsStatusMany` for the whole page (no N+1).
   work: {
     select: {
       id: true,
       title: true,
       slug: true,
-      creators: { where: { account: { deletedAt: null } }, orderBy: { order: 'asc' }, select: { accountId: true, retiredAt: true, account: { select: PARTY } } },
+      creators: { orderBy: { order: 'asc' }, select: { accountId: true, retiredAt: true, account: { select: PARTY } } },
     },
   },
   signatures: { orderBy: [{ signedAt: 'asc' }, { id: 'asc' }], select: { accountId: true, signedAt: true, account: { select: PARTY } } },
@@ -61,17 +62,26 @@ export function requiredSigners(talent: { id: string; deletedAt: Date | null }, 
   const all = [...new Set([...(talent.deletedAt ? [] : [talent.id]), ...holderIds])];
   return all.length > 1 ? all : null;
 }
-const signersOf = (r: Row) => requiredSigners(r.talent, r.work ? r.work.creators.map((c) => c.accountId) : null);
+const signersOf = (r: Row) => requiredSigners(r.talent, r.work ? r.work.creators.filter((c) => !c.account.deletedAt).map((c) => c.accountId) : null);
 
 function cosignersOf(r: Row): ContractCosigner[] {
   const at = new Map(r.signatures.map((s) => [s.accountId, s.signedAt.toISOString()]));
-  // Signed: the record is who signed, whoever is in the group today.
-  if (r.status === 'signed') return r.signatures.map((s) => ({ party: party(s.account), signedAt: at.get(s.accountId)! }));
-  const required = signersOf(r);
-  if (!required) return [];
-  const accounts = new Map([[r.talentId, r.talent], ...r.work!.creators.map((c) => [c.accountId, c.account] as const)]);
-  const former = new Set(r.work!.creators.filter((c) => c.retiredAt).map((c) => c.accountId));
-  return required.map((id) => ({ party: party(accounts.get(id)!), signedAt: at.get(id) ?? null, ...(former.has(id) && { former: true }) }));
+  const creators = r.work?.creators ?? [];
+  // CS-11 (owner 2026-12-15): an erased co-author keeps their part (they worked on it), listed as held by a deleted
+  // account and never asked to sign; a signature given before the erasure stays theirs.
+  const erasedOf = (c: (typeof creators)[number]): ContractCosigner => ({ party: party(c.account), signedAt: at.get(c.accountId) ?? null, erased: true });
+  if (r.status === 'signed') {
+    // The record: who signed, whoever is in the group today, plus the parts held by accounts deleted BEFORE the
+    // signature (Account.deletedAt is set once and a credit is never deleted, so this reads the same forever).
+    const held = creators.filter((c) => c.account.deletedAt && !at.has(c.accountId) && c.account.deletedAt < r.signedAt!);
+    return [...r.signatures.map((s) => ({ party: party(s.account), signedAt: at.get(s.accountId)!, ...(s.account.deletedAt && { erased: true }) })), ...held.map(erasedOf)];
+  }
+  const erased = creators.filter((c) => c.account.deletedAt).map(erasedOf);
+  // One live rights-holder: the talent signs alone, listed beside the erased parts when there are some.
+  const required = signersOf(r) ?? (erased.length && !r.talent.deletedAt ? [r.talentId] : []);
+  const accounts = new Map([[r.talentId, r.talent], ...creators.map((c) => [c.accountId, c.account] as const)]);
+  const former = new Set(creators.filter((c) => c.retiredAt).map((c) => c.accountId));
+  return [...required.map((id) => ({ party: party(accounts.get(id)!), signedAt: at.get(id) ?? null, ...(former.has(id) && { former: true }) })), ...erased];
 }
 
 export function toContractDto(r: Row, rights?: RightsState): ContractDto {
@@ -323,7 +333,8 @@ export class ContractsService {
     const at = new Date();
     const done = await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT "status" FROM "ContractProposal" WHERE "id" = ${row.id}::uuid FOR UPDATE`;
-      if (locked?.status !== 'negotiation') throw new ConflictException('La proposition vient de changer. Rechargez la page.');
+      // Open: proposed or in negotiation (a signature needs no negotiation first, owner 2026-12-15).
+      if (!locked || !CONTRACT_TRANSITIONS[locked.status as ContractStatus]?.signed) throw new ConflictException('La proposition vient de changer. Rechargez la page.');
       const [holders, talent] = await Promise.all([
         tx.workCreator.findMany({ where: { workId: row.workId!, account: { deletedAt: null } }, select: { accountId: true } }),
         tx.account.findUnique({ where: { id: row.talentId }, select: { id: true, deletedAt: true } }),
@@ -341,7 +352,7 @@ export class ContractsService {
       await tx.contractSignature.createMany({ data: [{ contractId: row.id, accountId: actorId, signedAt: at }], skipDuplicates: true });
       const signed = new Set((await tx.contractSignature.findMany({ where: { contractId: row.id }, select: { accountId: true } })).map((s) => s.accountId));
       if (!signers.every((id) => signed.has(id))) return false;
-      await tx.contractProposal.updateMany({ where: { id: row.id, status: 'negotiation' }, data: { status: 'signed', updatedAt: at, signedAt: at } });
+      await tx.contractProposal.updateMany({ where: { id: row.id, status: locked.status }, data: { status: 'signed', updatedAt: at, signedAt: at } });
       await tx.contractEvent.create({ data: { contractId: row.id, status: 'signed', actorId, at } });
       return true;
     });

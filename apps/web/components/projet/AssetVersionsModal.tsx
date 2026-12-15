@@ -4,10 +4,11 @@
 // (desc) with note + date + author, and appends a new version through the same F-10 upload pipeline
 // (re-import never spawns a second asset). Proto modal chrome, Escape-dismissible.
 // CS-19: a version from a member without « Fusion » is PROPOSED (the head stays); a Fusion holder
-// integrates or rejects it here, and only a Fusion holder repoints the active version.
+// integrates or rejects it here, and only a Fusion holder repoints the active version. Q3 (owner decision
+// 2026-12-15): a planche link made without « Fusion » is proposed too, and settled here the same way.
 import { useEffect, useRef, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
-import type { ApiError, AssetItem, AssetVersionItem } from '@encre-et-plume/shared';
+import type { ApiError, AssetItem, AssetLinkProposalItem, AssetVersionItem } from '@encre-et-plume/shared';
 import {
   getAssetVersions,
   addAssetVersion,
@@ -16,6 +17,8 @@ import {
   getChapterScenarioVersion,
   integrateAssetVersion,
   rejectAssetVersion,
+  integrateAssetLink,
+  rejectAssetLink,
 } from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
@@ -61,6 +64,10 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [confirmReject, setConfirmReject] = useState<AssetVersionItem | null>(null);
   const [acting, setActing] = useState<number | null>(null); // proposal being integrated
+  // CS-19 Q3: proposed planche links (from the asset), minus those settled by someone else meanwhile.
+  const [goneLinks, setGoneLinks] = useState<string[]>([]);
+  const [actingLink, setActingLink] = useState<string | null>(null);
+  const [confirmRejectLink, setConfirmRejectLink] = useState<AssetLinkProposalItem | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -172,6 +179,36 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
     }
   }
 
+  /** Q3: 404/409 means someone else integrated or rejected the link first: drop the row, no error. */
+  function settleLink(e: unknown, l: AssetLinkProposalItem) {
+    const status = (e as Partial<ApiError> | null)?.statusCode;
+    if (status === 404 || status === 409) return setGoneLinks((g) => [...g, l.pageId]);
+    setRowError(apiErrorMessage(e, 'L’action n’a pas abouti. Réessayez.'));
+  }
+
+  async function integrateLink(l: AssetLinkProposalItem) {
+    setActingLink(l.pageId);
+    setRowError(null);
+    try {
+      onUpdated(await integrateAssetLink(asset.id, l.pageId)); // the planche now uses the file
+    } catch (e) {
+      settleLink(e, l);
+    } finally {
+      setActingLink(null);
+      closeRef.current?.focus(); // the clicked button unmounts with the proposal
+    }
+  }
+
+  async function rejectLink(l: AssetLinkProposalItem) {
+    setConfirmRejectLink(null);
+    setRowError(null);
+    try {
+      onUpdated(await rejectAssetLink(asset.id, l.pageId));
+    } catch (e) {
+      settleLink(e, l);
+    }
+  }
+
   async function removeVersion(version: number) {
     const before = versions;
     setConfirmDelete(null);
@@ -187,6 +224,7 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
   }
 
   const busy = phase.kind === 'uploading' || phase.kind === 'saving';
+  const proposedLinks = (asset.proposedLinks ?? []).filter((l) => !goneLinks.includes(l.pageId));
 
   return (
     <div onMouseDown={(e) => e.target === e.currentTarget && onClose()} style={overlay}>
@@ -215,6 +253,51 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
         </div>
 
         <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: 16 }}>
+          {rowError && (
+            <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
+              {rowError}
+            </div>
+          )}
+          {/* CS-19 Q3: proposed planche links come with the file, so they show even when the version list does not load. */}
+          {proposedLinks.length > 0 && (
+            <ul aria-label="Planches proposées" style={{ listStyle: 'none', margin: '0 0 10px', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {proposedLinks.map((l) => (
+                <li key={l.pageId} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}>
+                  <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+                    <div style={{ fontSize: 13, color: 'var(--ink)' }}>{`Proposé pour ${l.title}`}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
+                      <Parts items={[l.authorName, dateFr(l.createdAt)]} />
+                    </div>
+                  </div>
+                  <span style={pendingBadge}>En attente de fusion</span>
+                  {canMerge && (
+                    <button
+                      type="button"
+                      onClick={() => void integrateLink(l)}
+                      disabled={actingLink !== null}
+                      aria-label={`Intégrer le lien vers ${l.title}`}
+                      className="ep-btn-success"
+                      style={rowActionBtn}
+                    >
+                      {actingLink === l.pageId ? 'Intégration…' : 'Intégrer'}
+                    </button>
+                  )}
+                  {(canMerge || l.authorId === account?.id) && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRejectLink(l)}
+                      disabled={actingLink !== null}
+                      aria-label={`${canMerge ? 'Rejeter' : 'Retirer'} le lien vers ${l.title}`}
+                      className="ep-btn-danger-outline"
+                      style={rowActionBtn}
+                    >
+                      {canMerge ? 'Rejeter' : 'Retirer'}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {loadError ? (
             <div style={{ fontSize: 14, color: 'var(--ink2)' }}>
               Impossible de charger les versions.{' '}
@@ -228,11 +311,6 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
             <>
               {comparable && versions.length < 2 && (
                 <div style={{ fontSize: 12, color: 'var(--ink2)', marginBottom: 10 }}>Une seule version : rien à comparer.</div>
-              )}
-              {rowError && (
-                <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
-                  {rowError}
-                </div>
               )}
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {versions.map((v, i) => {
@@ -393,6 +471,16 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
           zIndex={100}
           onConfirm={() => void reject(confirmReject)}
           onCancel={() => setConfirmReject(null)}
+        />
+      )}
+      {confirmRejectLink && (
+        <ConfirmDialog
+          title={canMerge ? 'Rejeter ce lien ?' : 'Retirer cette proposition ?'}
+          message={`${asset.filename} ne sera pas lié à « ${confirmRejectLink.title} ». Le fichier reste dans Fichiers.`}
+          confirmLabel={canMerge ? 'Rejeter' : 'Retirer'}
+          zIndex={100}
+          onConfirm={() => void rejectLink(confirmRejectLink)}
+          onCancel={() => setConfirmRejectLink(null)}
         />
       )}
       {comparing !== null && versions && (

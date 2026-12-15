@@ -33,6 +33,7 @@ import { PasswordResetRequestDto, PasswordResetConfirmDto } from './dto/password
 import { RedisService } from '../redis/redis.service';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
 import { ActionLogService, clientOf } from '../action-log/action-log.service';
+import { normaliseEmail } from '../accounts/email-denylist';
 
 const COOKIE_NAME = 'ep_session';
 const SESSION_COOKIE_OPTS = {
@@ -81,7 +82,8 @@ export class AuthController {
     // M6: composite (ip,email) key alone lets a spray across many accounts from one IP through
     // uncapped — add a higher, per-IP-only ceiling alongside it.
     await this.rateLimit(`login-ip:${req.ip ?? 'unknown'}`, LOGIN_IP_LIMIT, RL_WINDOW_SECS);
-    await this.rateLimit(`login:${req.ip ?? 'unknown'}:${dto.email}`);
+    // AD-6: keyed by the address's normal form: its case, space or Gmail variants reach one account, so one bucket.
+    await this.rateLimit(`login:${req.ip ?? 'unknown'}:${normaliseEmail(dto.email)}`);
     const result = await this.authService.login(dto);
     if ('twoFactorRequired' in result) {
       return result; // no cookie; FE must POST /auth/2fa/verify
@@ -127,7 +129,7 @@ export class AuthController {
     @Req() req: AuthRequest,
   ): Promise<RequestVerificationEmailResponse> {
     await this.rateLimit(`verify-req-ip:${req.ip ?? 'unknown'}`, 10, 900);
-    await this.rateLimit(`verify-req-email:${dto.email}`, 5, 3600);
+    await this.rateLimit(`verify-req-email:${normaliseEmail(dto.email)}`, 5, 3600); // AD-6: one bucket per normal form
     await this.emailVerificationService.requestByEmail(dto.email);
     return { ok: true }; // identical body regardless of account existence
   }
@@ -173,7 +175,7 @@ export class AuthController {
     @Req() req: AuthRequest,
   ): Promise<RequestPasswordResetResponse> {
     await this.rateLimit(`pwreset-req-ip:${req.ip ?? 'unknown'}`, 10, 900);
-    await this.rateLimit(`pwreset-req-email:${dto.email}`, 5, 3600);
+    await this.rateLimit(`pwreset-req-email:${normaliseEmail(dto.email)}`, 5, 3600); // AD-6: one bucket per normal form
     await this.passwordResetService.requestReset(dto.email);
     return { ok: true }; // identical body regardless of account existence (AC-B2)
   }
