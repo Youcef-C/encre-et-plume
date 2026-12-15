@@ -48,6 +48,12 @@ export interface AdminStatsDay {
   reads: number;
   signups: number;
 }
+export interface AdminStatsPublications {
+  day: string; // yyyy-mm-dd (UTC)
+  works: number;
+  chapters: number;
+  illustrations: number;
+}
 export interface AdminStats {
   users: number;
   works: number;
@@ -59,7 +65,15 @@ export interface AdminStats {
    * credits on a public work (chapters sit under works) or a public illustration; `publishedAuthors` only the former.
    */
   funnel: { registered: number; contributors: number; creators: number; publishedAuthors: number };
-  topWorks: { id: string; slug: string; title: string; readCount: number; likeCount: number }[];
+  /**
+   * AD-7 addendum (2026-08-05): `comments` = visible comments on the work and its chapters; `interactionRate` =
+   * (likes + favoris + avis + commentaires) ÷ lectures, in percent with one decimal, null without a read.
+   */
+  topWorks: { id: string; slug: string; title: string; readCount: number; likeCount: number; favoriteCount: number; reviewCount: number; comments: number; interactionRate: number | null }[];
+  /** Public works grouped by genre, most read first (8 at most). */
+  topGenres: { genre: string; works: number; reads: number }[];
+  /** Last 30 days, one entry per day: new public works, chapters put online, public illustrations. */
+  publications: AdminStatsPublications[];
   /** Last 30 days from the nightly DailyStat rollup, one entry per day (zeros where nothing was rolled up). */
   series: AdminStatsDay[];
   /** Σ signups ÷ Σ uniques over the series, in percent with one decimal; null without any visitor. */

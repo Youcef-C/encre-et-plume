@@ -1,7 +1,8 @@
 'use client';
 
 // AD-7: « Statistiques » section of the admin console. Read-only metric cards (label + value pairs, never
-// colour-only), the registered-to-publishing funnel as three figures, the last 30 days of the F-23 rollup.
+// colour-only), the registered-to-publishing funnel as three figures, the last 30 days of the F-23 rollup, and the
+// 2026-08-05 addendum: top genres, publications per day and per type, the interaction rate of the most read works.
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { AdminStats } from '@encre-et-plume/shared';
@@ -9,6 +10,7 @@ import { getAdminStats } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 
 const nf = new Intl.NumberFormat('fr-FR');
+const nf1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
 const pct = (n: number, of: number) => `${of ? Math.round((n / of) * 100) : 0} % des comptes`;
 const sum = (s: AdminStats, k: 'visits' | 'uniques' | 'reads' | 'signups') => s.series.reduce((n, d) => n + d[k], 0);
 
@@ -103,6 +105,70 @@ export default function StatsAdmin() {
             </table>
           </div>
 
+          <h3 className="ep-page-title" style={h3}>Publications sur 30 jours</h3>
+          <dl aria-label="Publications sur 30 jours" style={grid}>
+            <Card label="Œuvres" value={nf.format(s.publications.reduce((n, d) => n + d.works, 0))} hint="nouvelles œuvres publiées" />
+            <Card label="Chapitres" value={nf.format(s.publications.reduce((n, d) => n + d.chapters, 0))} hint="mis en ligne" />
+            <Card label="Illustrations" value={nf.format(s.publications.reduce((n, d) => n + d.illustrations, 0))} hint="publiées" />
+          </dl>
+          {(() => {
+            const active = s.publications.filter((d) => d.works + d.chapters + d.illustrations > 0).reverse();
+            return active.length === 0 ? (
+              <p style={{ margin: '-14px 0 28px', fontSize: 13, color: 'var(--muted)' }}>Aucune publication sur 30 jours.</p>
+            ) : (
+              <div className="ep-card" style={{ overflowX: 'auto', marginBottom: 28 }}>
+                <table aria-label="Publications par jour" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '2px solid var(--ink)' }}>
+                      <th scope="col" style={{ ...th, textAlign: 'left' }}>Jour</th>
+                      <th scope="col" style={th}>Œuvres</th>
+                      <th scope="col" style={th}>Chapitres</th>
+                      <th scope="col" style={th}>Illustrations</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {active.map((d) => (
+                      <tr key={d.day} style={{ borderBottom: '1px solid var(--line)' }}>
+                        <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 500 }}>
+                          {new Date(`${d.day}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' })}
+                        </th>
+                        <td style={td}>{nf.format(d.works)}</td>
+                        <td style={td}>{nf.format(d.chapters)}</td>
+                        <td style={td}>{nf.format(d.illustrations)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+
+          {s.topGenres.length > 0 && (
+            <>
+              <h3 className="ep-page-title" style={h3}>Genres les plus lus</h3>
+              <div className="ep-card" style={{ overflowX: 'auto', marginBottom: 28 }}>
+                <table aria-label="Genres les plus lus" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ borderBottom: '2px solid var(--ink)' }}>
+                      <th scope="col" style={{ ...th, textAlign: 'left' }}>Genre</th>
+                      <th scope="col" style={th}>Œuvres</th>
+                      <th scope="col" style={th}>Lectures</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.topGenres.map((g) => (
+                      <tr key={g.genre} style={{ borderBottom: '1px solid var(--line)' }}>
+                        <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 500 }}>{g.genre}</th>
+                        <td style={td}>{nf.format(g.works)}</td>
+                        <td style={td}>{nf.format(g.reads)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
           {s.topWorks.length > 0 && (
             <>
               <h3 className="ep-page-title" style={h3}>Œuvres les plus lues</h3>
@@ -111,7 +177,13 @@ export default function StatsAdmin() {
                   <li key={w.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
                     <Link href={`/oeuvre/${w.slug}`} style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{w.title}</Link>
                     <span style={{ color: 'var(--muted)', fontSize: 13 }}>
-                      <b>{nf.format(w.readCount)}</b> lectures  <b>{nf.format(w.likeCount)}</b> mentions j&apos;aime
+                      <b>{nf.format(w.readCount)}</b> lectures  <b>{nf.format(w.likeCount)}</b> mentions j&apos;aime  <b>{nf.format(w.favoriteCount)}</b> favoris
+                      {'  '}<b>{nf.format(w.reviewCount)}</b> avis  <b>{nf.format(w.comments)}</b> commentaires
+                      {w.interactionRate !== null && (
+                        <>
+                          {'  '}<b>{nf1.format(w.interactionRate)} %</b> d&apos;interaction
+                        </>
+                      )}
                     </span>
                   </li>
                 ))}
