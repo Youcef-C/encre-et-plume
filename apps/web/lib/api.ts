@@ -100,7 +100,7 @@ export const getMe = (): Promise<AccountSummary> =>
 
 // ─── Age verification & 18+ gating (DR-10) ───────────────────────────────────
 import type { UpdateBirthdateRequest } from '@encre-et-plume/shared';
-import type { RightsLocationResponse, RightsResponse, TalentWorksResponse, UpdateRightsRequest } from '@encre-et-plume/shared';
+import type { RightsLocationResponse, RightsResponse, RightsVersionsResponse, TalentWorksResponse, UpdateRightsRequest } from '@encre-et-plume/shared';
 
 export const updateMyBirthdate = (birthdate: string): Promise<AccountSummary> =>
   request<AccountSummary>('/accounts/me/birthdate', {
@@ -1407,6 +1407,8 @@ export const updateRights = (slug: string, body: UpdateRightsRequest): Promise<R
   request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights`, { method: 'PATCH', body: JSON.stringify(body) });
 export const getRightsLocation = (agreementId: string): Promise<RightsLocationResponse> =>
   request<RightsLocationResponse>(`/rights/${encodeURIComponent(agreementId)}/location`);
+export const getRightsVersions = (slug: string, before?: number): Promise<RightsVersionsResponse> =>
+  request<RightsVersionsResponse>(`/projects/${encodeURIComponent(slug)}/rights/versions${before ? `?before=${before}` : ''}`);
 export const consentRights = (slug: string, version: number): Promise<RightsResponse> =>
   request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights/consent`, { method: 'POST', body: JSON.stringify({ version }) });
 

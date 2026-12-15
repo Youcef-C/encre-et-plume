@@ -1,3 +1,4 @@
+import type { RightsClause, RightsOwnershipModel } from './rights.js';
 // CS-10 — co-author permissions & revenue split ("Gérer le groupe") contracts (FE + BE agree here).
 // The group model lives on the EXISTING membership row (`WorkCreator`): `groupRole`, `permissions`,
 // `sharePct`. No parallel Member model. The permission seam (hasGroupPermission / isGroupLeader /
@@ -76,6 +77,14 @@ export interface GroupActivityItem {
   permissions?: GroupPermission[]; // role_changed: the toggles held after, when they changed
   share?: { from: number; to: number }; // share_changed, in %
   rightsVersion?: number; // rights_changed / rights_consented: the agreement version
+  /** rights_changed: what moved, before → after (from the GroupEvent). */
+  rightsChange?: {
+    ownership?: { from: RightsOwnershipModel | null; to: RightsOwnershipModel };
+    soleOwnerChanged?: boolean;
+    granted: RightsClause[];
+    withdrawn: RightsClause[];
+    notesChanged?: boolean;
+  };
 }
 
 export interface GroupMembersResponse {

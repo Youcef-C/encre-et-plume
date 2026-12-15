@@ -31,10 +31,17 @@ describe('CorrectionResolver', () => {
 
   it('CS-11: a rights agreement id opens « Droits & licence » in its project', async () => {
     mocked.getCorrectionLocation.mockRejectedValue({ statusCode: 404, message: 'Demande introuvable' });
-    mocked.getRightsLocation.mockResolvedValue({ projectSlug: 'lames-de-brume' });
+    mocked.getRightsLocation.mockResolvedValue({ projectSlug: 'lames-de-brume', member: true });
     render(<CorrectionResolver id="ag-2" />);
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/projet/lames-de-brume/groupe#droits'));
     expect(mocked.getRightsLocation).toHaveBeenCalledWith('ag-2');
+  });
+
+  it('CS-11: a former co-author (no Studio) lands on the standalone rights page', async () => {
+    mocked.getCorrectionLocation.mockRejectedValue({ statusCode: 404, message: 'Demande introuvable' });
+    mocked.getRightsLocation.mockResolvedValue({ projectSlug: 'lames-de-brume', member: false });
+    render(<CorrectionResolver id="ag-2" />);
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/droits/lames-de-brume'));
   });
 
   it('falls back to /projets when the id is not a correction (CS-2 project-activity shape)', async () => {

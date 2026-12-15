@@ -106,7 +106,8 @@ export class HomeService {
   async getRankingAllTime(): Promise<RankingRow[]> {
     return this.cached('home:ranking', async () => {
       const works = await this.prisma.work.findMany({
-        where: { ...PUBLIC_CONTENT },
+        // CS-11: the home « Classement » is a home highlight slot, so promotion; the full classement page is not.
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: RANKING_ORDER_BY,
         take: 8,
         include: WORK_META_INCLUDE,

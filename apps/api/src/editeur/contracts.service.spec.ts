@@ -18,14 +18,21 @@ const row = (over: Record<string, unknown> = {}) => ({
   workId: null, work: null, signatures: [],
   ...over,
 });
-const talentScope = (id: string) => ({ OR: [{ talentId: id }, { work: { creators: { some: { accountId: id, retiredAt: null } } } }] });
+const talentScope = (id: string) => ({ OR: [{ talentId: id }, { work: { creators: { some: { accountId: id } } } }] });
 const CO = 'co-1';
-/** CS-11: a title Yuki shares with Mira; its group's rights base fully accepted. */
+const FORMER = 'old-1';
+const creator = (id: string, name: string, retiredAt: Date | null = null) => ({ accountId: id, retiredAt, account: party(id, name) });
+/** CS-11: a title Yuki shares with Mira; its rights-holders as the include loads them (former co-authors included). */
 const sharedWork = (over = {}) => ({
   id: 'w1', title: 'Les Marées', slug: 'les-marees',
-  creators: [{ accountId: TA, account: party(TA, 'Yuki') }, { accountId: CO, account: party(CO, 'Mira') }],
-  rightsAgreements: [{ version: 2, ownershipModel: 'equal', clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, soleOwner: null, consents: [{ accountId: TA }, { accountId: CO }] }],
+  creators: [creator(TA, 'Yuki'), creator(CO, 'Mira')],
   ...over,
+});
+const ALL = { publication: true, promotion: true, concours: true, espace_editeurs: true };
+/** A RightsState as rightsStatusMany returns it: version 2, every rights-holder accepted. */
+const rightsState = (pending: string[] = []) => ({
+  agreement: { id: 'ag-2', workId: 'w1', version: 2, ownershipModel: 'equal', soleOwnerId: null, clauses: ALL, notes: null, soleOwner: null, createdBy: { displayName: 'Yuki' }, createdAt: new Date(), createdById: TA, consents: [] },
+  holders: [], solo: false, pending, notRequired: [],
 });
 const terms = (over = {}) => ({ scope: '  Les Marées, tomes 1 à 3 ', contractType: 'edition' as const, amountCents: 300000, royaltyPct: 8.5, message: ' Votre trait nous parle. ', ...over });
 
@@ -35,6 +42,9 @@ function build(found: ReturnType<typeof row> | null = row()) {
     contractEvent: { create: jest.fn().mockResolvedValue({}) },
     contractSignature: { createMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn().mockResolvedValue([{ status: 'negotiation' }]),
+    // CS-11: the signer set re-read under the lock (rights-holders + the talent's account).
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: TA }, { accountId: CO }]) },
+    account: { findUnique: jest.fn().mockResolvedValue({ id: TA, deletedAt: null }) },
   };
   const prisma = {
     contractProposal: {
@@ -47,6 +57,10 @@ function build(found: ReturnType<typeof row> | null = row()) {
     work: { findFirst: jest.fn().mockResolvedValue(null) },
     userBlock: { findFirst: jest.fn().mockResolvedValue(null) },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+    // CS-11 rightsStatusMany (the page's rights bases): none by default.
+    workCreator: { findMany: jest.fn().mockResolvedValue([]) },
+    rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) },
+    rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const talents = { assertEligible: jest.fn().mockResolvedValue(undefined) };
@@ -266,10 +280,13 @@ describe('CS-11: a contract on a shared title binds the whole group', () => {
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: CO, type: 'contract', refId: 'c1', message: expect.stringContaining('votre signature est nécessaire') }));
   });
 
-  it('shows the title, its rights base and who still has to sign', () => {
-    const { work, cosigners } = toContractDto(row({ status: 'negotiation', workId: 'w1', work: sharedWork(), signatures: [{ accountId: TA, signedAt: new Date('2026-12-03T10:00:00Z'), account: party(TA, 'Yuki') }] }) as never);
-    expect(work).toEqual({ id: 'w1', title: 'Les Marées', slug: 'les-marees', rights: { version: 2, ownershipModel: 'equal', soleOwnerName: null, clauses: expect.any(Object), complete: true } });
-    expect(cosigners.map((c) => [c.party.name, c.signedAt])).toEqual([['Yuki', '2026-12-03T10:00:00.000Z'], ['Mira', null]]);
+  it('shows the title, its rights base and who still has to sign, a former co-author included', () => {
+    const work3 = sharedWork({ creators: [creator(TA, 'Yuki'), creator(CO, 'Mira'), creator(FORMER, 'Léa', new Date())] });
+    const r = row({ status: 'negotiation', workId: 'w1', work: work3, signatures: [{ accountId: TA, signedAt: new Date('2026-12-03T10:00:00Z'), account: party(TA, 'Yuki') }] });
+    const { work, cosigners } = toContractDto(r as never, rightsState() as never);
+    expect(work).toEqual({ id: 'w1', title: 'Les Marées', slug: 'les-marees', rights: { version: 2, ownershipModel: 'equal', soleOwnerName: null, clauses: ALL, complete: true } });
+    expect(cosigners.map((c) => [c.party.name, c.signedAt, c.former ?? false])).toEqual([['Yuki', '2026-12-03T10:00:00.000Z', false], ['Mira', null, false], ['Léa', null, true]]);
+    expect(toContractDto(r as never, rightsState(['old-1']) as never).work?.rights?.complete).toBe(false);
     expect(toContractDto(row() as never)).toMatchObject({ work: null, cosigners: [] });
   });
 
@@ -285,10 +302,26 @@ describe('CS-11: a contract on a shared title binds the whole group', () => {
     expect(prisma.contractProposal.findFirst).toHaveBeenCalledTimes(2); // re-read with the new signature
   });
 
-  it('a talent who left the title never binds it alone: the remaining co-author signs too', () => {
-    expect(requiredSigners({ talentId: TA, work: sharedWork({ creators: [{ accountId: CO, account: party(CO, 'Mira') }] }) } as never)).toEqual([TA, CO]);
-    expect(requiredSigners({ talentId: TA, work: sharedWork({ creators: [{ accountId: TA, account: party(TA, 'Yuki') }] }) } as never)).toBeNull();
-    expect(requiredSigners({ talentId: TA, work: null } as never)).toBeNull();
+  it('every rights-holder signs (former co-authors too); one rights-holder signs alone; an erased account is out', () => {
+    const talent = { id: TA, deletedAt: null };
+    expect(requiredSigners(talent, [TA, CO, FORMER])).toEqual([TA, CO, FORMER]);
+    expect(requiredSigners(talent, [CO])).toEqual([TA, CO]);
+    expect(requiredSigners(talent, [TA])).toBeNull();
+    expect(requiredSigners(talent, null)).toBeNull();
+    expect(requiredSigners({ id: TA, deletedAt: new Date() }, [CO])).toBeNull();
+  });
+
+  it('the signer set is re-read under the lock: a former co-author holds the contract open until they sign', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }, { accountId: FORMER }]);
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }]);
+    await service.transition('c1', CO, 'talent', 'signed');
+    expect(tx.workCreator.findMany.mock.calls[0][0].where).toEqual({ workId: 'w1', account: { deletedAt: null } });
+    expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
+    // …and once an account is erased, the remaining rights-holders who all signed complete it on the next signature.
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }]);
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'signed' });
   });
 
   it('the last co-author to sign signs the contract (status, event, editor told)', async () => {

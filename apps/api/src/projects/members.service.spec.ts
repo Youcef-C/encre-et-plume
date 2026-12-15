@@ -90,6 +90,12 @@ describe('MembersService', () => {
       // R2-1c: revoke evicts the member from the project's Discussion thread in the same transaction.
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       conversationParticipant: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      // CS-11: a departure re-syncs the rights (Work row lock, then the rights state): no agreement by default.
+      $queryRaw: jest.fn().mockResolvedValue([{ rightsOptOuts: [] }]),
+      rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) },
+      rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
+      work: { update: jest.fn() },
+      chapter: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       $transaction: jest.fn((arg: unknown) =>
         typeof arg === 'function' ? (arg as (tx: unknown) => Promise<unknown>)(prisma) : Promise.all(arg as Promise<unknown>[]),
       ),
@@ -253,6 +259,20 @@ describe('MembersService', () => {
     });
 
     // …merged with the append-only group history: removals, departures, role / leadership / share.
+    it('CS-11: a terms change reads before → after (ownership, sole owner, clauses granted or withdrawn, précisions)', async () => {
+      prisma.invitation.findMany.mockResolvedValue([]);
+      const ALL = { publication: true, promotion: true, concours: true, espace_editeurs: true };
+      prisma.groupEvent.findMany.mockResolvedValue([
+        {
+          kind: 'rights_changed', createdAt: new Date('2026-12-09T10:00:00.000Z'), actorId: 'acc-me', subjectId: null, actor: { displayName: 'Moi' }, subject: null,
+          before: { version: 1, ownershipModel: 'equal', soleOwnerId: null, clauses: ALL },
+          after: { version: 2, ownershipModel: 'sole', soleOwnerId: 'acc-me', clauses: { ...ALL, concours: false, promotion: true }, notesChanged: true },
+        },
+      ]);
+      const [item] = (await service.getMembers('acc-me', 'lames-de-brume')).activity;
+      expect(item!.rightsChange).toEqual({ ownership: { from: 'equal', to: 'sole' }, granted: [], withdrawn: ['concours'], notesChanged: true });
+    });
+
     it('CS-11: the rights history reaches the whole group with its version', async () => {
       prisma.invitation.findMany.mockResolvedValue([]);
       const ev = (kind: string, at: string, actorId: string, subjectId: string | null, name: string) => ({
@@ -265,7 +285,7 @@ describe('MembersService', () => {
       const res = await service.getMembers('acc-me', 'lames-de-brume');
       expect(res.activity).toEqual([
         { kind: 'rights_consented', at: '2026-12-09T10:00:00.000Z', actorName: 'Yuki Moreau', targetName: null, creatorRole: null, rightsVersion: 2 },
-        { kind: 'rights_changed', at: '2026-12-08T10:00:00.000Z', actorName: 'Moi', targetName: null, creatorRole: null, rightsVersion: 2 },
+        { kind: 'rights_changed', at: '2026-12-08T10:00:00.000Z', actorName: 'Moi', targetName: null, creatorRole: null, rightsVersion: 2, rightsChange: { granted: [], withdrawn: [] } },
       ]);
     });
 

@@ -35,13 +35,18 @@ export interface RightsAgreementDto {
   updatedBy: string;
 }
 
-/** One CURRENT member's consent to the version in force. */
+/** One rights-holder's consent to the version in force: a current member, or a former co-author (still credited, so
+ *  still a rights-holder: CPI L113-3). */
 export interface RightsMemberDto {
   accountId: string;
   name: string;
   avatar: string | null;
-  /** null = « En attente ». */
+  /** null = « En attente » (or « Non requis » when `required` is false). */
   acceptedAt: string | null;
+  /** Left or was removed from the group; keeps the credit and the rights. */
+  former: boolean;
+  /** A former co-author's consent is not needed for a version that only grants more than what they accepted. */
+  required: boolean;
 }
 
 /** GET /projects/{slug}/rights (also returned by the PATCH and the consent). */
@@ -53,8 +58,20 @@ export interface RightsResponse {
   solo: boolean;
   /** Every current member accepted the version in force (always true for a solo project). Publishing needs it. */
   complete: boolean;
-  viewer: { canEdit: boolean; accepted: boolean };
+  /** `former`: the viewer is a former co-author (read and consent only). */
+  viewer: { canEdit: boolean; accepted: boolean; former: boolean };
 }
+
+/** One version of the append-only history, newest first (GET /projects/{slug}/rights/versions). */
+export interface RightsVersionDto extends RightsAgreementDto {
+  consents: { name: string; acceptedAt: string }[];
+}
+export interface RightsVersionsResponse {
+  items: RightsVersionDto[];
+  /** Pass as `?before=` for the older page; null at the first version. */
+  nextBefore: number | null;
+}
+export const RIGHTS_VERSIONS_PAGE = 10;
 
 /** PATCH /projects/{slug}/rights: the whole terms. A change writes a new version and resets every consent. */
 export interface UpdateRightsRequest {
@@ -82,4 +99,6 @@ export interface RightsSummary {
 /** GET /rights/:id/location: where a rights notification opens (the project's « Droits & licence »). */
 export interface RightsLocationResponse {
   projectSlug: string;
+  /** false = a former co-author: the Studio is closed to them, the standalone /droits/{slug} page opens instead. */
+  member: boolean;
 }

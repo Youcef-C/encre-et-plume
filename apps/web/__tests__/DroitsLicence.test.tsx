@@ -5,7 +5,7 @@ import { RIGHTS_DEFAULT_CLAUSES, type RightsResponse } from '@encre-et-plume/sha
 
 // CS-11 « Droits & licence » (Gérer le groupe › Rôles & droits): the terms read as a document, one consent row per
 // member, the member's own « J'accepte » + confirm, and the leadership's edit with the reset warning.
-vi.mock('../lib/api', () => ({ getRights: vi.fn(), updateRights: vi.fn(), consentRights: vi.fn() }));
+vi.mock('../lib/api', () => ({ getRights: vi.fn(), updateRights: vi.fn(), consentRights: vi.fn(), getRightsVersions: vi.fn() }));
 
 import * as api from '../lib/api';
 import DroitsLicence from '../components/projet/DroitsLicence';
@@ -21,12 +21,12 @@ const rights = (over: Partial<RightsResponse> = {}): RightsResponse => ({
     updatedBy: 'Camille Roux',
   },
   members: [
-    { accountId: 'acc-me', name: 'Camille Roux', avatar: null, acceptedAt: '2026-12-02T10:00:00.000Z' },
-    { accountId: 'acc-yuki', name: 'Yuki Moreau', avatar: null, acceptedAt: null },
+    { accountId: 'acc-me', name: 'Camille Roux', avatar: null, acceptedAt: '2026-12-02T10:00:00.000Z', former: false, required: true },
+    { accountId: 'acc-yuki', name: 'Yuki Moreau', avatar: null, acceptedAt: null, former: false, required: true },
   ],
   solo: false,
   complete: false,
-  viewer: { canEdit: false, accepted: false },
+  viewer: { canEdit: false, accepted: false, former: false },
   ...over,
 });
 
@@ -58,7 +58,7 @@ describe('CS-11 Droits & licence', () => {
   });
 
   it("the member accepts from their own session: « J'accepte » then confirm, for the version read", async () => {
-    vi.mocked(api.consentRights).mockResolvedValue(rights({ viewer: { canEdit: false, accepted: true } }));
+    vi.mocked(api.consentRights).mockResolvedValue(rights({ viewer: { canEdit: false, accepted: true, former: false } }));
     render(<DroitsLicence slug="lames-de-brume" />);
     const confirm = await screen.findByRole('button', { name: 'Confirmer mon accord' });
     expect(confirm).toBeDisabled();
@@ -69,15 +69,15 @@ describe('CS-11 Droits & licence', () => {
   });
 
   it('a complete agreement reads « Accord complet » and asks nothing', async () => {
-    vi.mocked(api.getRights).mockResolvedValue(rights({ complete: true, viewer: { canEdit: false, accepted: true } }));
+    vi.mocked(api.getRights).mockResolvedValue(rights({ complete: true, viewer: { canEdit: false, accepted: true, former: false } }));
     render(<DroitsLicence slug="lames-de-brume" />);
     expect(await screen.findByText('Accord complet')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirmer mon accord' })).toBeNull();
   });
 
   it('the leadership edits the terms; saving warns that every consent goes back to « En attente »', async () => {
-    vi.mocked(api.getRights).mockResolvedValue(rights({ viewer: { canEdit: true, accepted: true } }));
-    vi.mocked(api.updateRights).mockResolvedValue(rights({ viewer: { canEdit: true, accepted: false } }));
+    vi.mocked(api.getRights).mockResolvedValue(rights({ viewer: { canEdit: true, accepted: true, former: false } }));
+    vi.mocked(api.updateRights).mockResolvedValue(rights({ viewer: { canEdit: true, accepted: false, former: false } }));
     render(<DroitsLicence slug="lames-de-brume" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier les termes' }));
     expect(screen.getByLabelText('Publication sur Encre & Plume')).toBeDisabled();
@@ -96,7 +96,7 @@ describe('CS-11 Droits & licence', () => {
   });
 
   it('no agreement yet: the leadership is offered the default terms to propose', async () => {
-    vi.mocked(api.getRights).mockResolvedValue(rights({ agreement: null, viewer: { canEdit: true, accepted: false } }));
+    vi.mocked(api.getRights).mockResolvedValue(rights({ agreement: null, viewer: { canEdit: true, accepted: false, former: false } }));
     vi.mocked(api.updateRights).mockResolvedValue(rights());
     render(<DroitsLicence slug="lames-de-brume" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Proposer ces termes' }));
@@ -113,6 +113,33 @@ describe('CS-11 Droits & licence', () => {
     vi.mocked(api.getRights).mockResolvedValue(rights({ agreement: null, solo: true, complete: true, members: [rights().members[0]!] }));
     render(<DroitsLicence slug="lames-de-brume" />);
     expect(await screen.findByText(/votre accord est implicite à la première publication/)).toBeInTheDocument();
+  });
+
+  it('a former co-author is listed apart, « Non requis » when the terms only grant more; viewing as one shows why they still count', async () => {
+    const lea = { accountId: 'acc-lea', name: 'Léa Martin', avatar: null, acceptedAt: null, former: true, required: false };
+    vi.mocked(api.getRights).mockResolvedValue(rights({ members: [...rights().members, lea], viewer: { canEdit: false, accepted: false, former: true } }));
+    render(<DroitsLicence slug="lames-de-brume" />);
+    const consents = await screen.findByRole('list', { name: 'Consentements' });
+    const row = within(consents).getByText('Léa Martin').closest('li')!;
+    expect(row).toHaveTextContent('a quitté le groupe');
+    expect(row).toHaveTextContent('Non requis');
+    expect(screen.getByText('1 acceptation en attente')).toBeInTheDocument(); // Léa is not counted
+    expect(screen.getByText(/vous restez titulaire des droits/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Modifier les termes' })).toBeNull();
+  });
+
+  it('the version history loads on demand, newest first, with who accepted each version, paged', async () => {
+    const version = (n: number) => ({ ...rights().agreement!, version: n, consents: [{ name: 'Camille Roux', acceptedAt: '2026-12-02T10:00:00.000Z' }] });
+    vi.mocked(api.getRightsVersions).mockResolvedValueOnce({ items: [version(2)], nextBefore: 2 }).mockResolvedValueOnce({ items: [version(1)], nextBefore: null });
+    render(<DroitsLicence slug="lames-de-brume" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Historique des versions' }));
+    const list = await screen.findByRole('list', { name: 'Historique des versions' });
+    expect(list).toHaveTextContent('Version 2');
+    expect(list).toHaveTextContent('retiré : participation aux concours');
+    expect(list).toHaveTextContent('Acceptée par Camille Roux (2 décembre 2026)');
+    await userEvent.click(screen.getByRole('button', { name: 'Versions précédentes' }));
+    expect(api.getRightsVersions).toHaveBeenLastCalledWith('lames-de-brume', 2);
+    expect(await within(list).findByText('Version 1')).toBeInTheDocument();
   });
 
   it('a load failure says so and retries', async () => {

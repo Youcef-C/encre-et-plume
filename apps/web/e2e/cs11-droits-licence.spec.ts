@@ -107,6 +107,25 @@ test.describe('CS-11 Droits & licence, e2e-cs11-droits (A leader, B member)', ()
     await expect(page.locator('.ep-groupe-activity')).toContainText('a modifié les droits & licence (version 2)', { timeout: 10_000 });
   });
 
+  test('CS11-E7: a removed co-author keeps the rights: reads them on /droits, and nothing publishes without them', async ({ page, browser }) => {
+    await login(page, A_EMAIL);
+    const req = page.context().request;
+    const group = await (await req.get(`${API}/projects/${SLUG}/members`)).json();
+    const b = group.members.find((m: { name: string }) => m.name === 'E2E CS10_B');
+    expect((await req.delete(`${API}/members/${b.id}`)).ok()).toBeTruthy();
+    // A switches to sole ownership: B, a former co-author, must consent before anything publishes.
+    const terms = { ownershipModel: 'sole', soleOwnerId: group.members.find((m: { isOwner: boolean }) => m.isOwner).accountId, clauses: { publication: true, promotion: true, concours: false, espace_editeurs: true } };
+    expect((await req.patch(`${API}/projects/${SLUG}/rights`, { data: terms })).ok()).toBeTruthy();
+    await page.goto(`/projet/${SLUG}/publier?ch=1`);
+    await expect(page.locator('[data-check="droits"]')).toHaveAttribute('data-blocking', 'true', { timeout: 10_000 });
+    await asB(browser, async (bp) => {
+      await bp.goto(`/droits/${SLUG}`);
+      await expect(section(bp).getByText(/vous restez titulaire des droits/)).toBeVisible({ timeout: 10_000 });
+      await expect(section(bp).getByRole('button', { name: 'Modifier les termes' })).toHaveCount(0);
+      await expect(section(bp).getByRole('button', { name: 'Confirmer mon accord' })).toBeVisible();
+    });
+  });
+
   test('CS11-E6: the section fits a phone (no horizontal overflow at 375)', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
     await login(page, A_EMAIL);

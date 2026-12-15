@@ -85,6 +85,10 @@ describe('Mon activité (AD-10, self view)', () => {
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reject' } }))).toBe('Participation refusée');
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reviewer-add', accountId: 'p1' } }))).toBe('Membre du jury ajouté');
     expect(actionDetail(item({ action: 'moderation', metadata: { action: 'delete' } }))).toBe('Contenu supprimé');
+    // CS-11: a rights change or consent names its agreement version; a contract co-signature carries nothing more.
+    expect(actionDetail(item({ action: 'rights_agreement_updated', metadata: { version: 3 } }))).toBe('Version 3');
+    expect(actionDetail(item({ action: 'rights_consented', metadata: { version: 3 } }))).toBe('Version 3');
+    expect(actionDetail(item({ action: 'contract_signature', metadata: null }))).toBeNull();
     expect(actionDetail(item({ action: 'subscription_cancel' }))).toBeNull();
   });
 

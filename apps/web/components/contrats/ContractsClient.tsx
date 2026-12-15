@@ -6,7 +6,8 @@
 // to the signed-in account. Each row shows the terms, a text status badge and the append-only history
 // (who, when). The buttons are exactly the moves CONTRACT_TRANSITIONS allows this side; signing and
 // declining are irreversible, so they take a confirmation step. CS-11: a contract that binds a shared title shows
-// the title, its group's rights base and every co-author's signature; a co-author signs or refuses, never negotiates.
+// the title, its group's rights base and every rights-holder's signature (former co-authors included); a co-author
+// signs or refuses, never negotiates.
 import { useState } from 'react';
 import Link from 'next/link';
 import {
@@ -59,8 +60,11 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
   // CS-11: on the talent side the viewer may be a co-author of the bound title rather than the addressee.
   const coauthor = side === 'talent' && viewerId !== c.talent.id;
   const signedByMe = c.cosigners.some((x) => x.party.id === viewerId && x.signedAt);
+  // Every rights-holder still required has signed, yet it is open (an erased account left the set): any of them
+  // signs again to complete it, the server re-reads the set under its lock.
+  const allSigned = c.cosigners.length > 0 && c.cosigners.every((x) => x.signedAt);
   const moves = (Object.entries(CONTRACT_TRANSITIONS[c.status]) as [ContractStatus, readonly ContractSide[]][])
-    .filter(([to, who]) => who.includes(side) && !(coauthor && to === 'negotiation') && !(signedByMe && to === 'signed'))
+    .filter(([to, who]) => who.includes(side) && !(coauthor && to === 'negotiation') && !(signedByMe && to === 'signed' && !allSigned))
     .map(([to]) => [to, MOVES[side][to]!] as const);
   const who = (h: ContractEventDto) =>
     h.side === 'editor' ? c.houseName : (c.cosigners.find((x) => x.party.id === h.actorId)?.party.name ?? c.talent.name);
@@ -144,6 +148,7 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
               {x.signedAt && <CheckIcon size={11} aria-hidden="true" />}
               <span>
                 <b>{x.party.name}</b>
+                {x.former && <span style={{ color: 'var(--muted2)' }}> (a quitté le groupe)</span>}
                 <span style={{ color: x.signedAt ? 'var(--muted)' : 'var(--red-text)' }}> : {x.signedAt ? `signé le ${date(x.signedAt)}` : 'signature en attente'}</span>
               </span>
             </li>
@@ -158,8 +163,8 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
           </li>
         ))}
       </ol>
-      {signedByMe && c.status === 'negotiation' && (
-        <p style={{ margin: 0, fontSize: 12, fontWeight: 700 }}>Vous avez signé : en attente des autres membres du groupe.</p>
+      {signedByMe && c.status === 'negotiation' && !allSigned && (
+        <p style={{ margin: 0, fontSize: 12, fontWeight: 700 }}>Vous avez signé : en attente des autres titulaires des droits.</p>
       )}
       {moves.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

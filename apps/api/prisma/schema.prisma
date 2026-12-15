@@ -772,6 +772,7 @@ model Chapter {
   endNote         String? // « Mot de fin », shown after the last planche
   announcedAt     DateTime? // CS-9: announce CLAIM time (guarded updateMany); a claim older than 10 min without announceDoneAt is stale and retaken
   announceDoneAt  DateTime? // CS-9: set once the follower fan-out finished
+  rightsHeldAt    DateTime? // CS-11: a due scheduled release held for pending rights consents (group told once); cleared when the agreement completes
   notifyFollowers Boolean           @default(false) // CS-9: « Prévenir les abonnés », kept so the sweep can announce a release whose delayed job was lost
   allowComments   Boolean           @default(true) // 5F options
   allowOffline    Boolean           @default(false)

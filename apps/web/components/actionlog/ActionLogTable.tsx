@@ -50,6 +50,9 @@ export function actionDetail(i: UserActionLogItem): string | null {
       return label(EDITOR_VERIFICATION_STATUS_LABEL, m['status']);
     case 'contract_status':
       return label(CONTRACT_STATUS_LABEL, m['status']);
+    case 'rights_agreement_updated':
+    case 'rights_consented':
+      return typeof m['version'] === 'number' ? `Version ${m['version']}` : null; // CS-11
     default:
       return null;
   }

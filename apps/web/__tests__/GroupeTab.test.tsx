@@ -353,13 +353,22 @@ describe('5B — viewer rights and side cards', () => {
     const ev = (kind: GroupActivityItem['kind'], day: number, actorName: string): GroupActivityItem => ({
       kind, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`, actorName, targetName: null, creatorRole: null, rightsVersion: 2,
     });
-    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ activity: [ev('rights_consented', 9, 'Yuki Moreau'), ev('rights_changed', 8, 'Camille Roux')] }));
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({
+        activity: [
+          ev('rights_consented', 9, 'Yuki Moreau'),
+          ev('rights_changed', 8, 'Camille Roux'),
+          { ...ev('rights_changed', 7, 'Camille Roux'), rightsVersion: 3, rightsChange: { ownership: { from: 'equal', to: 'sole' }, granted: ['espace_editeurs'], withdrawn: ['concours'], notesChanged: true } },
+        ],
+      }),
+    );
     renderTab();
     const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
     const items = await feed.findAllByRole('listitem');
     expect(items.map((li) => li.querySelector('.ep-parts > :nth-child(2)')?.textContent)).toEqual([
       'Yuki a accepté les droits & licence (version 2)',
       'Camille a modifié les droits & licence (version 2)',
+      "Camille a modifié les droits & licence (version 3) : Copropriété à parts égales → Propriétaire unique ; retiré : participation aux concours ; accordé : visibilité dans l'espace éditeurs ; précisions modifiées",
     ]);
   });
 });

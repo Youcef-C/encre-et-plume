@@ -182,12 +182,27 @@ describe('ContractsClient, a shared title (CS-11)', () => {
     expect(screen.getByRole('button', { name: 'Refuser' })).toBeInTheDocument();
   });
 
+  it('a former co-author signs too, told apart; once every remaining signature is in, « Signer » completes it', async () => {
+    const lea = { party: { id: 'lea', name: 'Léa Martin', slug: null, avatar: null }, signedAt: null, former: true };
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([shared({ cosigners: [...shared().cosigners, lea] })]));
+    const { unmount } = renderTalent({ id: 'lea', displayName: 'Léa Martin', role: 'utilisateur' } as AccountSummary);
+    expect(await screen.findByRole('list', { name: 'Signatures' })).toHaveTextContent('Léa Martin (a quitté le groupe) : signature en attente');
+    expect(screen.getByRole('button', { name: 'Signer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Négocier' })).toBeNull();
+    unmount();
+    const signed = (x: ContractDto['cosigners'][number]) => ({ ...x, signedAt: '2026-12-04T10:00:00.000Z' });
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([shared({ cosigners: shared().cosigners.map(signed) })]));
+    renderTalent(me);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    expect(screen.getByRole('button', { name: 'Signer' })).toBeInTheDocument();
+  });
+
   it('once the viewer signed, it waits for the others: no second « Signer »', async () => {
     vi.mocked(api.getMyContracts).mockResolvedValue(page([shared()]));
     renderTalent(me);
     await screen.findByRole('link', { name: 'Les Marées' });
     expect(screen.queryByRole('button', { name: 'Signer' })).toBeNull();
-    expect(screen.getByText('Vous avez signé : en attente des autres membres du groupe.')).toBeInTheDocument();
+    expect(screen.getByText('Vous avez signé : en attente des autres titulaires des droits.')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: 'Historique' })).getByText(/En négociation le 2 déc. 2026 par Yuki Moreau/)).toBeInTheDocument();
   });
 });

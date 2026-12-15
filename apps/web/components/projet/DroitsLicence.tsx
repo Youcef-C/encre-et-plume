@@ -23,6 +23,9 @@ import OnBrandSelect from '../form/OnBrandSelect';
 import { CheckIcon, XIcon } from '../icons';
 import ConfirmDialog from './ConfirmDialog';
 import { MemberAvatar } from '../studio/groupe-shared';
+import Parts from '../Parts';
+import RightsHistory from './RightsHistory';
+import '../studio/groupe.css'; // also rendered on its own (/droits/[slug]) for a former co-author
 
 const dateLabel = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 const errorOf = (e: unknown) => (e as ApiError)?.message ?? 'Une erreur est survenue. Veuillez réessayer.';
@@ -78,7 +81,7 @@ export default function DroitsLicence({ slug }: { slug: string }) {
   }
 
   const a = data.agreement;
-  const pending = data.members.filter((m) => !m.acceptedAt).length;
+  const pending = data.members.filter((m) => !m.acceptedAt && m.required).length;
   // No agreement yet: the leadership starts from the proposed defaults (the platform's behaviour today).
   const form = draft ?? (!a && data.viewer.canEdit ? { ownershipModel: 'equal' as const, soleOwnerId: null, clauses: RIGHTS_DEFAULT_CLAUSES, notes: null } : null);
   const status = data.solo ? 'Projet solo' : !a ? 'Aucun accord' : data.complete ? 'Accord complet' : `${pending} acceptation${pending > 1 ? 's' : ''} en attente`;
@@ -105,15 +108,20 @@ export default function DroitsLicence({ slug }: { slug: string }) {
 
   return (
     <section id="droits" className="ep-groupe-card" aria-labelledby={`${id}-title`}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '14px 18px', borderBottom: '2px solid var(--ink)' }}>
-        <h2 id={`${id}-title`} style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 400, textTransform: 'uppercase' }}>
-          Droits &amp; licence
-        </h2>
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: a && !data.complete ? 'var(--red-text)' : 'var(--ink)' }}>
-          {data.complete && a && <CheckIcon size={13} aria-hidden="true" />}
+      <div className="ep-droits-cardhead">
+        <h2 id={`${id}-title`}>Droits &amp; licence</h2>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, color: a && !data.complete ? 'var(--red-text)' : undefined }}>
+          {data.complete && a && <CheckIcon size={11} aria-hidden="true" />}
           {status}
         </span>
       </div>
+
+      {data.viewer.former && (
+        <p style={{ ...block, borderTop: 'none', margin: 0, fontSize: 13, lineHeight: 1.5 }}>
+          Vous avez quitté le groupe : vous restez titulaire des droits sur ce que vous avez créé. Votre accord est demandé
+          pour tout changement qui touche à la propriété, aux précisions ou qui retire une clause que vous aviez accordée.
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="ep-groupe-error">
@@ -265,10 +273,20 @@ export default function DroitsLicence({ slug }: { slug: string }) {
                 style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 0', borderBottom: '1px solid var(--line)', fontSize: 13 }}
               >
                 <MemberAvatar avatar={m.avatar} size={26} />
-                <b>{m.name}</b>
-                <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: m.acceptedAt ? 400 : 700, color: m.acceptedAt ? 'var(--muted)' : 'var(--red-text)' }}>
+                {/* A former co-author keeps the credit and the rights (CPI L113-3): listed, told apart, never dropped. */}
+                {m.former ? <Parts items={[m.name, 'a quitté le groupe']} /> : <b>{m.name}</b>}
+                <span
+                  style={{
+                    marginLeft: 'auto',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontWeight: m.acceptedAt || !m.required ? 400 : 700,
+                    color: m.acceptedAt || !m.required ? 'var(--muted)' : 'var(--red-text)',
+                  }}
+                >
                   {m.acceptedAt && <CheckIcon size={12} aria-hidden="true" />}
-                  {m.acceptedAt ? `Accepté le ${dateLabel(m.acceptedAt)}` : 'En attente'}
+                  {m.acceptedAt ? `Accepté le ${dateLabel(m.acceptedAt)}` : m.required ? 'En attente' : 'Non requis (ces termes ne font qu’ajouter des droits)'}
                 </span>
               </li>
             ))}
@@ -302,6 +320,8 @@ export default function DroitsLicence({ slug }: { slug: string }) {
           </div>
         ))}
       </div>
+
+      {a && <RightsHistory slug={slug} />}
 
       {confirming && (
         <ConfirmDialog

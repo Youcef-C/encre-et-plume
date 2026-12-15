@@ -46,10 +46,12 @@ describe('HomeService', () => {
   });
 
   describe('CS-11: promotion is a clause the group grants', () => {
-    it('a work whose group withdrew « Extraits pour la promotion » is never featured nor in the week trending strip', async () => {
+    it('a work whose group withdrew « Extraits pour la promotion » is never featured, nor in the week trending strip or the home « Classement » slot', async () => {
       prisma.work.findMany.mockResolvedValue([]);
       await service.getFeatured();
       await service.getTrendingThisWeek();
+      await service.getRankingAllTime();
+      expect(prisma.work.findMany).toHaveBeenCalledTimes(3);
       for (const [args] of prisma.work.findMany.mock.calls) expect(args.where).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
     });
   });
@@ -122,7 +124,7 @@ describe('HomeService', () => {
       const result = await service.getRankingAllTime();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { ...PUBLIC_CONTENT },
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
         take: 8,
         include: WORK_META_INCLUDE,

@@ -22,6 +22,9 @@ type PublishPageRow = {
   corrections: OpenCorrectionRow[];
 };
 
+/** CS-11: the refusal when a rights-holder has not accepted the agreement in force. */
+export const RIGHTS_PENDING_MESSAGE = 'Chaque titulaire des droits doit accepter les droits & licence avant la publication.';
+
 export type PublishOptions = Pick<PublishChapterRequest, 'premium' | 'allowComments' | 'allowOffline' | 'readingVersion' | 'notifyFollowers'>;
 
 /**
@@ -66,6 +69,12 @@ export async function commitChapterPublish(
     // offline check and our commit; once that delete has committed the row no longer matches.
     const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
     if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+    // CS-11: the rights gate, read again INSIDE the transaction. The Work row is share-locked, so a terms change or a
+    // consent (which lock it for update in syncRightsOptOuts) cannot slip between this read and the commit.
+    await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${chapter.workId}::uuid FOR SHARE`;
+    if ((await rightsStatus(tx, chapter.workId)).pending.length > 0) {
+      throw new ConflictException({ statusCode: 409, message: RIGHTS_PENDING_MESSAGE, blockers: ['droits'] });
+    }
     await tx.planche.deleteMany({ where: { chapterId } });
     await tx.planche.createMany({
       data: checked.map((c, i) => ({
@@ -86,6 +95,7 @@ export async function commitChapterPublish(
         allowOffline: Boolean(body.allowOffline),
         readingVersion: Boolean(body.readingVersion),
         notifyFollowers: Boolean(body.notifyFollowers),
+        rightsHeldAt: null, // CS-11: a re-publish passed the gate above
         announcedAt: null,
         announceDoneAt: null,
       },

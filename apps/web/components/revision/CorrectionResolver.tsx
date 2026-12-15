@@ -31,7 +31,8 @@ export default function CorrectionResolver({ id }: { id: string }) {
       .catch(() =>
         api
           .getRightsLocation(id)
-          .then((loc) => alive && router.replace(`/projet/${loc.projectSlug}/groupe#droits`))
+          // A member opens the Studio section; a former co-author (no Studio) the standalone page.
+          .then((loc) => alive && router.replace(loc.member ? `/projet/${loc.projectSlug}/groupe#droits` : `/droits/${loc.projectSlug}`))
           .catch(() => alive && router.replace('/projets')),
       );
     return () => {

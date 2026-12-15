@@ -40,8 +40,8 @@ function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boo
     work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }), findMany: jest.fn().mockResolvedValue([]) },
     illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }), findMany: jest.fn().mockResolvedValue([]) },
     // CS-11: a solo work by default (decides alone)
-    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'a' }]) },
-    rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) },
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'w1', accountId: 'a', retiredAt: null }]) },
+    rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const blocks = {
     hiddenAuthorIds: jest.fn().mockResolvedValue(new Set(opts.blocked ?? [])),
@@ -103,12 +103,12 @@ describe('ContestsService.enter', () => {
 
   it('CS-11: one co-author cannot enter a shared work alone: the group must have granted « Participation aux concours »', async () => {
     const { service, prisma } = build();
-    prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'a' }, { accountId: 'b' }]);
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w1', accountId: 'a', retiredAt: null }, { workId: 'w1', accountId: 'b', retiredAt: null }]);
     await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
-    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag', version: 1, clauses: { publication: true, promotion: true, concours: false, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] });
+    prisma.rightsAgreement.findMany.mockResolvedValue([{ id: 'ag', workId: 'w1', version: 1, clauses: { publication: true, promotion: true, concours: false, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] }]);
     await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
     expect(prisma.contestEntry.create).not.toHaveBeenCalled();
-    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag', version: 1, clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] });
+    prisma.rightsAgreement.findMany.mockResolvedValue([{ id: 'ag', workId: 'w1', version: 1, clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] }]);
     await expect(service.enter('a', 'c1', { workId: 'w1' })).resolves.toBeDefined();
   });
 

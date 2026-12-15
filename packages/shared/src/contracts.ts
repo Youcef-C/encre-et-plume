@@ -75,10 +75,13 @@ export interface ContractWork {
   rights: RightsSummary | null;
 }
 
-/** CS-11: on a co-authored title every current co-author signs; the contract is signed when the last one does. */
+/** CS-11: on a co-authored title every rights-holder (current and former co-authors) signs; the contract is signed
+ *  when the last one does. */
 export interface ContractCosigner {
   party: ContractParty;
   signedAt: string | null;
+  /** A former co-author: left the group, keeps the credit and the rights (CS-11), so signs too. */
+  former?: boolean;
 }
 
 /** PATCH /editeur/contracts/:id and PATCH /me/contracts/:id body. */
