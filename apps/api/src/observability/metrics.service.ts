@@ -1,6 +1,7 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from 'prom-client';
 import { QueueService } from '../queue/queue.service';
+import { RedisService } from '../redis/redis.service';
 import { QUEUE_NAMES, DEAD_LETTER_QUEUE } from '@encre-et-plume/shared';
 
 /**
@@ -9,6 +10,9 @@ import { QUEUE_NAMES, DEAD_LETTER_QUEUE } from '@encre-et-plume/shared';
  * ponytail: queue_depth refreshed in expose() (async scrape-time pull) rather than prom-client's
  * sync collect() callback — avoids async-in-sync complexity with no runtime cost difference.
  */
+/** MR-6: where the last reconciliation leaves its result (reconciliation.ts writes it). */
+export const RECONCILIATION_KEY = 'reconciliation:last';
+
 @Injectable()
 export class MetricsService {
   readonly register = new Registry();
@@ -25,10 +29,14 @@ export class MetricsService {
   private readonly signupsTotal: Counter;
   readonly paymentsTotal: Counter; // declared; MR wires status='succeeded'|'failed'
   private readonly reconciliationDrift: Gauge;
+  private readonly reconciliationLastRun: Gauge;
   private readonly emailSentTotal: Counter;
   private readonly emailFailedTotal: Counter;
 
-  constructor(@Optional() private readonly queueService?: QueueService) {
+  constructor(
+    @Optional() private readonly queueService?: QueueService,
+    @Optional() private readonly redis?: RedisService, // the class (not a Pick): Nest resolves it by type
+  ) {
     collectDefaultMetrics({ register: this.register });
 
     this.httpRequestsTotal = new Counter({
@@ -116,6 +124,12 @@ export class MetricsService {
       registers: [this.register],
     });
 
+    this.reconciliationLastRun = new Gauge({
+      name: 'payments_reconciliation_last_run_seconds',
+      help: 'When the last daily reconciliation ran (unix seconds): an alert when it is older than a day',
+      registers: [this.register],
+    });
+
     // F-16: e-mail delivery counters
     this.emailSentTotal = new Counter({
       name: 'email_sent_total',
@@ -195,6 +209,14 @@ export class MetricsService {
           }
         }),
       );
+    }
+    // MR-6: the reconciliation runs on one worker; every instance exposes that run, kept in Redis (not a stale
+    // per-process gauge).
+    const last = await this.redis?.get(RECONCILIATION_KEY).catch(() => null);
+    if (last) {
+      const { at, drift } = JSON.parse(last) as { at: string; drift: Record<string, number> };
+      for (const [kind, n] of Object.entries(drift)) this.reconciliationDrift.set({ kind }, n);
+      this.reconciliationLastRun.set(Date.parse(at) / 1000);
     }
     return this.register.metrics();
   }

@@ -42,7 +42,7 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
     if (job?.name === PAYOUT_RUN_JOB) return this.runScheduled();
     if (job?.name === MONEY_REDRIVE_JOB) return this.redrive();
     if (job?.name === RECONCILE_JOB) {
-      await reconcile(this.prisma, this.provider, this.metrics);
+      await reconcile(this.prisma, this.provider, this.metrics, new Date(), { queue: this.queues, redis: this.redis });
       return;
     }
     if (job?.name === PAYOUT_JOB && data.payoutId) return this.pay(data.payoutId);

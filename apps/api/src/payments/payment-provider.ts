@@ -135,7 +135,13 @@ export interface PaymentProvider {
    * PayoutRejectedError when the provider will never pay it; any other error is worth retrying.
    */
   payOut(input: { payoutId: string; accountRef: string | null; amountCents: number }): Promise<{ ref: string }>;
-  /** MR-6 reconciliation: our charges and payout transfers the provider recorded in [from, to); null: the fake keeps none. */
+  /** MR-6 reconciliation: the tier a provider subscription is tagged with (metadata.tierId); null with the fake. */
+  subscriptionTierTag(providerRef: string): Promise<string | null>;
+  /**
+   * MR-6 reconciliation: the money that reached (or left) our balance in [from, to), by balance transaction: our
+   * charges keyed as the ledger keys them (a subscription invoice, a donation's payment), our payout transfers.
+   * Null: the fake keeps no ledger of its own.
+   */
   moneyBetween(from: Date, to: Date): Promise<{ charges: ProviderMoney[]; transfers: (ProviderMoney & { payoutId: string | null })[] } | null>;
   /** Verifies the provider signature over the raw body; throws when it does not match. */
   verifyEvent(rawBody: Buffer, signature: string | undefined): ProviderEvent;
@@ -330,23 +336,35 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
     },
     async moneyBetween(from, to) {
       const created = { gte: Math.floor(from.getTime() / 1000), lt: Math.floor(to.getTime() / 1000) };
+      // An invoice or a checkout precedes its money: which payment intents are ours is looked up two days back.
+      const before = { gte: created.gte - 2 * 86_400, lt: created.lt };
       const at = (s: number) => new Date(s * 1000);
+      const idOf = (x: string | { id: string } | null | undefined) => (typeof x === 'string' ? x : (x?.id ?? null));
+      const ours = new Map<string, string>(); // payment intent → the ledger's key (the invoice, or the payment itself)
+      for await (const ip of stripe.invoicePayments.list({ created: before, status: 'paid', limit: 100, expand: ['data.invoice'] })) {
+        const inv = ip.invoice as Stripe.Invoice;
+        const pi = idOf(ip.payment?.payment_intent);
+        if (pi && inv.id && inv.parent?.subscription_details?.metadata?.['subscriptionId']) ours.set(pi, inv.id);
+      }
+      for await (const cs of stripe.checkout.sessions.list({ created: before, limit: 100 })) {
+        const pi = idOf(cs.payment_intent);
+        if (pi && cs.mode === 'payment' && cs.metadata?.['donationId'] && cs.payment_status === 'paid') ours.set(pi, pi);
+      }
       const charges: ProviderMoney[] = [];
       const transfers: (ProviderMoney & { payoutId: string | null })[] = [];
-      // Our subscription invoices (tagged at checkout) and donation payments (tagged sessions), as the ledger keys them.
-      for await (const inv of stripe.invoices.list({ status: 'paid', created, limit: 100 })) {
-        if (inv.parent?.subscription_details?.metadata?.['subscriptionId'] && inv.amount_paid > 0) charges.push({ ref: inv.id!, amountCents: inv.amount_paid, at: at(inv.created) });
-      }
-      for await (const cs of stripe.checkout.sessions.list({ created, limit: 100 })) {
-        if (cs.mode === 'payment' && cs.metadata?.['donationId'] && cs.payment_status === 'paid') {
-          const ref = typeof cs.payment_intent === 'string' ? cs.payment_intent : (cs.payment_intent?.id ?? cs.id);
-          charges.push({ ref, amountCents: cs.amount_total ?? 0, at: at(cs.created) });
+      for await (const bt of stripe.balanceTransactions.list({ created, limit: 100, expand: ['data.source'] })) {
+        if (bt.type === 'charge' || bt.type === 'payment') {
+          const ref = ours.get(idOf((bt.source as Stripe.Charge | null)?.payment_intent) ?? '');
+          if (ref) charges.push({ ref, amountCents: bt.amount, at: at(bt.created) });
+        } else if (bt.type === 'transfer') {
+          const t = bt.source as Stripe.Transfer;
+          transfers.push({ ref: t.id, amountCents: t.amount, at: at(bt.created), payoutId: t.metadata?.['payoutId'] ?? null });
         }
       }
-      for await (const t of stripe.transfers.list({ created, limit: 100 })) {
-        transfers.push({ ref: t.id, amountCents: t.amount, at: at(t.created), payoutId: t.metadata?.['payoutId'] ?? null });
-      }
       return { charges, transfers };
+    },
+    async subscriptionTierTag(ref) {
+      return (await stripe.subscriptions.retrieve(ref)).metadata?.['tierId'] ?? null;
     },
     // Payout accounts' events (Connect) come signed with their own endpoint secret.
     verifyEvent: (raw, sig) => {
@@ -414,6 +432,7 @@ function simulatedProvider(env: Env): PaymentProvider {
     payoutAccountLink: async () => null,
     payOut: async ({ payoutId }) => ({ ref: `tr_sim_${payoutId}` }),
     moneyBetween: async () => null,
+    subscriptionTierTag: async () => null,
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', secret) as unknown as ProviderEvent,
     signEvent: (payload) => stripe.webhooks.generateTestHeaderString({ payload, secret }),
   };
@@ -437,6 +456,7 @@ function unavailableProvider(): PaymentProvider {
     payoutAccountLink: async () => off(),
     payOut: async () => off(),
     moneyBetween: async () => off(),
+    subscriptionTierTag: async () => off(),
     verifyEvent: off,
     signEvent: off,
   };

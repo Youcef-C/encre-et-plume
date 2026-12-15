@@ -1,9 +1,11 @@
 import { Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { PaymentProvider, ProviderMoney } from './payment-provider';
-import type { MetricsService } from '../observability/metrics.service';
+import { RECONCILIATION_KEY, type MetricsService } from '../observability/metrics.service';
+import type { QueueService } from '../queue/queue.service';
+import type { RedisService } from '../redis/redis.service';
 
-export const DRIFT_KINDS = ['earning_missing', 'earning_amount', 'payout_missing', 'payout_amount', 'payout_unknown', 'event_unapplied'] as const;
+export const DRIFT_KINDS = ['earning_missing', 'earning_amount', 'payout_missing', 'payout_amount', 'payout_unknown', 'event_unapplied', 'payout_unsettled', 'tier_tag'] as const;
 export type DriftKind = (typeof DRIFT_KINDS)[number];
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -21,23 +23,29 @@ const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / CHUNK)
  * - ledger → provider: every payout paid yesterday has its transfer (an hour of margin each side: the row is
  *   marked paid seconds after the transfer). An Earning is only ever written from a signature-verified
  *   provider event, so the earnings are not checked this way round (refunds are MR-7).
- * - events: provider events stored over an hour ago and never applied (the re-drive is failing on them).
- * It ALERTS (F-9 gauge `payments_reconciliation_drift{kind}` + an ids-only error log) and never corrects
- * money: a human decides. Null with the fake provider (no ledger of its own to compare).
+ * - events: provider events stored over an hour ago and never applied (the re-drive is failing on them), and
+ *   payouts still in flight two hours on (after 7 days the re-drive stops: this hands them to a human).
+ * - tier tags (fix round 1): a subscription that changed tier in the last 7 days (an upgrade's charge, or a
+ *   downgrade scheduled) is tagged at the provider with the tier the row bills next; a mismatch (a lost retag)
+ *   is counted and its retag queued. Metadata, not money.
+ * It ALERTS (F-9 gauge `payments_reconciliation_drift{kind}`, kept in Redis with the run's time so every instance
+ * exposes the same run, + an ids-only error log) and never corrects money: a human decides. Null with the fake
+ * provider (no ledger of its own to compare).
  * ponytail: one day per run, unpaged reads of a day's rows; per-window paging if a day outgrows memory.
  */
 export async function reconcile(
-  prisma: Pick<PrismaClient, 'earning' | 'payout' | 'paymentEvent'>,
-  provider: Pick<PaymentProvider, 'moneyBetween'>,
+  prisma: Pick<PrismaClient, 'earning' | 'payout' | 'paymentEvent' | 'subscription'>,
+  provider: Pick<PaymentProvider, 'moneyBetween' | 'subscriptionTierTag'>,
   metrics?: Pick<MetricsService, 'setReconciliationDrift'>,
   now = new Date(),
+  deps: { queue?: Pick<QueueService, 'enqueue'>; redis?: Pick<RedisService, 'set'> } = {},
 ): Promise<Record<DriftKind, number> | null> {
   const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const from = new Date(to.getTime() - DAY_MS);
   const money = await provider.moneyBetween(new Date(from.getTime() - HOUR_MS), new Date(to.getTime() + HOUR_MS));
   if (!money) return null;
   const inDay = (m: ProviderMoney) => m.at >= from && m.at < to;
-  const found: Record<DriftKind, string[]> = { earning_missing: [], earning_amount: [], payout_missing: [], payout_amount: [], payout_unknown: [], event_unapplied: [] };
+  const found: Record<DriftKind, string[]> = { earning_missing: [], earning_amount: [], payout_missing: [], payout_amount: [], payout_unknown: [], event_unapplied: [], payout_unsettled: [], tier_tag: [] };
 
   const charges = money.charges.filter(inDay);
   for (const part of chunks(charges)) {
@@ -65,9 +73,29 @@ export async function reconcile(
   for (const p of paid) if (!p.providerRef || !known.has(p.providerRef)) found.payout_unknown.push(p.id);
 
   const unapplied = await prisma.paymentEvent.count({ where: { processedAt: null, receivedAt: { lt: new Date(now.getTime() - HOUR_MS) } } });
+  const unsettled = await prisma.payout.count({ where: { status: 'processing', requestedAt: { lt: new Date(now.getTime() - 2 * HOUR_MS) } } });
 
-  const drift = Object.fromEntries(DRIFT_KINDS.map((k) => [k, k === 'event_unapplied' ? unapplied : found[k].length])) as Record<DriftKind, number>;
+  // Tier tags: the provider subscriptions that changed tier lately, against the tier each row bills next.
+  const changed = await prisma.subscription.findMany({
+    where: {
+      providerRef: { not: null },
+      status: { in: ['active', 'past_due'] },
+      OR: [{ nextTierId: { not: null } }, { earnings: { some: { reason: 'upgrade', earnedAt: { gte: new Date(now.getTime() - 7 * DAY_MS) } } } }],
+    },
+    select: { id: true, providerRef: true, tierId: true, nextTierId: true },
+    take: CHUNK,
+  });
+  for (const sub of changed) {
+    const tag = await provider.subscriptionTierTag(sub.providerRef!);
+    if (tag === null || tag === (sub.nextTierId ?? sub.tierId)) continue;
+    found.tier_tag.push(sub.id);
+    await deps.queue?.enqueue('stripe-events', 'subscription-retag', { subscriptionId: sub.id }, { idempotencyKey: `retag-recon-${sub.id}-${now.toISOString().slice(0, 10)}`, attempts: 5, backoffMs: 30_000 });
+  }
+
+  const counts: Partial<Record<DriftKind, number>> = { event_unapplied: unapplied, payout_unsettled: unsettled };
+  const drift = Object.fromEntries(DRIFT_KINDS.map((k) => [k, counts[k] ?? found[k].length])) as Record<DriftKind, number>;
   for (const k of DRIFT_KINDS) metrics?.setReconciliationDrift(k, drift[k]);
+  await deps.redis?.set(RECONCILIATION_KEY, JSON.stringify({ at: now.toISOString(), drift }), 'EX', 8 * 24 * 3600);
   const day = from.toISOString().slice(0, 10);
   if (DRIFT_KINDS.some((k) => drift[k] > 0)) {
     // Provider and ledger ids only (RGPD): enough to open each case at the provider and in the database.

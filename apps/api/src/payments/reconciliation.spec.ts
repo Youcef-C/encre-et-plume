@@ -40,7 +40,10 @@ function setup() {
       ),
     },
     paymentEvent: { count: jest.fn().mockResolvedValue(2) },
+    // Fix round 1: tier tags of the subscriptions that changed tier in the last 7 days.
+    subscription: { findMany: jest.fn().mockResolvedValue([]) },
   };
+  Object.assign(prisma.payout, { count: jest.fn().mockResolvedValue(0) });
   const metrics = { setReconciliationDrift: jest.fn() };
   return { provider, prisma, metrics };
 }
@@ -60,6 +63,8 @@ describe('reconciliation (daily, yesterday UTC)', () => {
       payout_amount: 1, // tr_diff: 100 transferred, 90 recorded
       payout_unknown: 1, // po-9: paid in the ledger, no such transfer at the provider
       event_unapplied: 2, // provider events stored for over an hour, never applied
+      payout_unsettled: 0, // payouts in flight for over two hours
+      tier_tag: 0, // provider subscriptions tagged with another tier than the row bills next
     });
     // The ledger keys: the provider refs in the window only (the margin's charge is another day's).
     expect(prisma.earning.findMany).toHaveBeenCalledWith({ where: { providerRef: { in: ['in_ok', 'in_missing', 'in_diff'] } }, select: { providerRef: true, amountCents: true } });
@@ -101,5 +106,36 @@ describe('reconciliation (daily, yesterday UTC)', () => {
     await expect(reconcile(prisma as never, provider as never, metrics as never, NOW)).resolves.toBeNull();
     expect(metrics.setReconciliationDrift).not.toHaveBeenCalled();
     expect(prisma.earning.findMany).not.toHaveBeenCalled();
+  });
+
+  it('fix round 1: a provider tier tag that disagrees with the row (a lost retag) is counted and its retag queued; the result is kept for every instance\'s /metrics', async () => {
+    const { provider, prisma, metrics } = setup();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    prisma.subscription.findMany.mockResolvedValue([
+      { id: 'sub-ok', providerRef: 'sub_ok', tierId: 'tier-1', nextTierId: null },
+      { id: 'sub-stale', providerRef: 'sub_stale', tierId: 'tier-4', nextTierId: null },
+      { id: 'sub-down', providerRef: 'sub_down', tierId: 'tier-4', nextTierId: 'tier-2' },
+    ]);
+    Object.assign(provider, { subscriptionTierTag: jest.fn((ref: string) => Promise.resolve({ sub_ok: 'tier-1', sub_stale: 'tier-1', sub_down: 'tier-2' }[ref] ?? null)) });
+    const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    const redis = { set: jest.fn().mockResolvedValue(undefined) };
+    const drift = await reconcile(prisma as never, provider as never, metrics as never, NOW, { queue: queue as never, redis: redis as never });
+    expect(drift!.tier_tag).toBe(1);
+    // Changed tier in the last 7 days: an upgrade's charge, or a downgrade scheduled.
+    expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ providerRef: { not: null } }) }));
+    expect(queue.enqueue).toHaveBeenCalledWith('stripe-events', 'subscription-retag', { subscriptionId: 'sub-stale' }, expect.objectContaining({ idempotencyKey: 'retag-recon-sub-stale-2026-06-15' }));
+    // Kept in Redis with the run's time: the gauge any instance exposes is this run's.
+    const [key, value] = redis.set.mock.calls[0];
+    expect(key).toBe('reconciliation:last');
+    expect(JSON.parse(value)).toEqual({ at: NOW.toISOString(), drift });
+  });
+
+  it('fix round 1: payouts still in flight two hours later are counted (the re-drive stops after 7 days)', async () => {
+    const { provider, prisma, metrics } = setup();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    (prisma.payout as unknown as { count: jest.Mock }).count.mockResolvedValue(3);
+    const drift = await reconcile(prisma as never, provider as never, metrics as never, NOW);
+    expect(drift!.payout_unsettled).toBe(3);
+    expect((prisma.payout as unknown as { count: jest.Mock }).count).toHaveBeenCalledWith({ where: { status: 'processing', requestedAt: { lt: new Date(NOW.getTime() - 2 * 3_600_000) } } });
   });
 });

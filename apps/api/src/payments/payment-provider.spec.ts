@@ -416,32 +416,45 @@ describe('payment provider seam', () => {
       expect(subscriptions.update).toHaveBeenCalledWith('sub_stripe_1', { metadata: { subscriptionId: 'sub-1', tierId: 'tier-4', upgradeTierId: '' } });
     });
 
-    it('reconciliation: the provider\'s own record of our charges (subscription invoices, donation payments) and payout transfers', async () => {
+    it('reconciliation: the money that reached the balance (balance transactions by created), matched to our ledger keys', async () => {
       const list = (rows: object[]) => jest.fn(() => ({ async *[Symbol.asyncIterator]() { yield* rows; } }));
       const stripe = {
-        invoices: { list: list([
-          { id: 'in_1', amount_paid: 1200, created: 100, parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } },
-          { id: 'in_other', amount_paid: 900, created: 100, parent: null }, // not one of ours
+        // Which payment intents are ours, looked up two days back (an invoice or a checkout precedes its money).
+        invoicePayments: { list: list([
+          { invoice: { id: 'in_1', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } }, payment: { payment_intent: 'pi_sub' } },
+          { invoice: { id: 'in_other', parent: null }, payment: { payment_intent: 'pi_other' } }, // not one of ours
         ]) },
         checkout: { sessions: { list: list([
-          { id: 'cs_1', mode: 'payment', payment_status: 'paid', amount_total: 500, payment_intent: 'pi_1', created: 200, metadata: { donationId: 'don-1' } },
-          { id: 'cs_2', mode: 'payment', payment_status: 'unpaid', amount_total: 500, payment_intent: null, created: 200, metadata: { donationId: 'don-2' } },
-          { id: 'cs_3', mode: 'subscription', payment_status: 'paid', amount_total: 300, created: 200, metadata: {} },
+          { id: 'cs_1', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_don', metadata: { donationId: 'don-1' } },
+          { id: 'cs_3', mode: 'subscription', payment_status: 'paid', payment_intent: null, metadata: {} },
         ]) } },
-        transfers: { list: list([{ id: 'tr_1', amount: 905, created: 300, metadata: { payoutId: 'po-1' } }, { id: 'tr_x', amount: 50, created: 300, metadata: {} }]) },
+        balanceTransactions: { list: list([
+          { id: 'txn_1', type: 'charge', amount: 1200, created: 100, source: { id: 'ch_1', payment_intent: 'pi_sub' } },
+          { id: 'txn_2', type: 'payment', amount: 500, created: 200, source: { id: 'py_1', payment_intent: 'pi_don' } },
+          { id: 'txn_3', type: 'charge', amount: 900, created: 200, source: { id: 'ch_x', payment_intent: 'pi_other' } },
+          { id: 'txn_4', type: 'transfer', amount: -905, created: 300, source: { id: 'tr_1', amount: 905, metadata: { payoutId: 'po-1' } } },
+          { id: 'txn_5', type: 'transfer', amount: -50, created: 300, source: { id: 'tr_x', amount: 50, metadata: {} } },
+        ]) },
       };
       const provider = stripeProvider(stripe as never, 'whsec_1');
-      await expect(provider.moneyBetween(new Date(0), new Date(1_000_000))).resolves.toEqual({
+      await expect(provider.moneyBetween(new Date(200_000_000), new Date(300_000_000))).resolves.toEqual({
         charges: [
           { ref: 'in_1', amountCents: 1200, at: new Date(100_000) },
-          { ref: 'pi_1', amountCents: 500, at: new Date(200_000) },
+          { ref: 'pi_don', amountCents: 500, at: new Date(200_000) },
         ],
         transfers: [
           { ref: 'tr_1', amountCents: 905, at: new Date(300_000), payoutId: 'po-1' },
           { ref: 'tr_x', amountCents: 50, at: new Date(300_000), payoutId: null },
         ],
       });
-      expect(stripe.invoices.list).toHaveBeenCalledWith({ status: 'paid', created: { gte: 0, lt: 1000 }, limit: 100 });
+      expect(stripe.balanceTransactions.list).toHaveBeenCalledWith({ created: { gte: 200_000, lt: 300_000 }, limit: 100, expand: ['data.source'] });
+      expect(stripe.invoicePayments.list).toHaveBeenCalledWith({ created: { gte: 200_000 - 2 * 86_400, lt: 300_000 }, status: 'paid', limit: 100, expand: ['data.invoice'] });
+    });
+
+    it('reconciliation: a subscription\'s tier tag as the provider holds it (null with the fake)', async () => {
+      const stripe = { subscriptions: { retrieve: jest.fn().mockResolvedValue({ metadata: { subscriptionId: 'sub-1', tierId: 'tier-4' } }) } };
+      await expect(stripeProvider(stripe as never, 'whsec_1').subscriptionTierTag('sub_1')).resolves.toBe('tier-4');
+      await expect(createPaymentProvider({}).subscriptionTierTag('sub_1')).resolves.toBeNull();
     });
 
     it('with a key: Connect events (payout accounts) verify against their own endpoint secret', () => {
