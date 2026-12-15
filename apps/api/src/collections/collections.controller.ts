@@ -16,6 +16,7 @@ import type { CollectionDetail, CollectionsListResponse, CollectionSummary } fro
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { CollectionsService } from './collections.service';
+import { BlocksService } from '../blocks/blocks.service';
 import { parseCollectionsListQuery } from '../gallery/parse-gallery-query';
 import { CreateCollectionDto } from './dto/create-collection.dto';
 import { UpdateCollectionDto } from './dto/update-collection.dto';
@@ -28,12 +29,20 @@ import { AddCollectionIllustrationDto, ReorderCollectionDto } from './dto/collec
  */
 @Controller('collections')
 export class CollectionsController {
-  constructor(private readonly collections: CollectionsService) {}
+  constructor(
+    private readonly collections: CollectionsService,
+    private readonly blocks: BlocksService,
+  ) {}
 
   // BE-6: public, paginated Galerie "Collections" facet. Empty path — no collision with `mine`/`:id`.
+  // A discovery list: a signed-in viewer's hidden series (DR-3) and blocked pair's works (MC-10) drop out post-cache,
+  // the count stays global (D10, as in the catalog).
   @Get()
-  list(@Query() query: Record<string, unknown>): Promise<CollectionsListResponse> {
-    return this.collections.findCollections(parseCollectionsListQuery(query));
+  @UseGuards(OptionalSessionGuard)
+  async list(@Query() query: Record<string, unknown>, @Req() req: AuthRequest): Promise<CollectionsListResponse> {
+    const res = await this.collections.findCollections(parseCollectionsListQuery(query));
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
+    return hc ? { ...res, items: res.items.filter((c) => !hc.workIds.has(c.id)) } : res;
   }
 
   @Post()

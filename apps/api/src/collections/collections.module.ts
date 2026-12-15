@@ -9,11 +9,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaModule } from '../media/media.module';
+import { BlocksModule } from '../blocks/blocks.module';
 
 @Module({
   imports: [
     JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
     MediaModule, // exports MediaService → cover resolution (F-10 presigned upload, avatar pattern)
+    BlocksModule, // DR-3 / MC-10: discoveryHidden on the « Collections » facet
   ],
   controllers: [CollectionsController],
   providers: [CollectionsService, SessionGuard, OptionalSessionGuard, PrismaService, RedisService, SlugService],
