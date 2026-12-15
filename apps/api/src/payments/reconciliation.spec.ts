@@ -32,10 +32,24 @@ function setup() {
         { ref: 're_dashboard', amountCents: 700, at: at('2026-06-14T09:30:00Z') }, // its payment was never matched
         { ref: 're_diff', amountCents: 400, at: at('2026-06-14T10:00:00Z') },
       ],
+      // MR-7 fix round 1: dispute movements on charges of ours (withdrawn: held here; reinstated: released here).
+      disputes: [
+        { ref: 'dp_held', amountCents: -1200, at: at('2026-06-14T13:00:00Z') },
+        { ref: 'dp_lost', amountCents: -500, at: at('2026-06-14T13:30:00Z') }, // the event never landed: nothing held
+        { ref: 'dp_won', amountCents: 800, at: at('2026-06-14T14:00:00Z') }, // reinstated, but never released here
+      ],
     }),
   };
   const prisma = {
-    earning: { findMany: jest.fn().mockResolvedValue([{ providerRef: 'in_ok', amountCents: 1200 }, { providerRef: 'in_diff', amountCents: 800 }]) },
+    earning: {
+      findMany: jest.fn().mockImplementation(({ where }: { where: { providerRef: { in: string[] } } }) =>
+        Promise.resolve(
+          where.providerRef.in.includes('dp_held')
+            ? [{ providerRef: 'dp_held', amountCents: -1200 }]
+            : [{ providerRef: 'in_ok', amountCents: 1200 }, { providerRef: 'in_diff', amountCents: 800 }],
+        ),
+      ),
+    },
     payout: {
       findMany: jest.fn().mockImplementation(({ where }: { where: { providerRef?: unknown; status?: string } }) =>
         Promise.resolve(
@@ -74,7 +88,9 @@ describe('reconciliation (daily, yesterday UTC)', () => {
       tier_tag: 0, // provider subscriptions tagged with another tier than the row bills next
       refund_missing: 1, // re_dashboard: money back to a payer that the ledger never recorded (no clawback either)
       refund_amount: 1, // re_diff: 400 refunded, 300 recorded
+      dispute_missing: 2, // dp_lost withdrawn with no hold here; dp_won reinstated with no release here
     });
+    expect(prisma.earning.findMany).toHaveBeenCalledWith({ where: { providerRef: { in: ['dp_held', 'dp_lost', 'dp_won_released'] } }, select: { providerRef: true, amountCents: true } });
     expect(prisma.refund.findMany).toHaveBeenCalledWith({ where: { providerRef: { in: ['re_ok', 're_dashboard', 're_diff'] } }, select: { providerRef: true, amountCents: true, status: true } });
     // The ledger keys: the provider refs in the window only (the margin's charge is another day's).
     expect(prisma.earning.findMany).toHaveBeenCalledWith({ where: { providerRef: { in: ['in_ok', 'in_missing', 'in_diff'] } }, select: { providerRef: true, amountCents: true } });
@@ -98,7 +114,7 @@ describe('reconciliation (daily, yesterday UTC)', () => {
 
   it('no drift: every gauge back to 0, no alert', async () => {
     const { provider, prisma, metrics } = setup();
-    provider.moneyBetween.mockResolvedValue({ charges: [{ ref: 'in_ok', amountCents: 1200, at: at('2026-06-14T10:00:00Z') }], transfers: [], refunds: [] });
+    provider.moneyBetween.mockResolvedValue({ charges: [{ ref: 'in_ok', amountCents: 1200, at: at('2026-06-14T10:00:00Z') }], transfers: [], refunds: [], disputes: [] });
     prisma.earning.findMany.mockResolvedValue([{ providerRef: 'in_ok', amountCents: 1200 }]);
     prisma.payout.findMany.mockResolvedValue([]);
     prisma.paymentEvent.count.mockResolvedValue(0);

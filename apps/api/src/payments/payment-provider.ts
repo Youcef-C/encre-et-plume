@@ -166,18 +166,29 @@ export interface PaymentProvider {
    * metadata after the provider's 24 h window). Throws RefundRejectedError when the provider never will.
    */
   refund(input: RefundInput): Promise<ProviderRefund>;
+  /** MR-7: the provider payment behind a subscription invoice (recorded with its charge); null with the fake, or none paid. */
+  invoicePaymentIntent(invoiceId: string): Promise<string | null>;
+  /** MR-7: the subscription invoice a provider payment paid (an older charge's refund or dispute); null when none, or the fake. */
+  paymentIntentInvoice(paymentIntentId: string): Promise<string | null>;
   /** MR-6 reconciliation: the tier a provider subscription is tagged with (metadata.tierId); null with the fake. */
   subscriptionTierTag(providerRef: string): Promise<string | null>;
   /**
    * MR-6 reconciliation: the money that reached (or left) our balance in [from, to), by balance transaction: our
    * charges keyed as the ledger keys them (a subscription invoice, a donation's payment), our payout transfers, and
-   * (MR-7) the refunds, by their own id, whoever made them (ours, or one at the provider's dashboard).
+   * (MR-7) the refunds and dispute movements on charges of ours, by their own id, whoever made them (ours, or one at the
+   * provider's dashboard).
    * Null: the fake keeps no ledger of its own.
    */
   moneyBetween(
     from: Date,
     to: Date,
-  ): Promise<{ charges: ProviderMoney[]; transfers: (ProviderMoney & { payoutId: string | null })[]; refunds: ProviderMoney[] } | null>;
+  ): Promise<{
+    charges: ProviderMoney[];
+    transfers: (ProviderMoney & { payoutId: string | null })[];
+    refunds: ProviderMoney[];
+    /** A dispute's movement: negative when withdrawn (held), positive when reinstated (won). */
+    disputes: ProviderMoney[];
+  } | null>;
   /** Verifies the provider signature over the raw body; throws when it does not match. */
   verifyEvent(rawBody: Buffer, signature: string | undefined): ProviderEvent;
   /** Fake only: signs a payload the way the provider does, so it can enter the real webhook path. */
@@ -192,6 +203,8 @@ export function webOrigin(env: Env = process.env): string {
 }
 
 const logger = new Logger('PaymentProvider');
+
+const idOf = (x: string | { id?: string } | null | undefined) => (typeof x === 'string' ? x : (x?.id ?? null));
 
 export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSecret?: string): PaymentProvider {
   // Our checkouts hold one item, priced inline on a product of its own.
@@ -381,7 +394,6 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
       }
     },
     async refund(i) {
-      const idOf = (x: string | { id: string } | null | undefined) => (typeof x === 'string' ? x : (x?.id ?? null));
       let pi = i.paymentIntentRef ?? (i.paymentRef.startsWith('pi_') ? i.paymentRef : null);
       if (!pi && i.paymentRef.startsWith('in_')) {
         pi = idOf((await stripe.invoicePayments.list({ invoice: i.paymentRef, status: 'paid', limit: 1 })).data[0]?.payment?.payment_intent);
@@ -404,12 +416,17 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
         throw e;
       }
     },
+    async invoicePaymentIntent(invoice) {
+      return idOf((await stripe.invoicePayments.list({ invoice, status: 'paid', limit: 1 })).data[0]?.payment?.payment_intent);
+    },
+    async paymentIntentInvoice(paymentIntent) {
+      return idOf((await stripe.invoicePayments.list({ payment: { type: 'payment_intent', payment_intent: paymentIntent }, limit: 1 })).data[0]?.invoice);
+    },
     async moneyBetween(from, to) {
       const created = { gte: Math.floor(from.getTime() / 1000), lt: Math.floor(to.getTime() / 1000) };
       // An invoice or a checkout precedes its money: which payment intents are ours is looked up two days back.
       const before = { gte: created.gte - 2 * 86_400, lt: created.lt };
       const at = (s: number) => new Date(s * 1000);
-      const idOf = (x: string | { id: string } | null | undefined) => (typeof x === 'string' ? x : (x?.id ?? null));
       const ours = new Map<string, string>(); // payment intent → the ledger's key (the invoice, or the payment itself)
       for await (const ip of stripe.invoicePayments.list({ created: before, status: 'paid', limit: 100, expand: ['data.invoice'] })) {
         const inv = ip.invoice as Stripe.Invoice;
@@ -420,9 +437,23 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
         const pi = idOf(cs.payment_intent);
         if (pi && cs.mode === 'payment' && cs.metadata?.['donationId'] && cs.payment_status === 'paid') ours.set(pi, pi);
       }
+      // A refund or a dispute can come long after its charge: an older payment is ours when it paid one of our
+      // subscription invoices or carries a donation of ours (one lookup per payment, remembered for the run).
+      const known = new Map<string, boolean>();
+      const isOurs = async (pi: string | null): Promise<boolean> => {
+        if (!pi) return false;
+        if (ours.has(pi)) return true;
+        if (!known.has(pi)) {
+          const inv = (await stripe.invoicePayments.list({ payment: { type: 'payment_intent', payment_intent: pi }, limit: 1, expand: ['data.invoice'] })).data[0]
+            ?.invoice as Stripe.Invoice | undefined;
+          known.set(pi, !!inv?.parent?.subscription_details?.metadata?.['subscriptionId'] || !!(await stripe.paymentIntents.retrieve(pi)).metadata?.['donationId']);
+        }
+        return known.get(pi)!;
+      };
       const charges: ProviderMoney[] = [];
       const transfers: (ProviderMoney & { payoutId: string | null })[] = [];
       const refunds: ProviderMoney[] = [];
+      const disputes: ProviderMoney[] = [];
       for await (const bt of stripe.balanceTransactions.list({ created, limit: 100, expand: ['data.source'] })) {
         if (bt.type === 'charge' || bt.type === 'payment') {
           const ref = ours.get(idOf((bt.source as Stripe.Charge | null)?.payment_intent) ?? '');
@@ -432,10 +463,13 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
           transfers.push({ ref: t.id, amountCents: t.amount, at: at(bt.created), payoutId: t.metadata?.['payoutId'] ?? null });
         } else if (bt.type === 'refund' || bt.type === 'payment_refund') {
           const r = bt.source as Stripe.Refund;
-          refunds.push({ ref: r.id, amountCents: r.amount, at: at(bt.created) });
+          if (r.metadata?.['refundId'] || (await isOurs(idOf(r.payment_intent)))) refunds.push({ ref: r.id, amountCents: r.amount, at: at(bt.created) });
+        } else if (bt.type === 'adjustment' && (bt.source as { object?: string } | null)?.object === 'dispute') {
+          const d = bt.source as Stripe.Dispute;
+          if (await isOurs(idOf(d.payment_intent))) disputes.push({ ref: d.id, amountCents: bt.amount, at: at(bt.created) });
         }
       }
-      return { charges, transfers, refunds };
+      return { charges, transfers, refunds, disputes };
     },
     async subscriptionTierTag(ref) {
       return (await stripe.subscriptions.retrieve(ref)).metadata?.['tierId'] ?? null;
@@ -507,6 +541,8 @@ function simulatedProvider(env: Env): PaymentProvider {
     payOut: async ({ payoutId }) => ({ ref: `tr_sim_${payoutId}` }),
     // MR-7: no card to credit: refunded at once.
     refund: async (i) => ({ ref: `re_sim_${i.refundId}`, status: 'succeeded', paymentIntentRef: i.paymentIntentRef }),
+    invoicePaymentIntent: async () => null,
+    paymentIntentInvoice: async () => null,
     moneyBetween: async () => null,
     subscriptionTierTag: async () => null,
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', secret) as unknown as ProviderEvent,
@@ -532,6 +568,8 @@ function unavailableProvider(): PaymentProvider {
     payoutAccountLink: async () => off(),
     payOut: async () => off(),
     refund: async () => off(),
+    invoicePaymentIntent: async () => off(),
+    paymentIntentInvoice: async () => off(),
     moneyBetween: async () => off(),
     subscriptionTierTag: async () => off(),
     verifyEvent: off,

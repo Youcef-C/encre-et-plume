@@ -16,6 +16,7 @@ export const DRIFT_KINDS = [
   'tier_tag',
   'refund_missing',
   'refund_amount',
+  'dispute_missing',
 ] as const;
 export type DriftKind = (typeof DRIFT_KINDS)[number];
 
@@ -37,6 +38,8 @@ const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / CHUNK)
  * - refunds (MR-7): every refund the provider made has its Refund, settled, for the same amount. A refund made at the
  *   provider's dashboard on a charge whose provider payment we never learned (a subscription invoice) cannot be matched
  *   by the ledger: it shows here, for a human (no clawback was written for it).
+ * - disputes (MR-7 fix round 1): every dispute withdrawal on a charge of ours has its hold here, every reinstatement
+ *   (won) its release.
  * - events: provider events stored over an hour ago and never applied (the re-drive is failing on them), and
  *   payouts still in flight two hours on (after 7 days the re-drive stops: this hands them to a human).
  * - tier tags (fix round 1): a subscription that changed tier in the last 7 days (an upgrade's charge, or a
@@ -91,6 +94,15 @@ export async function reconcile(
       if (!row || row.status !== 'succeeded') found.refund_missing.push(r.ref);
       else if (row.amountCents !== r.amountCents) found.refund_amount.push(r.ref);
     }
+  }
+
+  // A withdrawal is held under the dispute's id; a reinstatement released under `<id>_released` (ledger.ts).
+  const disputeKey = (d: ProviderMoney) => (d.amountCents < 0 ? d.ref : `${d.ref}_released`);
+  const disputes = money.disputes.filter(inDay);
+  for (const part of chunks(disputes)) {
+    const rows = await prisma.earning.findMany({ where: { providerRef: { in: part.map(disputeKey) } }, select: { providerRef: true, amountCents: true } });
+    const recorded = new Set(rows.map((r) => r.providerRef));
+    for (const d of part) if (!recorded.has(disputeKey(d))) found.dispute_missing.push(d.ref);
   }
 
   const known = new Set(money.transfers.map((t) => t.ref));

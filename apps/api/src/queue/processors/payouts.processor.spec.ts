@@ -9,7 +9,7 @@ describe('PayoutsProcessor', () => {
   });
 
   it('the daily job reconciles through the provider and reports to the F-9 gauge', async () => {
-    const provider = { moneyBetween: jest.fn().mockResolvedValue({ charges: [], transfers: [], refunds: [] }) };
+    const provider = { moneyBetween: jest.fn().mockResolvedValue({ charges: [], transfers: [], refunds: [], disputes: [] }) };
     const prisma = {
       earning: { findMany: jest.fn() },
       payout: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },

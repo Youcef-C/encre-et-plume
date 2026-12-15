@@ -6,7 +6,7 @@
  * version, never the live one. A's share of P2 is paid out before P2 is partly refunded.
  */
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { createPaymentProvider } from './payment-provider';
 import { createPayout, redriveMoney, unpaidShares } from './payouts';
@@ -438,3 +438,93 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
   });
 });
 
+
+describe('MR-7 fix round 1: a subscription charge knows its provider payment; disputes and dashboard refunds reach it', () => {
+  const t = () => Math.floor(Date.now() / 1000);
+  let n = 0;
+  const payers: string[] = [];
+  async function subscriptionCharge(cents: number, hints: { paymentIntentRef?: string | null }) {
+    n += 1;
+    // One payer per charge: one active subscription per supporter and page (partial unique index).
+    const payer = await prisma.account.create({ data: { displayName: `MR7 sc${n}`, email: `mr7-sc${n}-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-sc${n}-${tag}` } });
+    payers.push(payer.id);
+    const tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: ids.W, name: `Palier ${n}`, priceCents: cents } });
+    const sub = await prisma.subscription.create({ data: { supporterId: payer.id, scope: 'project', scopeId: ids.W, tierId: tier.id, status: 'pending' } });
+    const event = {
+      id: `evt_mr7_${tag}_sc${n}`,
+      type: 'invoice.paid',
+      created: t(),
+      data: { object: { id: `in_mr7_sc${n}_${tag}`, amount_paid: cents, currency: 'eur', parent: { subscription_details: { subscription: `sub_sim_sc${n}_${tag}`, metadata: { subscriptionId: sub.id, tierId: tier.id } } }, lines: { data: [{ period: { end: t() + 30 * 86_400 } }] } } },
+    };
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, event as never, hints));
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { providerRef: event.data.object.id } });
+    return { payment, sub, tier };
+  }
+  const dispute = (id: string, type: string, pi: string, amount: number, status = 'needs_response') => ({
+    id: `evt_mr7_${tag}_${id}_${type}`,
+    type,
+    created: t(),
+    data: { object: { id: `dp_${id}_${tag}`, object: 'dispute', amount, currency: 'eur', status, payment_intent: pi } },
+  });
+
+  afterAll(async () => {
+    if (!dbAvailable) return;
+    const subs = (await prisma.subscription.findMany({ where: { supporterId: { in: [ids.F, ...payers] }, scopeId: ids.W }, select: { id: true } })).map((s) => s.id);
+    await prisma.refund.deleteMany({ where: { payment: { refId: { in: subs } } } });
+    await prisma.payment.deleteMany({ where: { refId: { in: subs } } });
+    await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs } } });
+    await prisma.subscription.deleteMany({ where: { id: { in: subs } } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: ids.W } });
+    await prisma.account.deleteMany({ where: { id: { in: payers } } });
+  });
+
+  it('the charge records its payment intent; a dispute on it is HELD, then a lost one becomes the payer\'s refund (nothing mocked)', async () => {
+    if (!dbAvailable) return;
+    const { payment } = await subscriptionCharge(1200, { paymentIntentRef: `pi_sc1_${tag}` });
+    expect(payment.paymentIntentRef).toBe(`pi_sc1_${tag}`);
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('a', 'charge.dispute.created', `pi_sc1_${tag}`, 1200) as never));
+    expect(await prisma.earning.findUniqueOrThrow({ where: { providerRef: `dp_a_${tag}` } })).toMatchObject({ amountCents: -1200, reason: 'dispute', reversesId: payment.earningId });
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('a', 'charge.dispute.closed', `pi_sc1_${tag}`, 1200, 'lost') as never));
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).toMatchObject({ status: 'refunded', refundedCents: 1200 });
+    expect(await prisma.refund.findUniqueOrThrow({ where: { providerRef: `dp_a_${tag}` } })).toMatchObject({ reason: 'dispute_lost', status: 'succeeded', amountCents: 1200 });
+    expect(await prisma.earning.count({ where: { reversesId: payment.earningId } })).toBe(1); // the hold is the clawback, once
+  });
+
+  it('a payment whose provider payment was never linked is found through the invoice the worker resolved before the transaction', async () => {
+    if (!dbAvailable) return;
+    const { payment } = await subscriptionCharge(900, { paymentIntentRef: null });
+    const ev = dispute('b', 'charge.dispute.created', `pi_sc2_${tag}`, 900);
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, ev as never, { invoiceRef: payment.providerRef }));
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).toMatchObject({ paymentIntentRef: `pi_sc2_${tag}` });
+    expect(await prisma.earning.findUnique({ where: { providerRef: `dp_b_${tag}` } })).toMatchObject({ amountCents: -900 });
+  });
+
+  it('a refund made at the provider\'s dashboard on a subscription invoice applies through the one machinery (reversal, receipt untouched)', async () => {
+    if (!dbAvailable) return;
+    const { payment } = await subscriptionCharge(600, { paymentIntentRef: null });
+    const ev = { id: `evt_mr7_${tag}_dash`, type: 'refund.created', created: t(), data: { object: { id: `re_dash_${tag}`, amount: 600, status: 'succeeded', payment_intent: `pi_sc3_${tag}`, metadata: {} } } };
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, ev as never, { invoiceRef: payment.providerRef }));
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).toMatchObject({ status: 'refunded', refundedCents: 600, paymentIntentRef: `pi_sc3_${tag}` });
+    expect(await prisma.refund.findUniqueOrThrow({ where: { providerRef: `re_dash_${tag}` } })).toMatchObject({ reason: 'provider', status: 'succeeded' });
+    expect(await prisma.earning.findUniqueOrThrow({ where: { providerRef: `re_dash_${tag}` } })).toMatchObject({ amountCents: -600, reversesId: payment.earningId });
+  });
+
+  it('a hold is capped at what is left once refunded (and logged); a dispute closed BEFORE its opening leaves nothing held for ever', async () => {
+    if (!dbAvailable) return;
+    const { payment } = await subscriptionCharge(1000, { paymentIntentRef: `pi_sc4_${tag}` });
+    const r = await prisma.$transaction((tx) => openRefund(tx, payment.id, { reason: 'admin', amountCents: 400 }));
+    await prisma.$transaction((tx) => settleRefund(tx, r.id, `re_sc4_${tag}`, new Date()));
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('c', 'charge.dispute.created', `pi_sc4_${tag}`, 1000) as never));
+    expect((await prisma.earning.findUniqueOrThrow({ where: { providerRef: `dp_c_${tag}` } })).amountCents).toBe(-600);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`dispute dp_c_${tag}`));
+    warn.mockRestore();
+
+    // Re-driven out of order: « closed » (won) applied first, then « created ».
+    const late = await subscriptionCharge(700, { paymentIntentRef: `pi_sc5_${tag}` });
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('d', 'charge.dispute.closed', `pi_sc5_${tag}`, 700, 'won') as never));
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('d', 'charge.dispute.created', `pi_sc5_${tag}`, 700) as never));
+    const entries = await prisma.earning.findMany({ where: { reversesId: late.payment.earningId! }, select: { amountCents: true } });
+    expect(entries.reduce((s, e) => s + e.amountCents, 0)).toBe(0); // held and released: nothing held for ever
+  });
+});

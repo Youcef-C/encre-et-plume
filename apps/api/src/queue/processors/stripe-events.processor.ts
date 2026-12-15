@@ -4,7 +4,7 @@ import type { StripeEventJob } from '@encre-et-plume/shared';
 import type { JobProcessor } from '../job-processor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
-import { applyPaymentEvent, type Notice } from '../../payments/ledger';
+import { applyPaymentEvent, type EventHints, type Notice } from '../../payments/ledger';
 import { PAYMENT_PROVIDER, paymentsSimulated, type PaymentProvider, type ProviderEvent } from '../../payments/payment-provider';
 import { QueueService } from '../queue.service';
 import { RedisService } from '../../redis/redis.service';
@@ -61,11 +61,12 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       return;
     }
     const { eventId } = data as StripeEventJob;
+    const hints = await this.hintsFor(eventId);
     const notices = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.paymentEvent.updateMany({ where: { eventId, processedAt: null }, data: { processedAt: new Date() } });
       if (claimed.count === 0) return []; // already applied
       const row = await tx.paymentEvent.findUniqueOrThrow({ where: { eventId }, select: { payload: true } });
-      return applyPaymentEvent(tx, row.payload as unknown as ProviderEvent);
+      return applyPaymentEvent(tx, row.payload as unknown as ProviderEvent, hints);
     });
     for (const notice of notices) {
       if (notice.kind === 'retag') {
@@ -76,6 +77,34 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       else if (notice.kind === 'closed_refund') await this.refundClosed(notice);
       else await this.notifyOwner(notice);
     }
+  }
+
+  /**
+   * MR-7 fix round 1: what the money write needs from the provider, asked HERE, before its transaction (no transaction
+   * spans a provider call). A subscription charge records the provider payment behind its invoice (disputes and
+   * dashboard refunds find the charge by it); a refund or a dispute on a provider payment no Payment is linked to yet
+   * gets the invoice it paid. A provider failure rejects: the queue retries, nothing is written.
+   */
+  private async hintsFor(eventId: string): Promise<EventHints> {
+    if (!this.provider) return {};
+    const row = await this.prisma.paymentEvent.findUnique({ where: { eventId }, select: { payload: true, processedAt: true } });
+    if (!row || row.processedAt) return {};
+    const event = row.payload as unknown as ProviderEvent;
+    const o = event.data.object as {
+      id: string;
+      payment_intent?: string | { id: string } | null;
+      metadata?: { refundId?: string } | null;
+      parent?: { subscription_details?: { metadata?: { subscriptionId?: string } | null } | null } | null;
+    };
+    if (event.type === 'invoice.paid') {
+      if (!o.parent?.subscription_details?.metadata?.subscriptionId) return {};
+      return { paymentIntentRef: await this.provider.invoicePaymentIntent(o.id) };
+    }
+    if (!event.type.startsWith('refund.') && !event.type.startsWith('charge.dispute.')) return {};
+    const pi = typeof o.payment_intent === 'string' ? o.payment_intent : (o.payment_intent?.id ?? null);
+    if (!pi || o.metadata?.refundId) return {}; // ours carry their refund id
+    if (await this.prisma.payment.findFirst({ where: { paymentIntentRef: pi }, select: { id: true } })) return {};
+    return { invoiceRef: await this.provider.paymentIntentInvoice(pi) };
   }
 
   /**

@@ -132,6 +132,17 @@ interface SubscriptionObject {
 }
 
 /**
+ * MR-7 fix round 1: what an event's money write needs from the provider, asked by the worker BEFORE its transaction (no
+ * transaction spans a provider call; stripe-events.processor.ts hintsFor).
+ */
+export interface EventHints {
+  /** invoice.paid: the provider payment behind the invoice (refunds, disputes and dashboard refunds find the charge by it). */
+  paymentIntentRef?: string | null;
+  /** refund.* / charge.dispute.* on a provider payment no Payment is linked to yet: the subscription invoice it paid. */
+  invoiceRef?: string | null;
+}
+
+/**
  * Applies one verified provider event inside the caller's transaction. Logs carry ids only (RGPD).
  * - `invoice.paid` (MR-1: the first charge and every renewal; MR-4: an upgrade's proration): one Earning
  *   per invoice against the split in force when it was earned. The tier: a first charge takes the tier its
@@ -151,12 +162,12 @@ interface SubscriptionObject {
  * by the API once the provider confirmed them, so `customer.subscription.updated` is not mirrored: no
  * other writer exists (drift is MR-6's reconciliation).
  */
-export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
+export async function applyPaymentEvent(tx: Tx, event: ProviderEvent, hints: EventHints = {}): Promise<Notice[]> {
   if (event.type.startsWith('checkout.session.')) return applyDonationEvent(tx, event);
   if (event.type === 'invoice.payment_failed') return applyPaymentFailed(tx, event);
   if (event.type === 'customer.subscription.deleted') return applySubscriptionEnded(tx, event);
-  if (event.type.startsWith('refund.')) return applyRefundEvent(tx, event);
-  if (event.type.startsWith('charge.dispute.')) return applyDisputeEvent(tx, event);
+  if (event.type.startsWith('refund.')) return applyRefundEvent(tx, event, hints);
+  if (event.type.startsWith('charge.dispute.')) return applyDisputeEvent(tx, event, hints);
   if (event.type === 'account.updated') {
     // Never older than the last applied (events arrive in any order: an older state never flips it back). The same
     // second applies: the provider's time is whole seconds, and a later change within it must not be dropped.
@@ -230,7 +241,7 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
       amountCents: invoice.amount_paid,
       currency: invoice.currency,
       providerRef: invoice.id,
-      paymentIntentRef: null, // an invoice's payment is looked up when it is refunded
+      paymentIntentRef: hints.paymentIntentRef ?? null, // looked up by the worker before this transaction
       earningId: earning.id,
       at: earnedAt,
     });
@@ -575,7 +586,7 @@ interface RefundObject {
  * settled the same way; unknown ones are left to the reconciliation (an invoice whose provider payment we never
  * learned). A pending refund waits for its `refund.updated`; a failed or cancelled one of ours is marked failed.
  */
-async function applyRefundEvent(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
+async function applyRefundEvent(tx: Tx, event: ProviderEvent, hints: EventHints): Promise<Notice[]> {
   const r = event.data.object as unknown as RefundObject;
   const ours = r.metadata?.refundId && UUID.test(r.metadata.refundId) ? r.metadata.refundId : null;
   const known = ours
@@ -591,8 +602,7 @@ async function applyRefundEvent(tx: Tx, event: ProviderEvent): Promise<Notice[]>
     await settleRefund(tx, known.id, r.id, at);
     return [];
   }
-  const pi = typeof r.payment_intent === 'string' ? r.payment_intent : (r.payment_intent?.id ?? null);
-  const payment = pi ? await tx.payment.findFirst({ where: { paymentIntentRef: pi }, select: { id: true } }) : null;
+  const payment = await paymentOf(tx, r.payment_intent, hints);
   if (!payment) {
     logger.warn(`refund ${r.id} matches no payment of ours: event ${event.id}`);
     return [];
@@ -610,34 +620,54 @@ interface DisputeObject {
 }
 
 /**
- * MR-7: a chargeback. Opened: the disputed amount is HELD from the payees (an entry reversing the earning against its
- * split version, like a refund: deducted from each payee's balance, never another member's). Closed: won (or an inquiry
- * closed) → released (the reverse entry); lost → the money went back to the payer: a settled refund on the payment, and
- * the hold stays as its reversal.
+ * The Payment a provider payment paid: linked already (a donation, a subscription charge since fix round 1), else the
+ * subscription invoice the worker resolved before the transaction (`hints.invoiceRef`), which links it from now on.
  */
-async function applyDisputeEvent(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
+async function paymentOf(tx: Tx, paymentIntent: string | { id: string } | null | undefined, hints: EventHints) {
+  const pi = typeof paymentIntent === 'string' ? paymentIntent : (paymentIntent?.id ?? null);
+  if (!pi) return null;
+  const select = { id: true, earningId: true, amountCents: true, refundedCents: true };
+  const linked = await tx.payment.findFirst({ where: { paymentIntentRef: pi }, select });
+  if (linked || !hints.invoiceRef) return linked;
+  const byInvoice = await tx.payment.findUnique({ where: { providerRef: hints.invoiceRef }, select });
+  if (byInvoice) await tx.payment.update({ where: { id: byInvoice.id }, data: { paymentIntentRef: pi } });
+  return byInvoice;
+}
+
+/**
+ * MR-7: a chargeback. Opened: the disputed amount is HELD from the payees (an entry reversing the earning against its
+ * split version, like a refund: deducted from each payee's balance, never another member's), capped at what is not
+ * refunded yet (logged when it is). Closed: won (or an inquiry closed) → released (the reverse entry); lost → the money
+ * went back to the payer: a settled refund on the payment for the amount held, the hold staying its reversal. Events
+ * can be applied out of order (a re-drive): a « closed » applied first leaves the hold and its outcome together, so a late
+ * « created » finds its hold and adds nothing.
+ */
+async function applyDisputeEvent(tx: Tx, event: ProviderEvent, hints: EventHints): Promise<Notice[]> {
   if (event.type !== 'charge.dispute.created' && event.type !== 'charge.dispute.closed') return [];
   const d = event.data.object as unknown as DisputeObject;
-  const pi = typeof d.payment_intent === 'string' ? d.payment_intent : (d.payment_intent?.id ?? null);
-  const payment = pi ? await tx.payment.findFirst({ where: { paymentIntentRef: pi }, select: { id: true, earningId: true } }) : null;
+  const payment = await paymentOf(tx, d.payment_intent, hints);
   if (!payment?.earningId) {
     logger.warn(`dispute ${d.id} matches no payment of ours: event ${event.id}`);
     return [];
   }
   const at = new Date(event.created * 1000);
-  if (event.type === 'charge.dispute.created') {
-    await reverseEarning(tx, payment.earningId, { amountCents: -d.amount, providerRef: d.id, reason: 'dispute', at });
-    return [];
-  }
-  const hold = await tx.earning.findUnique({ where: { providerRef: d.id }, select: { amountCents: true } });
+  const holdOnce = async () => {
+    const existing = await tx.earning.findUnique({ where: { providerRef: d.id }, select: { amountCents: true } });
+    if (existing) return -existing.amountCents;
+    const held = Math.max(0, Math.min(d.amount, payment.amountCents - payment.refundedCents));
+    if (held < d.amount) logger.warn(`dispute ${d.id}: ${d.amount} disputed, ${held} held (the rest was refunded before): event ${event.id}`);
+    if (held > 0) await reverseEarning(tx, payment.earningId!, { amountCents: -held, providerRef: d.id, reason: 'dispute', at });
+    return held;
+  };
+  const held = await holdOnce();
+  if (event.type === 'charge.dispute.created' || held === 0) return [];
   if (d.status === 'lost') {
-    if (!hold) await reverseEarning(tx, payment.earningId, { amountCents: -d.amount, providerRef: d.id, reason: 'dispute', at });
     if (!(await tx.refund.findUnique({ where: { providerRef: d.id }, select: { id: true } }))) {
-      const lost = await tx.refund.create({ data: { paymentId: payment.id, amountCents: d.amount, reason: 'dispute_lost' }, select: { id: true } });
+      const lost = await tx.refund.create({ data: { paymentId: payment.id, amountCents: held, reason: 'dispute_lost' }, select: { id: true } });
       await settleRefund(tx, lost.id, d.id, at);
     }
-  } else if (hold) {
-    await reverseEarning(tx, payment.earningId, { amountCents: -hold.amountCents, providerRef: `${d.id}_released`, reason: 'dispute_release', at });
+  } else {
+    await reverseEarning(tx, payment.earningId, { amountCents: held, providerRef: `${d.id}_released`, reason: 'dispute_release', at });
   }
   return [];
 }

@@ -438,10 +438,23 @@ describe('payment provider seam', () => {
       const list = (rows: object[]) => jest.fn(() => ({ async *[Symbol.asyncIterator]() { yield* rows; } }));
       const stripe = {
         // Which payment intents are ours, looked up two days back (an invoice or a checkout precedes its money).
-        invoicePayments: { list: list([
-          { invoice: { id: 'in_1', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } }, payment: { payment_intent: 'pi_sub' } },
-          { invoice: { id: 'in_other', parent: null }, payment: { payment_intent: 'pi_other' } }, // not one of ours
-        ]) },
+        invoicePayments: {
+          list: jest.fn((params: { payment?: { payment_intent: string } }) => {
+            // A lookup by payment (an older charge's refund or dispute): the invoice it paid.
+            if (params.payment) {
+              const ours = params.payment.payment_intent === 'pi_sub_old';
+              return Promise.resolve({ data: ours ? [{ invoice: { id: 'in_0', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } } }] : [] });
+            }
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield* [
+                  { invoice: { id: 'in_1', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } }, payment: { payment_intent: 'pi_sub' } },
+                  { invoice: { id: 'in_other', parent: null }, payment: { payment_intent: 'pi_other' } }, // not one of ours
+                ];
+              },
+            };
+          }),
+        },
         checkout: { sessions: { list: list([
           { id: 'cs_1', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_don', metadata: { donationId: 'don-1' } },
           { id: 'cs_3', mode: 'subscription', payment_status: 'paid', payment_intent: null, metadata: {} },
@@ -452,8 +465,13 @@ describe('payment provider seam', () => {
           { id: 'txn_3', type: 'charge', amount: 900, created: 200, source: { id: 'ch_x', payment_intent: 'pi_other' } },
           { id: 'txn_4', type: 'transfer', amount: -905, created: 300, source: { id: 'tr_1', amount: 905, metadata: { payoutId: 'po-1' } } },
           { id: 'txn_5', type: 'transfer', amount: -50, created: 300, source: { id: 'tr_x', amount: 50, metadata: {} } },
-          { id: 'txn_6', type: 'refund', amount: -500, created: 250, source: { id: 're_1', amount: 500 } }, // MR-7
+          // MR-7: refunds and disputes, ours only (a refund of ours by its metadata, else by its payment).
+          { id: 'txn_6', type: 'refund', amount: -500, created: 250, source: { id: 're_1', amount: 500, payment_intent: 'pi_don', metadata: {} } },
+          { id: 'txn_7', type: 'refund', amount: -300, created: 250, source: { id: 're_mine', amount: 300, payment_intent: 'pi_old', metadata: { refundId: 'ref-1' } } },
+          { id: 'txn_8', type: 'refund', amount: -100, created: 250, source: { id: 're_x', amount: 100, payment_intent: 'pi_stranger', metadata: {} } },
+          { id: 'txn_9', type: 'adjustment', amount: -1200, created: 260, source: { id: 'dp_1', object: 'dispute', payment_intent: 'pi_sub_old' } },
         ]) },
+        paymentIntents: { retrieve: jest.fn().mockResolvedValue({ metadata: {} }) },
       };
       const provider = stripeProvider(stripe as never, 'whsec_1');
       await expect(provider.moneyBetween(new Date(200_000_000), new Date(300_000_000))).resolves.toEqual({
@@ -465,10 +483,16 @@ describe('payment provider seam', () => {
           { ref: 'tr_1', amountCents: 905, at: new Date(300_000), payoutId: 'po-1' },
           { ref: 'tr_x', amountCents: 50, at: new Date(300_000), payoutId: null },
         ],
-        refunds: [{ ref: 're_1', amountCents: 500, at: new Date(250_000) }],
+        refunds: [
+          { ref: 're_1', amountCents: 500, at: new Date(250_000) },
+          { ref: 're_mine', amountCents: 300, at: new Date(250_000) },
+        ],
+        disputes: [{ ref: 'dp_1', amountCents: -1200, at: new Date(260_000) }],
       });
       expect(stripe.balanceTransactions.list).toHaveBeenCalledWith({ created: { gte: 200_000, lt: 300_000 }, limit: 100, expand: ['data.source'] });
       expect(stripe.invoicePayments.list).toHaveBeenCalledWith({ created: { gte: 200_000 - 2 * 86_400, lt: 300_000 }, status: 'paid', limit: 100, expand: ['data.invoice'] });
+      expect(stripe.invoicePayments.list).toHaveBeenCalledWith({ payment: { type: 'payment_intent', payment_intent: 'pi_stranger' }, limit: 1, expand: ['data.invoice'] });
+      expect(stripe.paymentIntents.retrieve).toHaveBeenCalledWith('pi_stranger'); // not an invoice's: a donation's?
     });
 
     it('reconciliation: a subscription\'s tier tag as the provider holds it (null with the fake)', async () => {
@@ -527,6 +551,28 @@ describe('payment provider seam', () => {
 
     it('the local fake refunds at once', async () => {
       await expect(createPaymentProvider({}).refund({ refundId: 'ref-9', paymentRef: 'pi_sim', paymentIntentRef: 'pi_sim', amountCents: 300 })).resolves.toEqual({ ref: 're_sim_ref-9', status: 'succeeded', paymentIntentRef: 'pi_sim' });
+    });
+  });
+
+  describe('MR-7 fix round 1: the provider payment behind a subscription charge, both ways', () => {
+    it('an invoice\'s payment intent (recorded with the charge), and the invoice a payment intent paid (an older charge\'s refund or dispute)', async () => {
+      const stripe = {
+        invoicePayments: {
+          list: jest
+            .fn()
+            .mockResolvedValueOnce({ data: [{ payment: { payment_intent: 'pi_inv' } }] })
+            .mockResolvedValueOnce({ data: [{ invoice: 'in_7' }] })
+            .mockResolvedValueOnce({ data: [] }),
+        },
+      };
+      const provider = stripeProvider(stripe as never, 'whsec_1');
+      await expect(provider.invoicePaymentIntent('in_1')).resolves.toBe('pi_inv');
+      expect(stripe.invoicePayments.list).toHaveBeenNthCalledWith(1, { invoice: 'in_1', status: 'paid', limit: 1 });
+      await expect(provider.paymentIntentInvoice('pi_inv')).resolves.toBe('in_7');
+      expect(stripe.invoicePayments.list).toHaveBeenNthCalledWith(2, { payment: { type: 'payment_intent', payment_intent: 'pi_inv' }, limit: 1 });
+      await expect(provider.paymentIntentInvoice('pi_don')).resolves.toBeNull();
+      await expect(createPaymentProvider({}).invoicePaymentIntent('in_sim')).resolves.toBeNull();
+      await expect(createPaymentProvider({}).paymentIntentInvoice('pi_sim')).resolves.toBeNull();
     });
   });
 });

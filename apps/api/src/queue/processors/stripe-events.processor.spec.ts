@@ -152,6 +152,8 @@ function makeDb(payload: unknown) {
   };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    // MR-7 fix round 1: the worker's read of the event before its transaction (null here: no provider lookup).
+    paymentEvent: { findUnique: jest.fn().mockResolvedValue(null) },
     work: {
       findFirst: jest.fn().mockResolvedValue({ slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-a' } }),
     },
@@ -985,10 +987,10 @@ describe('StripeEventsProcessor', () => {
 
     it('a refund made at the provider\'s dashboard is recorded against its payment (found by the provider payment) and settled the same way', async () => {
       const { tx, prisma } = mr7Db(refundEvent({ status: 'succeeded' }));
-      tx.payment.findFirst.mockResolvedValue({ id: 'pay-1' });
+      tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1', amountCents: 1200, refundedCents: 0 });
       tx.earning.findUniqueOrThrow.mockResolvedValue({ id: 'earn-1', kind: 'donation', scope: 'project', scopeId: 'work-1', currency: 'eur', subscriptionId: null, donationId: 'don-1', tierId: null, splitId: 'split-v1' });
       await runMr7(prisma, 'evt_r1');
-      expect(tx.payment.findFirst).toHaveBeenCalledWith({ where: { paymentIntentRef: 'pi_1' }, select: { id: true } });
+      expect(tx.payment.findFirst).toHaveBeenCalledWith({ where: { paymentIntentRef: 'pi_1' }, select: { id: true, earningId: true, amountCents: true, refundedCents: true } });
       expect(tx.refund.create).toHaveBeenCalledWith({ data: { paymentId: 'pay-1', amountCents: 1200, reason: 'provider' }, select: { id: true } });
       expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: -1200, reversesId: 'earn-1', reason: 'refund' }) });
     });
@@ -1010,7 +1012,7 @@ describe('StripeEventsProcessor', () => {
 
     it('a dispute opened HOLDS the disputed amount from the payees: a reversal against the earning\'s split version', async () => {
       const { tx, prisma } = mr7Db(dispute('charge.dispute.created', 'needs_response'));
-      tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1' });
+      tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1', amountCents: 1200, refundedCents: 0 });
       tx.earning.findUniqueOrThrow.mockResolvedValue(ORIGINAL);
       await runMr7(prisma, 'evt_dp');
       expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: -1200, providerRef: 'dp_1', reason: 'dispute', splitId: 'split-v1', reversesId: 'earn-1' }) });
@@ -1019,20 +1021,72 @@ describe('StripeEventsProcessor', () => {
 
     it('…won: the hold is released (the reverse entry); lost: the payer\'s refund is recorded, the hold staying its reversal', async () => {
       const won = mr7Db(dispute('charge.dispute.closed', 'won'));
-      won.tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1' });
+      won.tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1', amountCents: 1200, refundedCents: 0 });
       won.tx.earning.findUnique.mockImplementation(async ({ where }: { where: { providerRef: string } }) => (where.providerRef === 'dp_1' ? { id: 'hold', amountCents: -1200 } : null));
       won.tx.earning.findUniqueOrThrow.mockResolvedValue(ORIGINAL);
       await runMr7(won.prisma, 'evt_dp');
       expect(won.tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 1200, providerRef: 'dp_1_released', reason: 'dispute_release', reversesId: 'earn-1' }) });
 
       const lost = mr7Db(dispute('charge.dispute.closed', 'lost'));
-      lost.tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1' });
+      lost.tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1', amountCents: 1200, refundedCents: 0 });
       lost.tx.earning.findUnique.mockResolvedValue({ id: 'hold', amountCents: -1200 });
       lost.tx.refund.findUniqueOrThrow.mockResolvedValue({ amountCents: 1200, reason: 'dispute_lost', paymentId: 'pay-1', payment: { earningId: 'earn-1' } });
       await runMr7(lost.prisma, 'evt_dp');
       expect(lost.tx.refund.create).toHaveBeenCalledWith({ data: { paymentId: 'pay-1', amountCents: 1200, reason: 'dispute_lost' }, select: { id: true } });
       expect(lost.tx.$executeRaw).toHaveBeenCalled(); // the payment counts it as refunded
       expect(lost.tx.earning.create).not.toHaveBeenCalled(); // the hold is the clawback: nothing reversed twice
+    });
+  });
+
+  describe('MR-7 fix round 1: the provider payment is asked BEFORE the money transaction', () => {
+    function hintedDb(payload: unknown) {
+      const db = makeDb(payload);
+      Object.assign(db.prisma, {
+        paymentEvent: { findUnique: jest.fn().mockResolvedValue({ payload, processedAt: null }) },
+        payment: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn().mockResolvedValue(null) },
+      });
+      return db;
+    }
+    const runWith = (prisma: unknown, provider: unknown, eventId: string) =>
+      new StripeEventsProcessor(prisma as PrismaService, notifications as unknown as NotificationsService, { enqueue: jest.fn() } as never, provider as never, undefined, { send: jest.fn() } as never).process(
+        { eventId },
+        {} as Job,
+      );
+
+    it('invoice.paid: the invoice\'s payment intent is looked up first, then recorded on the Payment in the transaction', async () => {
+      const { tx, prisma } = hintedDb(invoicePaid());
+      const provider = { invoicePaymentIntent: jest.fn().mockResolvedValue('pi_inv_1'), paymentIntentInvoice: jest.fn() };
+      await runWith(prisma, provider, 'evt_1');
+      expect(provider.invoicePaymentIntent).toHaveBeenCalledWith('in_1');
+      expect(provider.invoicePaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+      expect(tx.payment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ paymentIntentRef: 'pi_inv_1' }), select: { id: true } });
+    });
+
+    it('a provider outage on that lookup rejects (the queue retries) and writes nothing', async () => {
+      const { tx, prisma } = hintedDb(invoicePaid());
+      const provider = { invoicePaymentIntent: jest.fn().mockRejectedValue(new Error('ECONNRESET')), paymentIntentInvoice: jest.fn() };
+      await expect(runWith(prisma, provider, 'evt_1')).rejects.toThrow('ECONNRESET');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
+    it('a dispute or a dashboard refund on a provider payment no Payment is linked to: its invoice is resolved first; ours and linked ones need nothing', async () => {
+      const dispute = { id: 'evt_dp', type: 'charge.dispute.created', created: 1_766_100_000, data: { object: { id: 'dp_1', amount: 1200, payment_intent: 'pi_9', status: 'needs_response' } } };
+      const unlinked = hintedDb(dispute);
+      const provider = { invoicePaymentIntent: jest.fn(), paymentIntentInvoice: jest.fn().mockResolvedValue('in_9') };
+      await runWith(unlinked.prisma, provider, 'evt_dp');
+      expect(provider.paymentIntentInvoice).toHaveBeenCalledWith('pi_9');
+      expect(unlinked.tx.payment.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { providerRef: 'in_9' } }));
+
+      const linked = hintedDb(dispute);
+      (linked.prisma as unknown as { payment: { findFirst: jest.Mock } }).payment.findFirst.mockResolvedValue({ id: 'pay-1' });
+      provider.paymentIntentInvoice.mockClear();
+      await runWith(linked.prisma, provider, 'evt_dp');
+      expect(provider.paymentIntentInvoice).not.toHaveBeenCalled();
+
+      const ours = hintedDb({ id: 'evt_r', type: 'refund.updated', created: 1, data: { object: { id: 're_1', amount: 5, status: 'succeeded', payment_intent: 'pi_9', metadata: { refundId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c' } } } });
+      await runWith(ours.prisma, provider, 'evt_r');
+      expect(provider.paymentIntentInvoice).not.toHaveBeenCalled();
     });
   });
 });
