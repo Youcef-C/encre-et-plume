@@ -317,6 +317,34 @@ describe('AssetsService', () => {
     });
   });
 
+  // ── stripArtByMediaId (chemin de fer artwork) ─────────────────────────────
+  // The strip draws each planche's artwork as a plain <img> + srcset: the `thumb` (320w) and `web`
+  // (1280w) derivatives, through the SAME public/signed policy as the thumbnails above.
+  describe('stripArtByMediaId', () => {
+    it('signs both derivatives of a private media and passes a public one through, in ONE media query', async () => {
+      prisma.media.findMany.mockResolvedValue([
+        MEDIA({ id: 'media-1' }),
+        MEDIA({ id: 'media-2', visibility: 'public', variants: { thumb: 'https://cdn/pub/thumb.webp', web: 'https://cdn/pub/web.webp' } }),
+      ]);
+      const map = await service.stripArtByMediaId(['media-1', 'media-2', 'media-1']);
+      expect(prisma.media.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.media.findMany.mock.calls[0][0].where).toEqual({ id: { in: ['media-1', 'media-2'] } });
+      expect(map.get('media-1')).toEqual({ thumb: 'https://signed/variant', web: 'https://signed/variant' });
+      expect(s3.presignGet).toHaveBeenCalledWith('asset/acc-me/media-1/thumb.webp', expect.any(Number));
+      expect(s3.presignGet).toHaveBeenCalledWith('asset/acc-me/media-1/web.webp', expect.any(Number));
+      expect(map.get('media-2')).toEqual({ thumb: 'https://cdn/pub/thumb.webp', web: 'https://cdn/pub/web.webp' });
+    });
+
+    it('leaves out a media with no thumb derivative (psd, clip, still processing), and queries nothing for an empty list', async () => {
+      prisma.media.findMany.mockResolvedValue([MEDIA({ id: 'media-1', variants: {} })]);
+      expect((await service.stripArtByMediaId(['media-1'])).has('media-1')).toBe(false);
+
+      prisma.media.findMany.mockClear();
+      expect((await service.stripArtByMediaId([])).size).toBe(0);
+      expect(prisma.media.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   // ── addVersion (B5) ───────────────────────────────────────────────────────
   describe('addVersion', () => {
     it('increments currentVersion, updates head mediaId/size', async () => {

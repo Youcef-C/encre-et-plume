@@ -6,6 +6,7 @@ import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { CallsService } from '../calls/calls.service';
+import { AssetsService } from './assets.service';
 import type { CreateProjectRequest } from '@encre-et-plume/shared';
 import type { ParsedMyProjectsQuery } from './parse-my-projects-query';
 
@@ -806,6 +807,7 @@ describe('ProjectsService workspace (CS-2)', () => {
   let service: ProjectsService;
   let prisma: any;
   let media: { getForOwner: jest.Mock };
+  let assets: { stripArtByMediaId: jest.Mock };
 
   // Owner acc-me + workCreator acc-yuki; a linked Work with chapters, creators, reviews.
   const WORKSPACE = (o: Record<string, unknown> = {}) => ({
@@ -859,6 +861,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       ),
     };
     media = { getForOwner: jest.fn() };
+    assets = { stripArtByMediaId: jest.fn().mockResolvedValue(new Map()) };
     const stub = () => ({}) as never;
     service = new ProjectsService(
       prisma as unknown as PrismaService,
@@ -867,6 +870,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       media as unknown as MediaService,
       stub() as unknown as InvitationsService,
       stub() as unknown as CallsService,
+      assets as unknown as AssetsService,
     );
   };
 
@@ -997,6 +1001,49 @@ describe('ProjectsService workspace (CS-2)', () => {
       // …and the pinned head rides along as a nested select on the same read.
       expect(prisma.project.findUnique.mock.calls[0][0].include.pages.include.drawnAgainstAsset).toEqual({
         select: { id: true, currentVersion: true },
+      });
+    });
+
+    // Chemin de fer artwork (owner 2026-12-15, CS7-E15 back): each tile draws its planche's most
+    // advanced drawing. The candidates' media ids ride the SAME workspace read (assetLinks), then ONE
+    // batched F-10 resolution for the whole project: never a lookup per planche.
+    describe('planche artwork (art)', () => {
+      const link = (id: string, type: string, kind: string | null, mediaId: string, updatedAt = '2026-12-01') => ({
+        asset: { id, type, kind, filename: `${id}.png`, currentVersion: 1, mediaId, updatedAt: new Date(updatedAt) },
+      });
+      const ART = (m: string) => ({ thumb: `https://signed/${m}/thumb`, web: `https://signed/${m}/web` });
+      const withLinks = (visibility = 'prive') =>
+        build(
+          WORKSPACE({
+            visibility,
+            pages: [
+              // lettrage beats encrage beats nemu; the scenario and the reference are never artwork.
+              { id: 'p1', chapterId: 'ch-0', title: 'P1', stage: 'encrage', fileTags: [], linkedFileIds: [], assetLinks: [link('a-nemu', 'dessin', 'nemu', 'm-nemu'), link('a-enc', 'dessin', 'encrage', 'm-enc'), link('a-scn', 'scenario', 'scenario', 'm-scn'), link('a-ref', 'ref', 'references', 'm-ref')] },
+              // the encrage is a .clip (no thumb derivative): the nemu that has one stands in.
+              { id: 'p2', chapterId: 'ch-0', title: 'P2', stage: 'encrage', fileTags: [], linkedFileIds: [], assetLinks: [link('a-clip', 'dessin', 'encrage', 'm-clip'), link('a-nemu2', 'dessin', 'nemu', 'm-nemu2')] },
+              // a pre-rework (kind-less) page file, and within one rank the latest file wins.
+              { id: 'p3', chapterId: 'ch-0', title: 'P3', stage: 'nemu', fileTags: [], linkedFileIds: [], assetLinks: [link('a-old', 'page', null, 'm-old', '2026-11-01'), link('a-new', 'page', null, 'm-new', '2026-12-10')] },
+              { id: 'p4', chapterId: 'ch-0', title: 'P4', stage: 'scenario', fileTags: [], linkedFileIds: [], assetLinks: [] },
+            ],
+          }),
+        );
+
+      it('picks the most advanced drawing that has a thumbnail, from ONE batched resolution', async () => {
+        withLinks();
+        assets.stripArtByMediaId.mockResolvedValue(new Map(['m-enc', 'm-nemu', 'm-nemu2', 'm-old', 'm-new'].map((m) => [m, ART(m)])));
+        const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+        expect(res.pages.map((p) => p.art)).toEqual([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
+        expect(assets.stripArtByMediaId).toHaveBeenCalledTimes(1);
+        expect(assets.stripArtByMediaId.mock.calls[0][0].sort()).toEqual(['m-clip', 'm-enc', 'm-nemu', 'm-nemu2', 'm-new', 'm-old']);
+        // The media ids come from the workspace read itself.
+        expect(prisma.project.findUnique.mock.calls[0][0].include.pages.include.assetLinks.include.asset.select).toMatchObject({ mediaId: true, updatedAt: true });
+      });
+
+      it('is never resolved for a non-member: project files are member-only (CS-3)', async () => {
+        withLinks('public');
+        const res = await service.getWorkspace('stranger', 'lames-de-brume');
+        expect(res.pages.every((p) => p.art === null)).toBe(true);
+        expect(assets.stripArtByMediaId).not.toHaveBeenCalled();
       });
     });
   });

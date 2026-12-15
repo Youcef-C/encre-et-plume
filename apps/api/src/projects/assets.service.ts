@@ -13,6 +13,7 @@ import type {
   AssetVersionStatus,
   CreateAssetRequest,
   LinkAssetRequest,
+  PlancheArt,
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { isIP } from 'node:net';
@@ -846,6 +847,25 @@ export class AssetsService {
     const rows = (await this.prisma.media.findMany({ where: { id: { in: ids } } })) as unknown as MediaRow[];
     await Promise.all(rows.map(async (m) => urls.set(m.id, await this.resolveThumb(m))));
     return urls;
+  }
+
+  /**
+   * Chemin de fer artwork per media id, batched: ONE `Media` query, then the same public/signed
+   * resolution as `resolveThumb` for the `thumb` (320w) and `web` (1280w) derivatives, the strip's
+   * srcset. A media without a thumb derivative (.psd, .clip, still processing) is left out.
+   */
+  async stripArtByMediaId(mediaIds: string[]): Promise<Map<string, PlancheArt>> {
+    const art = new Map<string, PlancheArt>();
+    const ids = [...new Set(mediaIds)];
+    if (ids.length === 0) return art;
+    const rows = (await this.prisma.media.findMany({ where: { id: { in: ids } } })) as unknown as MediaRow[];
+    await Promise.all(
+      rows.map(async (m) => {
+        const thumb = await this.resolveThumb(m);
+        if (thumb) art.set(m.id, { thumb, web: await this.signVariant(m, 'web') });
+      }),
+    );
+    return art;
   }
 
   /** Thumbnail from the media's `thumb` variant — public → as stored, private → short-lived signed;

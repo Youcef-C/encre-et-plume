@@ -294,6 +294,16 @@ export interface WorkspacePage {
   /** CS-20 D-5 — the linked scenario doc has edits newer than its head version, so moving the card
    *  out of Scénario would pin a version that does not contain them (drives the handoff offer). */
   scenarioUnsaved: boolean;
+  /** Chemin de fer — the planche's most advanced drawing (lettrage › encrage › nemu › a pre-rework
+   *  page › dessin) as its F-10 derivatives for a plain <img> srcset: `thumb` 320w, `web` 1280w, CDN
+   *  URLs for public media, short-lived signed URLs for private. Set by the workspace read only, and
+   *  only for members; null (or absent) → the tile's empty state (hatch, flat at Scénario). */
+  art?: PlancheArt | null;
+}
+
+export interface PlancheArt {
+  thumb: string;
+  web: string;
 }
 
 /** CS-20 — the scenario handoff pin carried by a board card. `stale` is derived SERVER-side (one

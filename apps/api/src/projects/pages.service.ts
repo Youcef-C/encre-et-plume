@@ -45,6 +45,10 @@ export const WORKSPACE_PAGE_INCLUDE = {
           kind: true,
           filename: true,
           currentVersion: true,
+          // Chemin de fer artwork: the head's media id (one batched F-10 resolution in the workspace read)
+          // and the recency that breaks a tie between two drawings of the same rank.
+          mediaId: true,
+          updatedAt: true,
           // CS-20 D-5 — the handoff OFFER's signal: an editor draft newer than the head version means
           // moving the card out of Scénario would pin a version that does not contain those edits.
           // Nested selects, so it rides the SAME batched relation read as linkedFiles (no per-card query).
@@ -84,6 +88,8 @@ type PageRow = {
       kind?: string | null;
       filename: string;
       currentVersion: number;
+      mediaId?: string;
+      updatedAt?: Date;
       scenarioDoc?: { updatedAt: Date; versionedAt?: Date | null } | null;
       versions?: { createdAt: Date }[];
     };
@@ -104,6 +110,22 @@ function pinnableScenarioAsset(p: PageRow) {
     .map((l) => l.asset)
     .filter((a) => a.type === 'scenario')
     .sort((a, b) => a.filename.localeCompare(b.filename))[0];
+}
+
+/** Chemin de fer artwork rank, the most advanced drawing first; -1 = not artwork (scénario, texte,
+ *  annotations, références, ressource, couverture). Kind-less files predate the Studio rework. */
+function artRank(a: { type: string; kind?: string | null }): number {
+  if (a.kind) return ['lettrage', 'encrage', 'nemu'].indexOf(a.kind);
+  return a.type === 'page' ? 3 : a.type === 'dessin' ? 4 : -1;
+}
+
+/** A planche's linked drawings, best first: by rank, then the latest file within a rank. The tile
+ *  shows the first one whose media has a thumbnail derivative (a .clip or .psd has none). */
+export function artCandidates(p: PageRow) {
+  return (p.assetLinks ?? [])
+    .map((l) => l.asset)
+    .filter((a) => artRank(a) >= 0)
+    .sort((a, b) => artRank(a) - artRank(b) || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
 }
 
 /** Serialize a date-only column as 'YYYY-MM-DD' (stored at UTC midnight). */

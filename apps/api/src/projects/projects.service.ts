@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import type {
   ArchiveProjectResponse,
   CreateProjectRequest,
   CreateProjectResponse,
   CreatorRole,
+  PlancheArt,
   MyProjectItem,
   MyProjectsResponse,
   MyProjectsSummary,
@@ -41,7 +42,8 @@ import { snapshotSplit } from '../payments/ledger';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
 // the resulting file-level cycle is safe for exactly that reason (same pattern as assets.service).
 import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission, isGroupLeader } from './members.service';
-import { WORKSPACE_PAGE_INCLUDE, toWorkspacePage } from './pages.service';
+import { WORKSPACE_PAGE_INCLUDE, artCandidates, toWorkspacePage } from './pages.service';
+import { AssetsService } from './assets.service';
 import { createProjectConversation } from './project-conversation';
 import { CollectionsService, buildSoutien } from '../collections/collections.service';
 import { SlugService } from '../slug/slug.service';
@@ -173,6 +175,9 @@ export class ProjectsService {
     private readonly media: MediaService,
     private readonly invitations: InvitationsService,
     private readonly calls: CallsService,
+    // Chemin de fer artwork goes through CS-3's ONE public/signed resolution. forwardRef: assets.service
+    // imports isMemberOf from this file. Optional for the direct-construction specs.
+    @Optional() @Inject(forwardRef(() => AssetsService)) private readonly assets?: AssetsService,
   ) {}
 
   /**
@@ -694,6 +699,10 @@ export class ProjectsService {
     const { novel, byChapter } = await workspaceManuscripts(this.prisma, project, work);
     // CS-11 « Avant de publier »: the members still to accept the rights in force (the server gate re-checks).
     const rightsPending = isMember ? (await rightsStatus(this.prisma, work.id)).pending.length : 0;
+    // Chemin de fer artwork: the candidates' media ids rode the read above; ONE batched F-10 resolution
+    // for the whole project. Members only: project files are member-gated (CS-3), never signed for a visitor.
+    const artMedia = isMember ? project.pages.flatMap((p) => artCandidates(p as never).map((a) => a.mediaId!)) : [];
+    const art = artMedia.length && this.assets ? await this.assets.stripArtByMediaId(artMedia) : new Map<string, PlancheArt>();
     return {
       id: project.id,
       slug: project.slug ?? slug,
@@ -739,7 +748,10 @@ export class ProjectsService {
         readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
         manuscript: byChapter?.get(c.id) ?? null,
       })),
-      pages: project.pages.map((p) => toWorkspacePage(p as never)),
+      pages: project.pages.map((p) => ({
+        ...toWorkspacePage(p as never),
+        art: artCandidates(p as never).map((a) => art.get(a.mediaId!)).find(Boolean) ?? null,
+      })),
       labels: project.labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
       reviews: { summary: reviewSummary(allReviews), items: allReviews.slice(0, 20) },
       // CS-10 B-4: the Fichiers panel offers upload/version/delete, all « Écriture »-gated server-side.
