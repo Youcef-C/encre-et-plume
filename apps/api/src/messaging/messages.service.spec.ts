@@ -1264,6 +1264,26 @@ describe('MessagesService — MC-10 × AD-5 message removed by moderation', () =
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
+  it('a removed message can be neither liked nor unliked, and its likers list is empty', async () => {
+    const { service, prisma, gateway } = build();
+    prisma.message.findUnique.mockResolvedValue({ id: 'msg-9', senderId: 'acc-2', conversationId: 'conv-1', body: 'x', attachments: [], removedAt: new Date() });
+    await expect(service.setLike('acc-1', 'msg-9', true)).rejects.toThrow('Ce message a été retiré par la modération.');
+    await expect(service.setLike('acc-1', 'msg-9', false)).rejects.toThrow('Ce message a été retiré par la modération.');
+    expect(prisma.messageLike.upsert).not.toHaveBeenCalled();
+    expect(prisma.messageLike.deleteMany).not.toHaveBeenCalled();
+    expect(gateway.emitMessageLiked).not.toHaveBeenCalled();
+    await expect(service.listLikes('acc-1', 'msg-9', {})).resolves.toEqual({ items: [], nextCursor: null });
+    expect(prisma.messageLike.findMany).not.toHaveBeenCalled();
+  });
+
+  it('the unread count of a conversation leaves removed messages out', async () => {
+    const { service, prisma } = build();
+    await service.listConversations('acc-1', {});
+    const parts = prisma.$queryRaw.mock.calls[0][0] as { raw?: string[] } | TemplateStringsArray;
+    const sql = (Array.isArray((parts as { raw?: string[] }).raw) ? (parts as { raw: string[] }).raw : (parts as unknown as string[])).join('?');
+    expect(sql).toContain('m."removedAt" IS NULL');
+  });
+
   it('afterModeration never throws (the decision is committed)', async () => {
     const { service, prisma } = build();
     prisma.message.findUnique.mockRejectedValue(new Error('db blip'));

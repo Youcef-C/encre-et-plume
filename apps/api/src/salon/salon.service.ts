@@ -86,6 +86,7 @@ export class SalonService {
             conversationId: salon.id,
             senderId: { not: accountId },
             createdAt: { gt: member.lastReadAt },
+            removedAt: null, // MC-10 × AD-5: a removed message is not unread news
           },
         })
       : 0;

@@ -150,6 +150,7 @@ describe('SalonService.getSummary', () => {
     expect(summary.unreadCount).toBe(2);
     const countArgs = (prisma.message as any).count.mock.calls[0][0];
     expect(countArgs.where.senderId).toEqual({ not: 'acc-1' });
+    expect(countArgs.where.removedAt).toBeNull(); // MC-10 × AD-5: a removed message is not unread news
     expect(countArgs.where.conversationId).toBe('salon-conv');
   });
 

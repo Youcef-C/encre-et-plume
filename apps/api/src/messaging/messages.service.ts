@@ -172,7 +172,7 @@ export class MessagesService {
         ON p."conversationId" = m."conversationId" AND p."accountId" = ${accountId}::uuid
       JOIN "Conversation" c
         ON c."id" = m."conversationId" AND c."type" <> 'salon' AND c."status" = 'open'
-      WHERE m."senderId" <> ${accountId}::uuid AND m."createdAt" > p."lastReadAt"
+      WHERE m."senderId" <> ${accountId}::uuid AND m."createdAt" > p."lastReadAt" AND m."removedAt" IS NULL
       GROUP BY m."conversationId"
     `) as { conversationId: string; unread: bigint | number }[];
 
@@ -402,7 +402,8 @@ export class MessagesService {
    * notifies (noise).
    */
   async setLike(accountId: string, messageId: string, on: boolean): Promise<void> {
-    const { conv } = await this.loadMessageForMember(messageId, accountId);
+    const { message, conv } = await this.loadMessageForMember(messageId, accountId);
+    assertNotRemoved(message); // MC-10 × AD-5: nothing to react to on a tombstone
 
     if (on) {
       await this.prisma.messageLike.upsert({
@@ -434,7 +435,8 @@ export class MessagesService {
    * sees — filtered in the WHERE clause, so a page never silently shrinks under the caller.
    */
   async listLikes(accountId: string, messageId: string, opts: PageOpts): Promise<MessageLikesPage> {
-    await this.loadMessageForMember(messageId, accountId);
+    const { message } = await this.loadMessageForMember(messageId, accountId);
+    if (message.removedAt) return { items: [], nextCursor: null }; // MC-10 × AD-5: a tombstone has no likers to show
     const limit = clampLimit(opts.limit, MESSAGE_LIKES_PAGE_SIZE, MESSAGE_LIKES_PAGE_MAX);
     const blocked = await this.blocks.blockedPairIds(accountId);
 
