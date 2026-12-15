@@ -62,16 +62,20 @@ function textToHtml(text: string): string {
     .join('');
 }
 
-/** Recursively collect plain text from a TipTap node projection. */
-function plainText(node: unknown): string {
+/** Recursively collect plain text from a TipTap node projection (sibling paragraphs on their own lines). */
+export function plainText(node: unknown): string {
   const n = node as { text?: string; content?: unknown[] };
   if (typeof n?.text === 'string') return n.text;
-  if (Array.isArray(n?.content)) return n.content.map(plainText).join('');
+  if (Array.isArray(n?.content)) {
+    const blocks = n.content.some((c) => (c as { type?: string })?.type === 'paragraph');
+    return n.content.map(plainText).join(blocks ? '\n' : '');
+  }
   return '';
 }
 
-/** Project the stored PlancheDoc JSON to the story-shaped cases[] (the PUB-1-exploitable artifact). */
-function deriveCases(contentJson: PlancheDocJson | null): CaseSummary[] {
+/** Project the stored PlancheDoc JSON to the story-shaped cases[] (the PUB-1-exploitable artifact; the 5F
+ *  scenario exports read it too). */
+export function deriveCases(contentJson: PlancheDocJson | null): CaseSummary[] {
   const content = (contentJson as { content?: unknown[] } | null)?.content;
   if (!Array.isArray(content)) return [];
   const cases: CaseSummary[] = [];

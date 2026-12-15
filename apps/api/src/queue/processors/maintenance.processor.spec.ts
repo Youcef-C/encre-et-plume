@@ -24,6 +24,7 @@ function makePrisma() {
     event: tokenModel(), // F-23 B14
     userActionLog: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), deleteMany: jest.fn() }, // AD-10 retention
     project: tokenModel(), // CS-16 purge scan
+    projectJob: tokenModel(), // CS-9 5F exports past their TTL
     supportTicket: tokenModel(), // AD-14 retention
     supportTicketEvent: tokenModel(), // AD-14 pending replies
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
@@ -64,6 +65,12 @@ describe('MaintenanceProcessor (F-25)', () => {
     await p.process({}, { name: 'contest-results-sweep' } as Job);
     expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ id: { gt: 'ch-9' } });
     expect(redis.del).toHaveBeenCalledWith('cs11:unhold-cursor');
+  });
+
+  it('CS-9 · the nightly gc expires the project exports past their TTL', async () => {
+    await processor.process({}, { name: 'gc' } as Job);
+    const where = prisma.projectJob.findMany.mock.calls[0][0].where;
+    expect(Date.now() - where.createdAt.lt.getTime()).toBeGreaterThanOrEqual(7 * DAY - 1000);
   });
 
   it('targets the maintenance queue', () => {

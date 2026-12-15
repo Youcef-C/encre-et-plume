@@ -14,6 +14,8 @@ import { TrendingProcessor } from './processors/trending.processor';
 import { MaintenanceProcessor } from './processors/maintenance.processor';
 import { StripeEventsProcessor } from './processors/stripe-events.processor';
 import { PayoutsProcessor } from './processors/payouts.processor';
+import { ProjectJobsProcessor } from './processors/project-jobs.processor';
+import { S3StorageService } from '../media/s3-storage.service';
 import { QUEUE_PROCESSORS } from './job-processor';
 import { QueueHealthController } from './queue-health.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -57,6 +59,8 @@ import { ProjectDeletionService } from '../projects/project-deletion.service';
     MaintenanceProcessor,    // F-25
     StripeEventsProcessor,   // MR-1: payment events → the money write (one transaction, idempotent)
     PayoutsProcessor,        // MR-6: payouts (transfer under a Redis mutex, idempotent), the monthly run
+    ProjectJobsProcessor,    // CS-9 5F exports (+ CS-12 duplicates): built off the request path
+    S3StorageService,        // CS-9: the exports read and write bytes directly (stateless client)
     // F-16: EMAIL_TRANSPORT in QueueModule (not EmailModule) — avoids circular dep:
     // EmailService (in EmailModule) injects QueueService (in QueueModule @Global).
     { provide: EMAIL_TRANSPORT, useFactory: createEmailTransport },
@@ -88,8 +92,9 @@ import { ProjectDeletionService } from '../projects/project-deletion.service';
         maintenance: MaintenanceProcessor,
         stripeEvents: StripeEventsProcessor,
         payouts: PayoutsProcessor,
-      ) => [fanout, imgProc, emailProc, dataExport, accountErasure, closeCall, trending, maintenance, stripeEvents, payouts],
-      inject: [NotificationsFanoutProcessor, ImageProcessingProcessor, EmailProcessor, DataExportProcessor, AccountErasureProcessor, CloseCallProcessor, TrendingProcessor, MaintenanceProcessor, StripeEventsProcessor, PayoutsProcessor],
+        projectJobs: ProjectJobsProcessor,
+      ) => [fanout, imgProc, emailProc, dataExport, accountErasure, closeCall, trending, maintenance, stripeEvents, payouts, projectJobs],
+      inject: [NotificationsFanoutProcessor, ImageProcessingProcessor, EmailProcessor, DataExportProcessor, AccountErasureProcessor, CloseCallProcessor, TrendingProcessor, MaintenanceProcessor, StripeEventsProcessor, PayoutsProcessor, ProjectJobsProcessor],
     },
     PrismaService,
     SessionGuard,

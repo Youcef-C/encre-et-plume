@@ -6,6 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { Readable } from 'node:stream';
 import sharp from 'sharp';
 import mammoth from 'mammoth';
 import sanitizeHtml from 'sanitize-html';
@@ -584,6 +585,38 @@ export class MediaService {
 
     void filename; // ponytail: filename is in the zip itself; bucket key carries the id
     return { mediaId: (media as unknown as Record<string, unknown>)['id'] as string };
+  }
+
+  /**
+   * CS-9 5F exports: a generated file stored as a private, ready attachment of `ownerId` (signed download,
+   * owner-gated by `signedUrl`). A buffer or a stream of known length; served with
+   * `Content-Disposition: attachment` under `downloadName` (header-safe ASCII, it is built from a slug).
+   */
+  async createPrivateFile(
+    ownerId: string,
+    body: Buffer | { stream: Readable; length: number },
+    file: { contentType: string; ext: string; downloadName: string },
+  ): Promise<{ mediaId: string }> {
+    const mediaId = uuidv7();
+    const bucketKey = `attachment/${ownerId}/${mediaId}.${file.ext}`;
+    const disposition = `attachment; filename="${file.downloadName.replace(/[^A-Za-z0-9._-]+/g, '_')}"`;
+    const size = body.length;
+    if (Buffer.isBuffer(body)) await this.s3.putObject(bucketKey, body, file.contentType, disposition);
+    else await this.s3.putObjectStream(bucketKey, body.stream, body.length, file.contentType, disposition);
+    await this.prisma.media.create({
+      data: {
+        id: mediaId,
+        ownerId,
+        kind: 'attachment' as never,
+        bucketKey,
+        contentType: file.contentType,
+        size,
+        status: 'ready' as never,
+        visibility: 'private' as never,
+        variants: {},
+      },
+    });
+    return { mediaId };
   }
 
   /**

@@ -237,6 +237,7 @@ model Account {
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
   @@index([bannedAt]) // AD-6: status filter of the admin user list
+  projectJobs ProjectJob[] // CS-9 / CS-12: the exports and duplicates this account asked for
 }
 
 // ── F-10 Media model ──────────────────────────────────────────────────────────
@@ -256,6 +257,7 @@ model Media {
   visibility  MediaVisibility @default(public)
   createdAt   DateTime        @default(now())
   dataExport  DataExport? // F-14: back-relation (one archive per export)
+  projectJob  ProjectJob? // CS-9 5F: the export file this media holds
 
   @@index([ownerId])
   @@index([status, createdAt])
@@ -425,6 +427,8 @@ model Project {
   deletedAt           DateTime?
   deletedById         String?        @db.Uuid
   deletedBy           Account?       @relation("ProjectDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  jobs                ProjectJob[]   @relation("ProjectJobs") // CS-9 exports / CS-12 duplicates of this project
+  jobResults          ProjectJob[]   @relation("ProjectJobResults") // CS-12: the duplicate job that made this project
 
   @@index([ownerId])
   @@index([deletedById])
@@ -789,6 +793,7 @@ model Chapter {
   targetChars     Int               @default(5000)
   assets          Asset[]           @relation("ChapterAssets") // 5A chapter-scoped files
   boardCards      Page[]            @relation("ChapterBoardCards") // CS-2 kanban cards attached to this chapter (distinct from `pages` above)
+  projectJobs     ProjectJob[] // CS-9 5F: the chapter exports
   readingProgress ReadingProgress[]
 
   // CS-7 B5: chapter numbers are unique per project. `Project.workId` is 1:1, so work-scoped
@@ -2447,4 +2452,33 @@ model UserActionLog {
   createdAt  DateTime @default(now())
 
   @@index([actorId, createdAt]) // the per-person, newest-first page (and the FK)
+}
+
+// CS-9 / 5F « Exporter » and CS-12 « Dupliquer »: a background job on a project (one export file, or a
+// duplicate), run by the `project-jobs` queue and polled by the person who asked (GET /project-jobs/:id).
+// `format`: PROJECT_EXPORT_FORMATS or 'duplicate'. `status`: pending | ready | failed. An export's file is
+// a private Media owned by the requester (signed download); exports expire after PROJECT_EXPORT_TTL_DAYS.
+model ProjectJob {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  projectId       String    @db.Uuid
+  project         Project   @relation("ProjectJobs", fields: [projectId], references: [id], onDelete: Cascade)
+  chapterId       String?   @db.Uuid
+  chapter         Chapter?  @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  requestedById   String    @db.Uuid
+  requestedBy     Account   @relation(fields: [requestedById], references: [id])
+  format          String
+  status          String    @default("pending")
+  mediaId         String?   @unique @db.Uuid
+  media           Media?    @relation(fields: [mediaId], references: [id], onDelete: SetNull)
+  resultProjectId String?   @db.Uuid
+  resultProject   Project?  @relation("ProjectJobResults", fields: [resultProjectId], references: [id], onDelete: SetNull)
+  error           String?
+  createdAt       DateTime  @default(now())
+  readyAt         DateTime?
+
+  @@index([projectId])
+  @@index([chapterId])
+  @@index([requestedById, status]) // the per-person « jobs in flight » cap
+  @@index([resultProjectId])
+  @@index([createdAt]) // the expiry sweep
 }

@@ -1,13 +1,14 @@
 // Studio 5F « Publier » — the « Avant de publier » checklist derived from the workspace, the publish
 // gate (blocking points; « version de lecture » lifts only the non-validated-planches one; leadership
-// only), « Enregistrer le brouillon », and the « Exporter » menu (every entry disabled, « bientôt »).
+// only), « Enregistrer le brouillon », and the « Exporter » menu (CS-9: each entry queues its export).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
-vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), updateChapter: vi.fn(), updateProjectInfo: vi.fn() }));
+vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), updateChapter: vi.fn(), updateProjectInfo: vi.fn(), createProjectExport: vi.fn() }));
+vi.mock('../lib/projectJobs', () => ({ runProjectJob: vi.fn(), downloadFile: vi.fn() }));
 
 const encrage = (n: number) =>
   ({ assetId: `a${n}`, type: 'dessin', kind: 'encrage', filename: `p${n}.png`, version: 1 }) as WorkspacePage['linkedFiles'][number];
@@ -26,6 +27,7 @@ vi.mock('../components/studio/StudioProject', () => ({
 }));
 
 import * as api from '../lib/api';
+import * as jobs from '../lib/projectJobs';
 import Publier from '../components/studio/Publier';
 
 const mocked = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
@@ -255,13 +257,39 @@ describe('Publier — aside', () => {
     expect(within(screen.getByRole('complementary', { name: 'Aperçu de la publication' })).getByRole('separator', { name: 'Redimensionner la colonne de droite' })).toHaveAttribute('aria-valuenow', '290');
   });
 
-  it('« Exporter ▾ » lists every export, disabled, « bientôt »', async () => {
+  it('« Exporter ▾ » lists the seven exports of the redesign, none disabled, no « bientôt »', async () => {
     render(<Publier />);
     await userEvent.click(screen.getByRole('button', { name: /Exporter/ }));
     const menu = screen.getByRole('menu', { name: 'Exporter' });
     const items = within(menu).getAllByRole('menuitem');
-    expect(items).toHaveLength(7);
-    for (const it of items) expect(it).toHaveAttribute('aria-disabled', 'true');
-    expect(within(menu).getByText('2 p.').closest('.ep-parts')).toHaveTextContent(/^2 p\. B5 bientôt$/);
+    expect(items.map((i) => i.firstChild?.textContent)).toEqual([
+      'PDF planches', 'Images PNG', 'Scénario', 'Scénario découpé en cases', 'PDF prêt-presse', 'Dossier éditeur', 'Sources complètes',
+    ]);
+    for (const it of items) expect(it).not.toHaveAttribute('aria-disabled');
+    expect(menu).not.toHaveTextContent(/bientôt/);
+    expect(within(menu).getByText('2 p.').closest('.ep-parts')).toHaveTextContent(/^2 p\. B5$/);
+  });
+
+  it('CS-9 · an export is queued for the current chapter, then downloaded once ready', async () => {
+    const pending = { id: 'j1', format: 'chapter-pdf', status: 'pending', url: null, projectSlug: null, error: null, createdAt: '' } as const;
+    mocked.createProjectExport!.mockResolvedValue(pending);
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', url: 'https://s3/planches.pdf' }));
+    render(<Publier />);
+    await userEvent.click(screen.getByRole('button', { name: /Exporter/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /PDF planches/ }));
+    await waitFor(() => expect(jobs.downloadFile).toHaveBeenCalledWith('https://s3/planches.pdf'));
+    expect(mocked.createProjectExport).toHaveBeenCalledWith('lame-de-fond', { format: 'chapter-pdf', chapterId: 'c2' });
+  });
+
+  it('CS-9 · a tome export carries no chapter; a refusal is shown in the menu', async () => {
+    vi.mocked(jobs.runProjectJob).mockRejectedValue({ statusCode: 409, message: 'L’export prêt-presse demande toutes les planches validées.', error: 'Conflict' });
+    render(<Publier />);
+    await userEvent.click(screen.getByRole('button', { name: /Exporter/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /PDF prêt-presse/ }));
+    const menu = screen.getByRole('menu', { name: 'Exporter' });
+    expect(await within(menu).findByRole('alert')).toHaveTextContent('L’export prêt-presse demande toutes les planches validées.');
+    await vi.mocked(jobs.runProjectJob).mock.calls[0]![0]().catch(() => undefined);
+    expect(mocked.createProjectExport).toHaveBeenCalledWith('lame-de-fond', { format: 'tome-print' });
+    expect(jobs.downloadFile).not.toHaveBeenCalled();
   });
 });

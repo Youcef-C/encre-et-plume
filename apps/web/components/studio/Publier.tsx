@@ -4,7 +4,7 @@
 // chapter. The Studio layout draws the bar + tab row; this renders below it: the « Avant de publier »
 // checklist (derived from the workspace with the SAME rule the server re-runs — `chapterPublishBlockers`),
 // the « Mise en ligne » card (date, access, followers, options → POST /chapters/:id/publish, or PATCH
-// for « Enregistrer le brouillon »), the « Exporter » menu, and the reader preview + last release cards.
+// for « Enregistrer le brouillon »), the « Exporter » menu (ExportMenu, CS-9), and the reader preview + last release cards.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -22,13 +22,12 @@ import {
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
-import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
-import { CaretDownIcon } from '../icons';
 import { coverStyle } from '../../lib/cover';
 import { publishChapter, updateChapter, updateProjectInfo } from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
+import ExportMenu from './ExportMenu';
 import { chapterLabel } from './StudioBar';
 import { infosHref } from './infos-kit';
 import { craftLabel } from './groupe-shared';
@@ -306,7 +305,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
               Aperçu lecteur
             </button>
           )}
-          <ExportMenu pageCount={total} />
+          <ExportMenu />
         </div>
       </div>
 
@@ -525,86 +524,6 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
           </section>
         </aside>
       </div>
-    </div>
-  );
-}
-
-/** « Exporter ▾ » — the redesign's menu, anchored to its trigger (floating-layer rule). No export is
- *  built yet: every entry is listed, disabled, with « bientôt ». */
-const EXPORTS: { group: string; items: { label: string; meta: string }[] }[] = [
-  {
-    group: 'Le chapitre',
-    items: [
-      { label: 'PDF planches', meta: 'B5' },
-      { label: 'Images PNG', meta: '.zip' },
-      { label: 'Scénario', meta: '.docx' },
-      { label: 'Scénario découpé en cases', meta: '.csv' },
-    ],
-  },
-  {
-    group: 'Le tome',
-    items: [
-      { label: 'PDF prêt-presse', meta: 'fonds perdus' },
-      { label: 'Dossier éditeur', meta: 'PDF ＋ fiche' },
-      { label: 'Sources complètes', meta: 'archive' },
-    ],
-  },
-];
-
-function ExportMenu({ pageCount }: { pageCount: number }) {
-  const [open, setOpen] = useState(false);
-  const width = 290;
-  const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(
-    open,
-    (restoreFocus) => {
-      setOpen(false);
-      if (restoreFocus) triggerRef.current?.focus();
-    },
-    { width },
-  );
-  return (
-    <div ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="ep-btn-secondary ep-pub-tap"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        style={{ fontSize: 12, padding: '9px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-      >
-        Exporter <CaretDownIcon size={9} />
-      </button>
-      {open && (
-        <div ref={panelRef} role="menu" aria-label="Exporter" style={{ ...anchoredPanelStyle(pos, width), zIndex: 60, boxShadow: '0 8px 26px rgba(20,20,20,.2)' }}>
-          <div style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontFamily: 'var(--font-display)', fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>
-            Exporter
-          </div>
-          <div style={{ padding: '6px 0', fontSize: 13 }}>
-            {EXPORTS.map((g, gi) => (
-              <div key={g.group} role="group" aria-label={g.group}>
-                <div
-                  className="ep-pub-k"
-                  style={{ padding: '5px 14px', ...(gi > 0 ? { borderTop: '1px solid var(--line)', marginTop: 5, paddingTop: 10 } : {}) }}
-                >
-                  {g.group}
-                </div>
-                {g.items.map((it, i) => (
-                  <button key={it.label} type="button" role="menuitem" aria-disabled="true" className="ep-menu-item ep-pub-export" style={{ fontWeight: gi === 0 && i === 0 ? 700 : 400 }}>
-                    {it.label}
-                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted2)', fontWeight: 400 }}>
-                      <Parts items={[gi === 0 && i === 0 && `${pageCount} p.`, it.meta, 'bientôt']} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-          <div style={{ padding: '11px 14px', background: 'var(--surface2)', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>
-            Les planches non validées sortent filigranées. L&apos;export prêt-presse demande les {pageCount} planches validées.
-          </div>
-        </div>
-      )}
     </div>
   );
 }

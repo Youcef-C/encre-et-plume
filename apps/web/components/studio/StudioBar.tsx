@@ -145,6 +145,8 @@ type StudioBarProps =
       tome?: { label: string; href: string };
       /** Extra controls after « Tout le tome » (e.g. the Atelier's planche + file picker). */
       extra?: React.ReactNode;
+      /** CS-9 « Exporter », drawn right before « Publier » (the ExportMenu needs the project context). */
+      exporter?: React.ReactNode;
     };
 
 /** The Studio has no floating Messages launcher (its corners are taken): this bar control toggles it. */
@@ -251,6 +253,7 @@ export default function StudioBar(props: StudioBarProps) {
               ),
             )}
           </span>
+          {props.exporter}
           <Link
             href={`/projet/${props.slug}/publier${(() => {
               const c = props.chapters.find((x) => x.id === props.chapterId);

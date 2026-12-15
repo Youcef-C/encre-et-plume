@@ -13,6 +13,7 @@ export const QUEUE_NAMES = [
   'calls',           // MC-4: auto-close an "Appels à projets" call at its deadline
   'analytics',       // DR-13: nightly trending recompute; F-23/AD-7 hang off the same cron
   'maintenance',     // F-25: nightly retention sweeps
+  'project-jobs',    // CS-9 5F exports + CS-12 « Dupliquer »: built off the request path
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 

@@ -80,6 +80,26 @@ export class S3StorageService {
     return Buffer.concat(chunks);
   }
 
+  /** The object as a stream (exports read files of any size without holding them in memory). */
+  async getObjectStream(key: string): Promise<Readable> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    return res.Body as Readable;
+  }
+
+  /** Upload a stream of a known length (CS-9 exports: a project's sources zip is written as it is read). */
+  async putObjectStream(key: string, body: Readable, length: number, contentType: string, contentDisposition?: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ContentLength: length,
+        ...(contentDisposition ? { ContentDisposition: contentDisposition } : {}),
+      }),
+    );
+  }
+
   /**
    * Upload a buffer. Used for EXIF-stripped originals, generated variants, and (with
    * contentDisposition='attachment') verified document originals — S3/MinIO stores the disposition

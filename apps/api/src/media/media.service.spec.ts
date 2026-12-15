@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 /**
  * MediaService unit tests — all S3 and Prisma calls are mocked.
  * Tests cover: allowlist enforcement, size cap, rate-limit, finalize validation,
@@ -549,6 +550,35 @@ describe('MediaService', () => {
         }),
       );
       expect(result).toEqual({ mediaId: 'archive-1' });
+    });
+  });
+
+  // ── CS-9 5F: createPrivateFile ─────────────────────────────────────────────
+
+  describe('createPrivateFile() [CS-9 exports]', () => {
+    it('stores a buffer as a private ready attachment that downloads under its name', async () => {
+      prisma.media.create.mockResolvedValue(makeMedia({ id: 'm-x' }));
+      const buf = Buffer.from('%PDF-1.4');
+      await service.createPrivateFile('acc-1', buf, { contentType: 'application/pdf', ext: 'pdf', downloadName: 'lame-de-fond-ch2-planches.pdf' });
+      expect(s3.putObject).toHaveBeenCalledWith(
+        expect.stringMatching(/^attachment\/acc-1\/[0-9a-f-]+\.pdf$/),
+        buf,
+        'application/pdf',
+        'attachment; filename="lame-de-fond-ch2-planches.pdf"',
+      );
+      expect(prisma.media.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ ownerId: 'acc-1', kind: 'attachment', visibility: 'private', status: 'ready', size: buf.length }) }),
+      );
+    });
+
+    it('streams a body of known length (the sources zip) and keeps the filename header-safe', async () => {
+      prisma.media.create.mockResolvedValue(makeMedia({ id: 'm-y' }));
+      const putObjectStream = jest.fn().mockResolvedValue(undefined);
+      (s3 as unknown as Record<string, unknown>)['putObjectStream'] = putObjectStream;
+      const stream = Readable.from([Buffer.from('zip')]);
+      await service.createPrivateFile('acc-1', { stream, length: 3 }, { contentType: 'application/zip', ext: 'zip', downloadName: 'été "x".zip' });
+      expect(putObjectStream).toHaveBeenCalledWith(expect.stringMatching(/\.zip$/), stream, 3, 'application/zip', 'attachment; filename="_t_x_.zip"');
+      expect(prisma.media.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ size: 3 }) }));
     });
   });
 
