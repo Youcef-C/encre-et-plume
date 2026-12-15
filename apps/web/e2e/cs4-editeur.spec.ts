@@ -1361,7 +1361,9 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
 
     // Typing at the very START of the range stays OUTSIDE it (from is right-associated) → no highlight
     // span carries AVANT.
-    await b.keyboard.press('Home');
+    // The caret goes to the line's very start through the DOM selection: on macOS, Home does not move the
+    // caret in a contenteditable (measured: it stayed after « MIAOU »), so AVANT landed inside the range.
+    await selectCaseText(b, 1, 'Le MIAOU', 0);
     await b.keyboard.type('AVANT');
     await expect(caseBlock(b, 1).locator('.ep-comment-highlight', { hasText: 'AVANT' })).toHaveCount(0, { timeout: 10_000 });
 

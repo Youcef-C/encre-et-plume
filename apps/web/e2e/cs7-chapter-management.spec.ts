@@ -270,10 +270,12 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the chemin de fer', () 
     await login(page, OWNER_EMAIL);
     await openChapterSheet(page, slug, 2);
 
-    // The sheet's « Chapitres » card lists every chapter and switches between them.
-    await expect(page.getByRole('button', { name: /Ch\. 1 Chapitre 1/ })).toBeVisible({ timeout: 10_000 });
+    // The sheet's « Chapitres » card lists every chapter and switches between them (scoped to the sheet: the
+    // Studio's chapter rail lists them too).
+    const sheetRow = (name: RegExp) => page.locator('button.ep-infos-row', { hasText: name });
+    await expect(sheetRow(/^Ch\. 1 Chapitre 1/)).toBeVisible({ timeout: 10_000 });
     await fillChapterForm(page, { title: 'La rencontre' });
-    await expect(page.getByRole('button', { name: /Ch\. 2 La rencontre/ })).toBeVisible({ timeout: 5_000 });
+    await expect(sheetRow(/^Ch\. 2 La rencontre/)).toBeVisible({ timeout: 5_000 });
 
     await page.reload();
     await expect(page.getByLabel('Titre du chapitre')).toHaveValue('La rencontre');

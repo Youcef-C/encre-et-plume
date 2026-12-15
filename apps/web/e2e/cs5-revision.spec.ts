@@ -312,7 +312,10 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await page.getByRole('button', { name: /^Passer la main/ }).click();
     const dialog = page.getByRole('dialog', { name: 'Passer la main, Pl. 01' });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await dialog.getByRole('radio', { name: new RegExp(`^${other.displayName.split(' ')[0]}`) }).click();
+    // The rows show first names only, and both fixture members are « E2E … »: pick the collaborator's row by
+    // its place in the member list (the popover keeps the workspace's order).
+    const otherIndex = (ws.members as { accountId: string }[]).findIndex((m) => m.accountId === other.accountId);
+    await dialog.getByRole('radiogroup', { name: 'À qui' }).getByRole('radio').nth(otherIndex).click();
     await dialog.getByLabel('Échéance').fill('2027-09-12');
     const patched = page.waitForResponse((r) => r.url().endsWith(`/pages/${pageId1}`) && r.request().method() === 'PATCH');
     await dialog.getByRole('button', { name: 'Passer la main' }).click();
@@ -414,7 +417,8 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     expect((await blocked.json()).unresolved).toBe(1);
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
-      expect(await noHorizontalOverflow(page)).toBe(true);
+      // Polled: the Atelier's resize handles unmount on the viewport change a render later (Resizable.tsx).
+      await expect.poll(() => noHorizontalOverflow(page)).toBe(true);
       await page.screenshot({ path: `e2e/screenshots/cs26-valide-blocked-${width}.png`, fullPage: true });
     }
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -521,7 +525,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
 
     for (const width of [1280, 768, 375]) {
       await owner.setViewportSize({ width, height: 900 });
-      expect(await noHorizontalOverflow(owner)).toBe(true);
+      await expect.poll(() => noHorizontalOverflow(owner)).toBe(true); // see CS26: the handles unmount a render later
       await owner.screenshot({ path: `e2e/screenshots/cs24-verification-${width}.png`, fullPage: true });
     }
     await owner.setViewportSize({ width: 1280, height: 900 });
