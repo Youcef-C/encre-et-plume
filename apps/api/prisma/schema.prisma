@@ -59,6 +59,7 @@ enum NotifType {
   sanction // AD-13: a sanction or an appeal decision on your account
   payout // MR-6: the bank refused one of your payouts
   report_outcome // AD-2: the decision on a report you filed (the decision only, never the sanction)
+  message_removed // MC-10 × AD-5: the editorial staff removed one of your messages (motif + how to contest)
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -561,6 +562,11 @@ model Message {
   editedAt       DateTime? // MC-15: non-null ⇒ the bubble shows « modifié »
   likes          MessageLike[]
   shareRef       Json? // PUB-5: { targetType, targetId } of a DM-shared work/illustration/chapter
+  // MC-10 × AD-5: removed by the editorial staff from a report. Never a hard delete: participants read the
+  // tombstone (no body, no file), staff still read the original through AD-11; a restore clears both.
+  removedAt       DateTime?
+  removalReportId String?   @db.Uuid
+  removalReport   Report?   @relation("MessageRemovals", fields: [removalReportId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
   @@index([replyToId])
@@ -568,6 +574,7 @@ model Message {
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([senderId])
+  @@index([removalReportId]) // FK
 }
 
 /// MC-15 — one like per person per message: the composite PK makes a double like unrepresentable
@@ -2146,6 +2153,7 @@ model Report {
   actions           ReportAction[]
   moderationActions ModerationAction[]
   sanctions         Sanction[] // AD-6
+  removedMessages   Message[]          @relation("MessageRemovals") // MC-10
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
   @@index([status, createdAt]) // AD-2: open reports, newest first
@@ -2173,7 +2181,7 @@ model ReportAction { // AD-10: mirrored into UserActionLog by a trigger (keep it
 // AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
 model ModerationAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id            String    @id @default(uuid(7)) @db.Uuid
-  targetType    String // comment | review | work | illustration
+  targetType    String // comment | review | work | illustration | message
   targetId      String    @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
   action        String // hide | unhide | delete
   note          String? // AD-4: the motif of a work or illustration revoke, sent to its creators

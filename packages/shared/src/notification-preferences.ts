@@ -46,6 +46,7 @@ export const NOTIF_TYPE_TO_PREF: Partial<Record<NotifType, NotificationPrefType>
   report:      'moderation',
   moderation:  'moderation', // AD-4: mandatory, a revoke is never silent
   report_outcome: 'moderation', // AD-2: the decision on a report you filed
+  message_removed: 'moderation', // MC-10 × AD-5: mandatory, a removal is never silent
   system:      'account',
   // ponytail: invitation/project_activity/release/comment have no emitter today — register when they land.
 };

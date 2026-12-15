@@ -28,6 +28,7 @@ function make() {
     review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible', authorId: 'u2', work: { slug: 'neon-sutra' } }) },
     work: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'visible' }) },
     illustration: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'hidden', artistId: 'u2' }) },
+    message: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     account: { findUnique: jest.fn().mockResolvedValue({ role: 'maintainer' }), findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     sanction: { create: jest.fn().mockResolvedValue({ id: 's1' }) },
@@ -48,7 +49,7 @@ function make() {
     comment: tx.comment,
     review: tx.review,
     workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'u2' }]) },
-    message: { findUnique: jest.fn().mockResolvedValue({ senderId: 'u2' }) },
+    message: { findUnique: jest.fn().mockResolvedValue({ senderId: 'u2', removedAt: null }) },
     work: tx.work,
     illustration: tx.illustration,
     account: tx.account,
@@ -59,9 +60,10 @@ function make() {
   const bans = { afterBan: jest.fn().mockResolvedValue(undefined) };
   const sanctions = { afterTemporary: jest.fn().mockResolvedValue(undefined) };
   const notifications = { create: jest.fn().mockResolvedValue(null) };
+  const messages = { afterModeration: jest.fn().mockResolvedValue(undefined) };
   return {
-    tx, prisma, redis, content, bans, sanctions, notifications,
-    svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never, notifications as never),
+    tx, prisma, redis, content, bans, sanctions, notifications, messages,
+    svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never, notifications as never, messages as never),
   };
 }
 
@@ -295,11 +297,31 @@ describe('ReportsAdminService', () => {
       await expect(svc.act('r1', 'u1', { action: 'warn' })).rejects.toThrow(BadRequestException);
     });
 
-    it('MC-10: a message report is never content-moderated here (no hide or remove)', async () => {
-      const { svc, prisma, tx } = make();
+    it('MC-10: « Retirer » removes the reported message in the decision transaction, then the messaging side effects run', async () => {
+      const { svc, prisma, tx, messages } = make();
       asReport(prisma, 'message');
+      await svc.act('r1', 'u1', { action: 'remove', note: 'Insultes répétées' });
+      expect(tx.message.updateMany).toHaveBeenCalledWith({ where: { id: 't1', removedAt: null }, data: { removedAt: expect.any(Date), removalReportId: 'r1' } });
+      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ targetType: 'message', targetId: 't1', action: 'delete', reportId: 'r1', note: 'Insultes répétées' }) });
+      expect(tx.report.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'resolved', resolutionAction: 'remove' }) }));
+      expect(messages.afterModeration).toHaveBeenCalledWith('t1', true, 'Insultes répétées');
+    });
+
+    it('MC-10: a restore brings the message back (any report status), a hide is refused', async () => {
+      const { svc, prisma, tx, messages } = make();
+      asReport(prisma, 'message');
+      await svc.act('r1', 'u1', { action: 'restore' });
+      expect(tx.message.updateMany).toHaveBeenCalledWith({ where: { id: 't1', removedAt: { not: null } }, data: { removedAt: null, removalReportId: null } });
+      expect(messages.afterModeration).toHaveBeenCalledWith('t1', false, null);
       await expect(svc.act('r1', 'u1', { action: 'hide', note: 'x' })).rejects.toThrow(BadRequestException);
-      expect(tx.report.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('MC-10: the detail says whether the reported message is removed', async () => {
+      const { svc, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'message', targetId: 'm1' }));
+      expect((await svc.detail('r1')).targetStatus).toBe('visible');
+      prisma.message.findUnique.mockResolvedValue({ senderId: 'u2', removedAt: new Date() });
+      expect((await svc.detail('r1')).targetStatus).toBe('deleted');
     });
 
     it('a work with several current creators has no single author to ban', async () => {

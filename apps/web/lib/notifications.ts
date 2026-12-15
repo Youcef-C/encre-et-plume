@@ -42,6 +42,7 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   sanction:         () => 'Une décision de modération concerne votre compte', // AD-13 (the server message is the real copy)
   payout:           () => 'Un virement vers votre compte bancaire a été refusé', // MR-6 (the server message names the amount)
   report_outcome:   () => 'Votre signalement a été examiné', // AD-2 (the server message carries the decision)
+  message_removed:  () => "L'équipe éditoriale a retiré l'un de vos messages", // MC-10 × AD-5 (the server message has the motif)
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -79,6 +80,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   sanction:         WarningIcon, // AD-13
   payout:           WarningIcon, // MR-6: a refused bank transfer
   report_outcome:   FlagIcon, // AD-2
+  message_removed:  WarningIcon, // MC-10 × AD-5
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -119,6 +121,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   sanction:         '/sanctions', // AD-13
   payout:           '/revenus/versements', // MR-6
   report_outcome:   '/notifications', // AD-2: the decision is the whole message, there is no report page for members
+  message_removed:  '/contact', // MC-10 × AD-5: where to contest the removal
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

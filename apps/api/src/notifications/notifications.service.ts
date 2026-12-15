@@ -48,6 +48,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   sanction: 'autres', // AD-13
   payout: 'autres', // MR-6: a refused bank transfer, about the person's own money
   report_outcome: 'autres', // AD-2: the reporter's own notice ('report' is the staff queue badge)
+  message_removed: 'autres', // MC-10 × AD-5: the sender of a message the staff removed
 };
 
 /**

@@ -182,7 +182,8 @@ export default function SalonDock() {
     // removal (AD-5) will travel on `message:deleted`, so the handler is here and correct.
     const onEdited = (payload: WsMessageEdited) => {
       setMessages((list) =>
-        list.map((m) => (m.id === payload.messageId ? { ...m, body: payload.body, editedAt: payload.editedAt } : m)),
+        // MC-10 × AD-5: a staff removal carries the tombstone as its body.
+        list.map((m) => (m.id === payload.messageId ? { ...m, body: payload.body, editedAt: payload.editedAt, ...(payload.removed ? { removed: true } : {}) } : m)),
       );
     };
     const onDeleted = (payload: WsMessageDeleted) => {

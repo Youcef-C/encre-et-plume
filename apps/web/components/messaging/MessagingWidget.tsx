@@ -694,6 +694,8 @@ function MessageBubble({
   // MC-15: the actions name their bubble's author — « moi » for my own, so the label is never blank.
   const authorName = mine ? 'moi' : participantName;
   const settled = !message.pending && !message.failed;
+  // MC-10 × AD-5: removed by the editorial staff: the tombstone only, nothing to act on.
+  const removed = !!message.removed;
 
   return (
     <div
@@ -701,7 +703,7 @@ function MessageBubble({
       data-message-id={message.id}
       // F5: a double-click likes the bubble — unless it lands on a control or a link inside it.
       onDoubleClick={(e) => {
-        if (settled && isPlainBubbleTarget(e.target)) onLike();
+        if (settled && !removed && isPlainBubbleTarget(e.target)) onLike();
       }}
       style={{
         alignSelf: mine ? 'flex-end' : 'flex-start',
@@ -714,7 +716,7 @@ function MessageBubble({
         gap: 2,
       }}
     >
-      {settled && (
+      {settled && !removed && (
         <MessageActions
           authorName={authorName}
           canEdit={mine}
@@ -755,9 +757,11 @@ function MessageBubble({
                 lineHeight: 1.45,
                 padding: '9px 11px',
                 overflowWrap: 'anywhere',
-                ...(mine
-                  ? { background: 'var(--ink)', color: 'var(--paper)', borderRadius: '11px 11px 3px 11px' }
-                  : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
+                ...(removed
+                  ? { color: 'var(--muted)', fontStyle: 'italic', border: '1px dashed var(--line)', borderRadius: 11 }
+                  : mine
+                    ? { background: 'var(--ink)', color: 'var(--paper)', borderRadius: '11px 11px 3px 11px' }
+                    : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
               }}
             >
               {message.body}
@@ -765,10 +769,10 @@ function MessageBubble({
           )
         )}
         {/* MC-15: « modifié » is text, read out — never a colour or a tooltip. */}
-        {message.editedAt && <div style={{ fontSize: 10, color: 'var(--muted2)' }}>modifié</div>}
+        {message.editedAt && !removed && <div style={{ fontSize: 10, color: 'var(--muted2)' }}>modifié</div>}
         {settled && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <MessageLikeToggle
+            {!removed && <MessageLikeToggle
               messageId={message.id}
               liked={message.likedByMe}
               count={message.likeCount}
@@ -776,7 +780,7 @@ function MessageBubble({
               onToggle={(next) => onLike(next)}
               likersOpen={likersOpen}
               onLikersOpenChange={setLikersOpen}
-            />
+            />}
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{read ? 'Lu' : when(message.createdAt)}</span>
           </span>
         )}

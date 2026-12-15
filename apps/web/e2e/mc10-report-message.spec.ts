@@ -110,3 +110,75 @@ test('AD2-R1: a message report opens its conversation through the oversight view
   expect(seen.at(-1)?.searchParams.get('reportId')).toBe('r7');
   expect(seen.at(-1)?.searchParams.get('motive')).toBe('signalement');
 });
+
+// ── fix round 1: staff remove a reported message (AD-5 way), participants read a tombstone, staff can put it back ──
+// Real backend. MC-8 seed contacts: Léa B. writes to Camille R., Camille reports it, the seeded maintainer removes it
+// through the report, then restores it (the test leaves the message as it found it).
+test('MC10-R3: a removed message reads « Message retiré par la modération » for its participants, and a restore brings it back', async ({ page, browser }) => {
+  const lea = await browser.newContext();
+  const leaPage = await lea.newPage();
+  await login(leaPage, 'lea.b@seed.encre-et-plume.local');
+  const camilleId = (await (await leaPage.request.get(`${API}/profiles/mc8-contacts-fixture`)).json()).userId as string;
+  const conv = await (await leaPage.request.post(`${API}/conversations`, { data: { participantId: camilleId } })).json();
+  const text = `Message à retirer ${Date.now()}`;
+  const sent = await (await leaPage.request.post(`${API}/conversations/${conv.id}/messages`, { data: { body: text } })).json();
+
+  await login(page, 'contacts.mc8@seed.encre-et-plume.local');
+  const report = await (await page.request.post(`${API}/reports`, { data: { targetType: 'message', targetId: sent.id, reason: 'spam' } })).json();
+
+  const staffContext = await browser.newContext();
+  const staff = await staffContext.newPage();
+  await login(staff, 'redaction@seed.encre-et-plume.local');
+  expect((await staff.request.patch(`${API}/admin/reports/${report.reportId}`, { data: { action: 'remove', note: 'Message abusif' } })).ok()).toBe(true);
+
+  const items = (await (await page.request.get(`${API}/conversations/${conv.id}/messages`)).json()).items as { id: string; body: string; removed?: boolean }[];
+  expect(items.find((m) => m.id === sent.id)).toMatchObject({ body: 'Message retiré par la modération', removed: true });
+  expect(JSON.stringify(items)).not.toContain(text);
+  // The sender keeps the record: no edit, no delete.
+  expect((await leaPage.request.delete(`${API}/messages/${sent.id}`)).status()).toBe(403);
+
+  // Staff still read the original through AD-11, marked removed.
+  const thread = await (await staff.request.get(`${API}/admin/conversations/${conv.id}/messages?motive=signalement&reportId=${report.reportId}`)).json();
+  expect(thread.items.find((m: { id: string }) => m.id === sent.id)).toMatchObject({ body: text, removedAt: expect.any(String) });
+
+  expect((await staff.request.patch(`${API}/admin/reports/${report.reportId}`, { data: { action: 'restore' } })).ok()).toBe(true);
+  const after = (await (await page.request.get(`${API}/conversations/${conv.id}/messages`)).json()).items as { id: string; body: string }[];
+  expect(after.find((m) => m.id === sent.id)?.body).toBe(text);
+  await staffContext.close();
+  await lea.close();
+});
+
+test('AD2-R2: « Retirer le message » in the report panel asks first, then removes it with the note as motif', async ({ page }) => {
+  await page.route('**/auth/me', (route) =>
+    route.fulfill({
+      json: {
+        id: 'u2', email: 'sam@example.com', displayName: 'Sam Roche', role: 'maintainer', verified: false,
+        createdAt: new Date().toISOString(), slug: 'sam', avatar: null, emailVerified: true,
+        needsCguReconsent: false, onboarded: true, isAdult: true, preferences: { theme: 'system', dmPolicy: 'requests' },
+      },
+    }),
+  );
+  const report = { id: 'r8', targetType: 'message', targetTitle: null, targetOwnerName: 'Yuki Moreau', reason: 'spam', status: 'queued', createdAt: '2026-12-14T08:00:00.000Z' };
+  const detail = { ...report, targetId: 'm1', targetPath: '/admin/messages/c-dm', details: null, reporterName: 'Léa Martin', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: 'visible', targetBanned: false, history: [] };
+  let patched: unknown = null;
+  await page.route(`${API}/admin/reports/counts**`, (route) => route.fulfill({ json: { a_traiter: 1, en_cours: 0, resolu: 0 } }));
+  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/reports/r8`, (route) => {
+    if (route.request().method() === 'PATCH') {
+      patched = route.request().postDataJSON();
+      return route.fulfill({ json: { ...detail, status: 'resolved', targetStatus: 'deleted' } });
+    }
+    return route.fulfill({ json: detail });
+  });
+  await page.goto('/admin/signalements');
+  await page.getByRole('button', { name: 'Examiner, Message privé, Spam' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Examiner le signalement' });
+  await expect(dialog.getByRole('button', { name: 'Masquer le contenu' })).toHaveCount(0);
+  await dialog.getByLabel('Note interne').fill('Message abusif');
+  await dialog.getByRole('button', { name: 'Retirer le message' }).click();
+  const confirm = page.getByRole('alertdialog', { name: 'Retirer ce message ?' });
+  await expect(confirm).toContainText('Message retiré par la modération');
+  await confirm.getByRole('button', { name: 'Retirer' }).click();
+  await expect.poll(() => patched).toMatchObject({ action: 'remove', note: 'Message abusif' });
+  await expect(dialog.getByRole('button', { name: 'Rétablir le message' })).toBeVisible();
+});

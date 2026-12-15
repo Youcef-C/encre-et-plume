@@ -217,6 +217,8 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
   // AD-4: a work or an illustration is revoked (« Masquer ») or restored the same way, never deleted.
   const content = report?.targetStatus ?? null;
   const published = report?.targetType === 'work' || report?.targetType === 'illustration';
+  // MC-10 × AD-5: a reported message is removed (its participants then read a tombstone) or put back, never « masqué ».
+  const isMessage = report?.targetType === 'message';
 
   const run = async (action: ReportAction) => {
     if (busy) return;
@@ -326,7 +328,7 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                 </li>
                 {report.history.map((h) => (
                   <li key={h.id} style={{ overflowWrap: 'anywhere' }}>
-                    {fmt(h.createdAt)}, {ACTION_LABEL[h.action]} par {h.actorName ?? 'un compte supprimé'}
+                    {fmt(h.createdAt)}, {isMessage && h.action === 'remove' ? 'Message retiré' : isMessage && h.action === 'restore' ? 'Message rétabli' : ACTION_LABEL[h.action]} par {h.actorName ?? 'un compte supprimé'}
                     {h.note ? <span style={{ color: 'var(--muted)' }}>{` : ${h.note}`}</span> : null}
                   </li>
                 ))}
@@ -371,14 +373,16 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
           )}
           {content && content !== 'visible' && (
             <button type="button" className="ep-btn-secondary" aria-disabled={busy} onClick={() => void run('restore')} style={{ minHeight: 44, padding: '0 16px', marginRight: 'auto' }}>
-              Rétablir le contenu
+              {isMessage ? 'Rétablir le message' : 'Rétablir le contenu'}
             </button>
           )}
           {open && content === 'visible' && (
             <>
-              <button type="button" className="ep-btn-dark" aria-disabled={busy} onClick={() => void run('hide')} style={{ minHeight: 44, padding: '0 16px' }}>
-                Masquer le contenu
-              </button>
+              {!isMessage && (
+                <button type="button" className="ep-btn-dark" aria-disabled={busy} onClick={() => void run('hide')} style={{ minHeight: 44, padding: '0 16px' }}>
+                  Masquer le contenu
+                </button>
+              )}
               {!published && (
                 <button
                   type="button"
@@ -387,7 +391,7 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                   onClick={() => (note.trim() ? setConfirmRemove(true) : setNeedNote(true))}
                   style={{ minHeight: 44, padding: '0 16px' }}
                 >
-                  Supprimer le contenu
+                  {isMessage ? 'Retirer le message' : 'Supprimer le contenu'}
                 </button>
               )}
             </>
@@ -483,9 +487,13 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
       )}
       {confirmRemove && (
         <ConfirmDialog
-          title="Supprimer ce contenu ?"
-          message="Le contenu disparaît du site et le signalement est clos. Il reste conservé et peut être rétabli depuis ce panneau."
-          confirmLabel="Supprimer"
+          title={isMessage ? 'Retirer ce message ?' : 'Supprimer ce contenu ?'}
+          message={
+            isMessage
+              ? 'Les personnes de la conversation liront « Message retiré par la modération », sans ses fichiers, et le signalement est clos. La personne qui l’a écrit reçoit la note comme motif. Le message reste conservé pour l’équipe et peut être rétabli depuis ce panneau.'
+              : 'Le contenu disparaît du site et le signalement est clos. Il reste conservé et peut être rétabli depuis ce panneau.'
+          }
+          confirmLabel={isMessage ? 'Retirer' : 'Supprimer'}
           zIndex={70}
           onCancel={() => setConfirmRemove(false)}
           onConfirm={() => {

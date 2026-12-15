@@ -795,6 +795,22 @@ describe('MessagingWidget — MC-15 actions', () => {
     expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
   });
 
+  it('MC-10 × AD-5: a message removed by moderation shows the tombstone, without actions, likes or « modifié »', async () => {
+    await openDm([{ ...theirMsg, body: 'Message retiré par la modération', removed: true, editedAt: '2026-07-08T09:06:00.000Z' } as unknown as typeof theirMsg]);
+    expect(await screen.findByText('Message retiré par la modération')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Actions du message de Léa B.' })).not.toBeInTheDocument();
+    expect(screen.queryByText('modifié')).not.toBeInTheDocument();
+  });
+
+  it('MC-10 × AD-5: a live removal swaps the bubble for the tombstone and drops its files', async () => {
+    await openDm([{ ...theirMsg, attachments: [{ mediaId: 'med-1', name: 'preuve.pdf', kind: 'document' }] } as typeof theirMsg]);
+    await screen.findByText('Partante pour le Seinen ?');
+    await fire(WS_EVENTS.messageEdited, { conversationId: 'd1', messageId: 'm-theirs', body: 'Message retiré par la modération', editedAt: null, removed: true });
+    expect(await screen.findByText('Message retiré par la modération')).toBeInTheDocument();
+    expect(screen.queryByText('Partante pour le Seinen ?')).not.toBeInTheDocument();
+    expect(screen.queryByText('preuve.pdf')).not.toBeInTheDocument();
+  });
+
   it('PUB-5: a shared message renders a preview card linking to the target', async () => {
     const share = { targetType: 'work' as const, targetId: 'w1', title: 'Kuro', url: 'http://x/oeuvre/kuro', imageUrl: null };
     await openDm([{ ...theirMsg, share }] as unknown as (typeof theirMsg)[]);

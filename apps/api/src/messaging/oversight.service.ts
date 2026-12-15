@@ -116,6 +116,7 @@ export class OversightService {
         replyToId: true,
         replyToDeleted: true,
         shareRef: true,
+        removedAt: true,
         sender: { select: { displayName: true } },
       },
     });
@@ -137,6 +138,7 @@ export class OversightService {
         editedAt: m.editedAt?.toISOString() ?? null,
         replyTo: extras.get(m.id)?.replyTo ?? null,
         share: shares.get(m.id) ?? null,
+        removedAt: m.removedAt?.toISOString() ?? null, // MC-10 × AD-5: staff keep the original (retention, appeal)
       }),
     );
     return { conversation, items, page, pageSize, total: conv._count.messages };

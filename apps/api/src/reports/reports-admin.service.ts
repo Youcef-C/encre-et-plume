@@ -20,6 +20,7 @@ import { SanctionsService } from '../accounts/sanctions.service';
 import { applyTemporary, syncSuspensionFlag, type SanctionResult } from '../accounts/sanction';
 import { applyBan, syncBanFlag, BAN_TX_OPTIONS, type BanResult } from '../accounts/ban';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MessagesService } from '../messaging/messages.service';
 import type { BanContext } from '@encre-et-plume/shared';
 
 const PAGE_SIZE = 20;
@@ -37,7 +38,8 @@ const CONTENT_ACTION: Partial<Record<ReportAction, ModerationAction>> = { hide: 
 const SANCTIONS: string[] = ['ban', 'warn', 'suspend'];
 /** AD-6: where a report-driven sanction was triggered (comments and reviews have no listed context). */
 const BAN_CONTEXT: Record<string, BanContext | undefined> = { profile: 'profil', work: 'oeuvre', illustration: 'illustration' };
-const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
+// MC-10: a message is removed (tombstone) or restored; « hide » is refused by applyModeration.
+const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration', 'message'];
 const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
 
 @Injectable()
@@ -49,6 +51,7 @@ export class ReportsAdminService {
     private readonly bans: BansService,
     private readonly sanctions: SanctionsService,
     private readonly notifications: NotificationsService,
+    private readonly messages: MessagesService,
   ) {}
 
   /** The one account to ban for a report, or null (no author left, or a work with several current creators). */
@@ -110,6 +113,7 @@ export class ReportsAdminService {
       : kind === 'review' ? await this.prisma.review.findUnique(find)
       : kind === 'work' ? await this.prisma.work.findUnique(byStatus).then((w) => w && { status: w.moderationStatus })
       : kind === 'illustration' ? await this.prisma.illustration.findUnique(byStatus).then((i) => i && { status: i.moderationStatus })
+      : kind === 'message' ? await this.prisma.message.findUnique({ where: { id: r.targetId }, select: { removedAt: true } }).then((m) => m && { status: m.removedAt ? 'deleted' : 'visible' })
       : null;
     return {
       ...toItem(r),
@@ -202,6 +206,7 @@ export class ReportsAdminService {
     if (banned) await this.bans.afterBan(banTarget, banned, note!);
     if (temp) await this.sanctions.afterTemporary(temp, note!);
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
+    if (content && kind === 'message') await this.messages.afterModeration(targetId, content === 'delete', note); // MC-10: tombstone live + the sender told
     if (kind === 'review') {
       // Same as PATCH /reviews: the work page caches the review count and the average for 60 s. Post-commit
       // and best-effort (del is fail-open): the decision stands, the cache expires on its own.

@@ -218,6 +218,35 @@ describe('ReportsAdmin (MC-10 message reports)', () => {
     expect(within(dialog).queryByRole('button', { name: 'Masquer le contenu' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Avertir Nadia B.' })).toBeInTheDocument(); // the sender can be sanctioned
   });
+
+  it('« Retirer le message » asks first, with a note, then removes it (AD-5 two-step destroy)', async () => {
+    api.getAdminReport.mockResolvedValue({ ...message, targetStatus: 'visible' });
+    api.actOnReport.mockResolvedValue({ ...message, targetStatus: 'deleted', status: 'resolved' });
+    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Message/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Examiner le signalement' });
+    expect(within(dialog).queryByRole('button', { name: 'Masquer le contenu' })).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Note interne'), 'Insultes répétées');
+    await user.click(within(dialog).getByRole('button', { name: 'Retirer le message' }));
+    const confirm = await screen.findByRole('alertdialog', { name: 'Retirer ce message ?' });
+    expect(confirm).toHaveTextContent('Message retiré par la modération');
+    await user.click(within(confirm).getByRole('button', { name: 'Retirer' }));
+    await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r7', { action: 'remove', note: 'Insultes répétées', durationHours: undefined }));
+  });
+
+  it('a removed message can be put back (« Rétablir le message »)', async () => {
+    api.getAdminReport.mockResolvedValue({ ...message, targetStatus: 'deleted', status: 'resolved' });
+    api.actOnReport.mockResolvedValue({ ...message, targetStatus: 'visible', status: 'resolved' });
+    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Message/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Examiner le signalement' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Rétablir le message' }));
+    await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r7', { action: 'restore', note: undefined, durationHours: undefined }));
+  });
 });
 
 describe('ReportsAdmin (AD-6 ban action)', () => {

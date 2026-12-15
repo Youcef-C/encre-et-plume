@@ -544,3 +544,13 @@ describe('SalonService.sendMessage — replies (MC-15 B4)', () => {
     });
   });
 });
+
+describe('SalonService — MC-10 × AD-5 removed message', () => {
+  it('a message staff removed reads as the tombstone', async () => {
+    const prisma = makePrisma();
+    (prisma.message as any).findMany.mockResolvedValue([MSG({ id: 'm-1', removedAt: new Date() })]);
+    const { service } = build({ prisma });
+    const page = await service.getMessages('acc-1', {});
+    expect(page.items[0]).toEqual(expect.objectContaining({ body: 'Message retiré par la modération', removed: true }));
+  });
+});

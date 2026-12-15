@@ -81,7 +81,12 @@ export interface MessageActionFields {
   editedAt: string | null; // ISO; non-null ⇒ show « modifié »
   likeCount: number;
   likedByMe: boolean;
+  /** MC-10 × AD-5: removed by the editorial staff; `body` is then REMOVED_MESSAGE_BODY and there is no file. */
+  removed?: boolean;
 }
+
+/** MC-10 × AD-5: what participants read in place of a message the editorial staff removed. */
+export const REMOVED_MESSAGE_BODY = 'Message retiré par la modération';
 
 import type { ShareCard, ShareRef } from './share.js';
 
@@ -229,7 +234,9 @@ export interface WsMessageEdited {
   conversationId: string;
   messageId: string;
   body: string;
-  editedAt: string; // ISO
+  editedAt: string | null; // ISO (null: a moderation removal of a never-edited message)
+  /** MC-10 × AD-5: the editorial staff removed it; `body` is the tombstone and the files go. */
+  removed?: boolean;
 }
 export interface WsMessageDeleted {
   conversationId: string;
@@ -350,6 +357,8 @@ export interface OversightMessageItem {
   replyTo: MessageReplyRef | null;
   /** PUB-5: the card of a shared work, illustration or chapter (null when it is no longer public). */
   share: ShareCard | null;
+  /** MC-10 × AD-5: when the editorial staff removed it (participants see the tombstone; staff the original). */
+  removedAt?: string | null;
 }
 
 /** GET /admin/conversations/:id/messages?page=&limit=&motive=&reportId= (motive required): page 1 is the most recent slice, each page in chronological order. */
