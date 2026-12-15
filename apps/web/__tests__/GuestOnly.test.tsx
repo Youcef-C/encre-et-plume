@@ -37,6 +37,13 @@ describe('GuestOnly', () => {
     expect(screen.queryByText('Connexion')).not.toBeInTheDocument();
   });
 
+  it('sends a signed-in visitor to the ?redirect= target, not home', async () => {
+    window.history.pushState({}, '', '/connexion?redirect=/creer');
+    renderGuard({ account, loading: false });
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/creer'));
+    window.history.pushState({}, '', '/');
+  });
+
   // Guests are the common visitor here — blanking the form during every /auth/me round-trip would be
   // a worse regression than the brief flash a signed-in visitor sees.
   it('still renders while the session is resolving, and does not redirect yet', () => {
