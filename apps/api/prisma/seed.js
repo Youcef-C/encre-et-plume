@@ -12,7 +12,7 @@
 const { e2ePrisma } = require('./_e2e-prisma');
 const bcrypt = require('bcryptjs');
 // F-22: single source of truth for hashtag shape — seeded tags match the BE `tag` filter & FE chips.
-const { normalizeHashtags, payoutBreakdown } = require('@encre-et-plume/shared');
+const { normalizeHashtags, payoutBreakdown, RECEIPT_ISSUER } = require('@encre-et-plume/shared');
 // F-13: the four legal documents are derived from `legal/*.md` at seed time — that folder stays the
 // editable source of truth, so the published rows can never drift from the reviewed text.
 const { loadLegalDocuments } = require('./legal-content');
@@ -1680,7 +1680,9 @@ async function main() {
   // charges already numbered are skipped), and Léa Bernard asked for a refund of her 20 € gift to « Lames de Brume »:
   // she meant to give 10 € (« Remboursement demandé », for the staff in AD-12). Written once.
   {
-    await prisma.$queryRaw`SELECT ep_payments_from_earnings()`;
+    // Receipts are frozen when issued: the issuer and the legal notice's link of today.
+    const legalUrl = `${(process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',')[0].trim()}/mentions-legales`;
+    await prisma.$queryRaw`SELECT ep_payments_from_earnings(${RECEIPT_ISSUER}, ${legalUrl})`;
     const lea = await prisma.account.findUnique({ where: { profileSlug: 'mc1-lea-b' }, select: { id: true } });
     const gift = await prisma.payment.findFirst({ where: { refId: '00000000-0000-7000-8000-000000001821' }, select: { id: true } });
     if (lea && gift && (await prisma.refundRequest.count({ where: { paymentId: gift.id } })) === 0) {

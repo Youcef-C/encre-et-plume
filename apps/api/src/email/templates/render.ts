@@ -280,7 +280,8 @@ export function renderPaymentReceiptEmail(params: Record<string, string>): { sub
       `Reçu n° ${params['receiptNumber'] ?? ''}`,
       `Date : ${params['date'] ?? ''}`,
       `Description : ${params['description'] ?? ''}`,
-      `Montant TTC : ${params['amount'] ?? ''}`,
+      // No VAT is computed on a support payment yet (finance to confirm): the amount paid, never a « TTC » claim.
+      `Montant payé : ${params['amount'] ?? ''}`,
       ``,
       `Le reçu en PDF et vos autres paiements sont dans « Mes paiements » : ${params['paymentsUrl'] ?? ''}`,
       ``,

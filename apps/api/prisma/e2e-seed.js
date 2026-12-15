@@ -951,13 +951,18 @@ async function main() {
         data: { kind: 'donation', scope: 'profile', scopeId: owner, amountCents: g.cents, currency: 'eur', earnedAt: paidAt, providerRef, donationId: don.id, splitId: split.id },
       });
     }
-    await prisma.$queryRaw`SELECT ep_payments_from_earnings()`;
+    const { RECEIPT_ISSUER } = require('@encre-et-plume/shared');
+    const legalUrl = `${(process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',')[0].trim()}/mentions-legales`;
+    await prisma.$queryRaw`SELECT ep_payments_from_earnings(${RECEIPT_ISSUER}, ${legalUrl})`;
     const refused = `pi_e2e_mr7_failed_${owner.slice(-12)}`;
     if (!(await prisma.payment.findUnique({ where: { providerRef: refused } }))) {
       const at = new Date(Date.now() - day);
       const don = await prisma.donation.create({ data: { donorId: fan, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', createdAt: at } });
       await prisma.payment.create({
-        data: { payerId: fan, kind: 'donation', refId: don.id, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', providerRef: refused, createdAt: at },
+        data: {
+          payerId: fan, kind: 'donation', refId: don.id, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', providerRef: refused, createdAt: at,
+          description: 'Don : E2E MR7_OWNER', issuer: RECEIPT_ISSUER, legalUrl,
+        },
       });
     }
   }

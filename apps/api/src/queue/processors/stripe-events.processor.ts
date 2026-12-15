@@ -14,7 +14,7 @@ import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
 import { EmailService } from '../../email/email.service';
 import { enqueueRefund, eurosLabel } from '../../payments/refunds';
-import { frenchDate, paymentDescription, recipientsOf } from '../../payments/receipts';
+import { frenchDate } from '../../payments/receipts';
 import { receiptNumberLabel } from '@encre-et-plume/shared';
 import { webOrigin } from '../../payments/payment-provider';
 
@@ -115,13 +115,10 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     try {
       const p = await this.prisma.payment.findUnique({
         where: { id: paymentId },
-        select: { kind: true, scope: true, scopeId: true, amountCents: true, receiptNumber: true, paidAt: true, tierId: true, payer: { select: { email: true, displayName: true, deletedAt: true } } },
+        select: { description: true, amountCents: true, receiptNumber: true, paidAt: true, payer: { select: { email: true, displayName: true, deletedAt: true } } },
       });
       if (!p?.receiptNumber || !p.paidAt || p.payer.deletedAt) return;
-      const [recipients, tier] = await Promise.all([
-        recipientsOf(this.prisma, [p]),
-        p.tierId ? this.prisma.supportTier.findUnique({ where: { id: p.tierId }, select: { name: true } }) : null,
-      ]);
+      // The receipt's own frozen lines (the PDF says the same).
       await this.email!.send(
         'payment_receipt',
         p.payer.email,
@@ -129,7 +126,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
           displayName: p.payer.displayName,
           receiptNumber: receiptNumberLabel(p.receiptNumber),
           date: frenchDate(p.paidAt),
-          description: paymentDescription({ kind: p.kind as 'subscription' | 'donation', tierName: tier?.name ?? null, recipient: recipients.get(p.scopeId) ?? null }),
+          description: p.description,
           amount: eurosLabel(p.amountCents),
           paymentsUrl: `${webOrigin()}/mes-paiements`,
         },

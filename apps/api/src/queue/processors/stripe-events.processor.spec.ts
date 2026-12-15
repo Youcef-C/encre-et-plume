@@ -4,6 +4,7 @@ import { StripeEventsProcessor, SUBSCRIPTION_RENEWAL_JOB, SUBSCRIPTION_RETAG_JOB
 import { snapshotSplit } from '../../payments/ledger';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../../notifications/notifications.service';
+import { RECEIPT_ISSUER } from '@encre-et-plume/shared';
 
 /** A provider `invoice.paid` event for our subscription `sub-1` (the shape Stripe and the fake both send). */
 function invoicePaid(overrides: { eventId?: string; invoiceId?: string; amount?: number } = {}) {
@@ -98,7 +99,11 @@ const DONATION = {
 function makeDb(payload: unknown) {
   const tx = {
     // The receipt counter's UPDATE … RETURNING (MR-7); every other raw read here is a row lock.
-    $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('ReceiptCounter') ? [{ value: 42 }] : [])),
+    $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) => {
+      const q = sql.join('');
+      // The receipt / credit-note counters' UPDATE … RETURNING; a refund's claim (its row locked, still pending).
+      return Promise.resolve(q.includes('ReceiptCounter') ? [{ value: 42 }] : q.includes('FROM "Refund"') ? [{ status: 'pending' }] : []);
+    }),
     $executeRaw: jest.fn().mockResolvedValue(1),
     paymentEvent: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -124,6 +129,7 @@ function makeDb(payload: unknown) {
       count: jest.fn().mockResolvedValue(2),
     },
     account: { findUnique: jest.fn().mockResolvedValue({ deletedAt: null }) },
+    work: { findUnique: jest.fn().mockResolvedValue({ title: 'Lames de Brume' }) }, // the receipt's frozen description
     // MR-7: the payer's side of each charge, and the refunds.
     payment: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -133,6 +139,7 @@ function makeDb(payload: unknown) {
       update: jest.fn().mockResolvedValue({ id: 'pay-1' }),
     },
     refund: {
+      update: jest.fn().mockResolvedValue({}),
       findUnique: jest.fn().mockResolvedValue(null),
       findUniqueOrThrow: jest.fn().mockResolvedValue({ amountCents: 1200, reason: 'request', paymentId: 'pay-1', payment: { earningId: 'earn-1' } }),
       aggregate: jest.fn().mockResolvedValue({ _sum: { amountCents: null } }),
@@ -837,6 +844,7 @@ describe('StripeEventsProcessor', () => {
         payment: {
           findUnique: jest.fn().mockResolvedValue({
             kind: 'subscription', scope: 'project', scopeId: 'work-1', amountCents: 1200, receiptNumber: 42, paidAt: new Date('2026-12-03T10:00:00Z'), tierId: 'tier-3', payerId: 'acc-fan',
+            description: 'Abonnement, palier Mécène : Lames de Brume',
             payer: { email: 'theo@example.test', displayName: 'Théo Lambert', deletedAt: null },
           }),
         },
@@ -864,6 +872,8 @@ describe('StripeEventsProcessor', () => {
           payerId: 'acc-fan', kind: 'subscription', refId: 'sub-1', scope: 'project', scopeId: 'work-1', tierId: 'tier-3',
           amountCents: 1200, currency: 'eur', providerRef: 'in_1', earningId: 'earn-1', status: 'paid', receiptNumber: 42,
           paidAt: new Date(1_765_000_000 * 1000), createdAt: new Date(1_765_000_000 * 1000),
+          // Fix round 1: the receipt frozen when issued (names of that day, the issuer, the legal notice's link).
+          description: 'Abonnement, palier Mécène : Lames de Brume', issuer: RECEIPT_ISSUER, legalUrl: 'http://localhost:3000/mentions-legales',
         }),
         select: { id: true },
       });
@@ -966,7 +976,7 @@ describe('StripeEventsProcessor', () => {
         id: 'earn-1', kind: 'subscription', scope: 'project', scopeId: 'work-1', currency: 'eur', subscriptionId: 'sub-1', donationId: null, tierId: 'tier-3', splitId: 'split-v1',
       });
       await runMr7(prisma, 'evt_r1');
-      expect(tx.refund.updateMany).toHaveBeenCalledWith({ where: { id: OURS, status: 'pending' }, data: { status: 'succeeded', providerRef: 're_1', settledAt: new Date(1_766_000_000 * 1000) } });
+      expect(tx.refund.update).toHaveBeenCalledWith({ where: { id: OURS }, data: { status: 'succeeded', providerRef: 're_1', settledAt: new Date(1_766_000_000 * 1000), creditNoteNumber: 42 } });
       expect(tx.$executeRaw.mock.calls[0][0].join('')).toMatch(/UPDATE "Payment" SET[\s\S]*"refundedCents"[\s\S]*'refunded' ELSE 'partially_refunded'/);
       expect(tx.earning.create).toHaveBeenCalledWith({
         data: {
@@ -979,8 +989,9 @@ describe('StripeEventsProcessor', () => {
     it('…already settled (the job did it): nothing is written twice', async () => {
       const { tx, prisma } = mr7Db(refundEvent({ status: 'succeeded', metadata: { refundId: OURS } }));
       tx.refund.findUnique.mockResolvedValue({ id: OURS });
-      tx.refund.updateMany.mockResolvedValue({ count: 0 });
+      tx.$queryRaw.mockImplementation((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('FROM "Refund"') ? [{ status: 'succeeded' }] : [{ value: 1 }]));
       await runMr7(prisma, 'evt_r1');
+      expect(tx.refund.update).not.toHaveBeenCalled();
       expect(tx.$executeRaw).not.toHaveBeenCalled();
       expect(tx.earning.create).not.toHaveBeenCalled();
     });

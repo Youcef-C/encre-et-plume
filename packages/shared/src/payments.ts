@@ -27,8 +27,12 @@ export const REFUND_REASON_LABEL: Record<RefundReason, string> = {
   other: 'Autre',
 };
 
-/** Ruling (story « finance-confirm »): a refund can be requested for 14 days after the payment (the EU withdrawal period). */
-export const REFUND_WINDOW_DAYS = 14;
+/**
+ * A refund ASKED for (a motif, the staff's decision: AD-12) is a goodwill refund, not the statutory right of withdrawal
+ * (which the payer waives at checkout for content made available at once: C. conso L221-28 13°). Ruling (story
+ * « finance-confirm »): it can be asked for 14 days after the payment.
+ */
+export const GOODWILL_REFUND_WINDOW_DAYS = 14;
 export const REFUND_DETAILS_MAX = 1000;
 
 export type RefundRequestStatus = 'pending' | 'approved' | 'denied';
@@ -61,10 +65,23 @@ export interface PaymentDto {
   /** « EP-000123 »; null for a failed attempt (no receipt). */
   receiptNumber: string | null;
   createdAt: string;
+  /** When it was paid (the receipt's date); null for a failed attempt. */
+  paidAt: string | null;
   /** A refund can be asked for now: paid, inside the window, no request open, something left to refund. */
   refundable: boolean;
   /** The latest request on it. */
   refundRequest: RefundRequestDto | null;
+  /** One credit note (« avoir ») per refund settled on it, oldest first. */
+  creditNotes: CreditNoteDto[];
+}
+
+/** A refund's own document: its number on the credit-note sequence, its date, the amount given back. */
+export interface CreditNoteDto {
+  refundId: string;
+  /** « AV-000012 » */
+  number: string;
+  amountCents: number;
+  issuedAt: string;
 }
 
 /** GET /me/payments */
@@ -81,6 +98,14 @@ export interface CreateRefundRequestBody {
 
 /** Receipt numbers are one gap-free sequence: « EP-000123 ». */
 export const receiptNumberLabel = (n: number) => `EP-${String(n).padStart(6, '0')}`;
+/** Credit notes (« avoirs », one per refund) are a gap-free sequence of their own: « AV-000012 ». */
+export const creditNoteNumberLabel = (n: number) => `AV-${String(n).padStart(6, '0')}`;
+
+/**
+ * The platform as its receipts name it (F-13 « Mentions légales », legal/mentions-legales.md, article 1: keep in step).
+ * Copied onto each Payment when it is issued: a receipt never changes after.
+ */
+export const RECEIPT_ISSUER = 'Encre & Plume, service édité par CAPELLA SE - FZCO\nIFZA Business Park, DDP, PO Box 342001, Dubaï, Émirats arabes unis';
 
 /** « Abonnement, palier Mécène » / « Don »: what a payment was for (the recipient goes beside it). */
 export const paymentLabel = (p: { kind: PaymentKind; tierName: string | null }) =>

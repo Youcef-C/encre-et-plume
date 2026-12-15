@@ -147,11 +147,12 @@ describe('payments controllers', () => {
   });
 
   it('MR-7: every « Mes paiements » route needs a session; the session (never the client) says whose payments', async () => {
-    for (const m of ['list', 'receipt', 'requestRefund']) expect(guardsOf(MyPaymentsController.prototype, m)).toContain(SessionGuard);
+    for (const m of ['list', 'receipt', 'creditNote', 'requestRefund']) expect(guardsOf(MyPaymentsController.prototype, m)).toContain(SessionGuard);
     const refunds = {
       list: jest.fn().mockResolvedValue({ items: [], nextCursor: null }),
       receipt: jest.fn().mockResolvedValue({ fileName: 'recu-EP-000042.pdf', pdf: Buffer.from('%PDF-1.4') }),
       requestRefund: jest.fn().mockResolvedValue({}),
+      creditNote: jest.fn().mockResolvedValue({ fileName: 'avoir-AV-000003.pdf', pdf: Buffer.from('%PDF-1.4') }),
     };
     const ctrl = new MyPaymentsController(refunds as never);
     const req = { accountId: 'me', ip: '10.0.0.1', headers: { 'user-agent': 'jest' } } as never;
@@ -160,6 +161,9 @@ describe('payments controllers', () => {
     const file = await ctrl.receipt('pay-1', req);
     expect(refunds.receipt).toHaveBeenCalledWith('me', 'pay-1');
     expect(file.getHeaders()).toMatchObject({ type: 'application/pdf', disposition: 'attachment; filename="recu-EP-000042.pdf"' });
+    const note = await ctrl.creditNote('pay-1', 'ref-1', req);
+    expect(refunds.creditNote).toHaveBeenCalledWith('me', 'pay-1', 'ref-1');
+    expect(note.getHeaders()).toMatchObject({ type: 'application/pdf', disposition: 'attachment; filename="avoir-AV-000003.pdf"' });
     await ctrl.requestRefund('pay-1', { reason: 'other', details: 'x' }, req);
     expect(refunds.requestRefund).toHaveBeenCalledWith('me', 'pay-1', { reason: 'other', details: 'x' }, { ip: '10.0.0.1', userAgent: 'jest' });
   });

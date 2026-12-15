@@ -1,13 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
-import { paymentLabel, receiptNumberLabel, type PaymentKind } from '@encre-et-plume/shared';
-import { webOrigin } from './payment-provider';
+import { creditNoteNumberLabel, paymentLabel, receiptNumberLabel, type PaymentKind } from '@encre-et-plume/shared';
 import { eurosLabel } from './refunds';
-
-/**
- * The platform as the receipt names it (F-13 « Mentions légales », legal/mentions-legales.md, article 1: keep in step).
- * The receipt links the full notice.
- */
-const ISSUER = ['Encre & Plume, service édité par CAPELLA SE - FZCO', 'IFZA Business Park, DDP, PO Box 342001, Dubaï, Émirats arabes unis'];
 
 export const frenchDate = (d: Date) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
 
@@ -22,42 +15,80 @@ export async function recipientsOf(prisma: Pick<PrismaClient, 'work' | 'account'
   return new Map<string, string>([...works.map((w) => [w.id, w.title] as const), ...accounts.map((a) => [a.id, a.displayName] as const)]);
 }
 
-/** « Abonnement, palier Mécène : Lames de Brume » (the receipt's and the e-mail's description). */
+/** « Abonnement, palier Mécène : Lames de Brume » (frozen on the receipt when it is issued, and in its e-mail). */
 export const paymentDescription = (p: { kind: PaymentKind; tierName: string | null; recipient: string | null }) =>
   p.recipient ? `${paymentLabel(p)} : ${p.recipient}` : paymentLabel(p);
 
+/** A receipt as it was issued (Payment's frozen columns): no payer name (B2C: not required; erasure has nothing to scrub). */
 export interface ReceiptData {
   receiptNumber: number;
   paidAt: Date;
-  payerName: string;
   description: string;
   amountCents: number;
   vatCents: number | null;
-  refundedCents: number;
+  issuer: string;
+  legalUrl: string | null;
 }
 
 export const receiptFileName = (n: number) => `recu-${receiptNumberLabel(n)}.pdf`;
+export const creditNoteFileName = (n: number) => `avoir-${creditNoteNumberLabel(n)}.pdf`;
+
+type Line = { text: string; size: number; bold?: boolean; gap?: number };
+
+/** VAT is printed only when it was computed: no « TTC » claim without it (finance to confirm the treatment). */
+const amountLines = (amountCents: number, vatCents: number | null): Line[] =>
+  vatCents === null
+    ? [{ text: `Montant payé : ${eurosLabel(amountCents)}`, size: 12, bold: true, gap: 24 }]
+    : [
+        { text: `Montant TTC : ${eurosLabel(amountCents)}`, size: 12, bold: true, gap: 24 },
+        { text: `dont TVA : ${eurosLabel(vatCents)}`, size: 11 },
+      ];
+
+const footer = (issuer: string, legalUrl: string | null): Line[] => [
+  ...issuer.split('\n').map((text, i) => ({ text, size: 9, ...(i === 0 && { gap: 44 }) })),
+  ...(legalUrl ? [{ text: `Mentions légales : ${legalUrl}`, size: 9 }] : []),
+];
 
 /**
- * MR-7: the receipt, a one-page PDF rebuilt from the payment row on every download (the row never changes once paid,
- * but for its refunds, which the receipt states). ponytail: a hand-written PDF 1.4 (two standard fonts, WinAnsi text)
- * instead of a PDF library: a receipt is a dozen lines of text. Add a library when a receipt needs a logo or a table.
+ * MR-7: the receipt, a one-page PDF rendered ONLY from what was frozen when it was issued; a refund never edits it (it has
+ * its credit note). ponytail: a hand-written PDF 1.4 (two standard fonts, WinAnsi text) instead of a PDF library: a
+ * receipt is a dozen lines of text. Characters outside WinAnsi (a Japanese title) print as « ? » until a Unicode font is
+ * embedded (fix round 1: held, see the report).
  */
 export function receiptPdf(r: ReceiptData): Buffer {
-  const lines: { text: string; size: number; bold?: boolean; gap?: number }[] = [
+  return pdfDocument(`Reçu ${receiptNumberLabel(r.receiptNumber)}`, [
     { text: 'ENCRE & PLUME', size: 20, bold: true },
     { text: 'Reçu de paiement', size: 14, bold: true, gap: 30 },
     { text: `Reçu n° ${receiptNumberLabel(r.receiptNumber)}`, size: 11, bold: true, gap: 30 },
     { text: `Date du paiement : ${frenchDate(r.paidAt)}`, size: 11 },
-    { text: `Payé par : ${r.payerName}`, size: 11 },
     ...wrap(`Description : ${r.description}`, 80).map((text) => ({ text, size: 11 })),
-    { text: `Montant TTC : ${eurosLabel(r.amountCents)}`, size: 12, bold: true, gap: 24 },
-    ...(r.vatCents !== null ? [{ text: `dont TVA : ${eurosLabel(r.vatCents)}`, size: 11 }] : []),
-    ...(r.refundedCents > 0 ? [{ text: `Montant remboursé : ${eurosLabel(r.refundedCents)}`, size: 11 }] : []),
-    { text: ISSUER[0], size: 9, gap: 44 },
-    { text: ISSUER[1], size: 9 },
-    { text: `Mentions légales : ${webOrigin()}/mentions-legales`, size: 9 },
-  ];
+    ...amountLines(r.amountCents, r.vatCents),
+    ...footer(r.issuer, r.legalUrl),
+  ]);
+}
+
+/** A refund's own document (« avoir »): its number on its own sequence, its date, the receipt it relates to, the amount back. */
+export interface CreditNoteData {
+  creditNoteNumber: number;
+  settledAt: Date;
+  amountCents: number;
+  receipt: Pick<ReceiptData, 'receiptNumber' | 'paidAt' | 'description' | 'issuer' | 'legalUrl'>;
+}
+
+export function creditNotePdf(c: CreditNoteData): Buffer {
+  return pdfDocument(`Avoir ${creditNoteNumberLabel(c.creditNoteNumber)}`, [
+    { text: 'ENCRE & PLUME', size: 20, bold: true },
+    { text: 'Avoir', size: 14, bold: true, gap: 30 },
+    { text: `Avoir n° ${creditNoteNumberLabel(c.creditNoteNumber)}`, size: 11, bold: true, gap: 30 },
+    { text: `Date : ${frenchDate(c.settledAt)}`, size: 11 },
+    { text: `Se rapporte au reçu n° ${receiptNumberLabel(c.receipt.receiptNumber)} du ${frenchDate(c.receipt.paidAt)}`, size: 11 },
+    ...wrap(`Objet : remboursement, ${c.receipt.description}`, 80).map((text) => ({ text, size: 11 })),
+    { text: `Montant remboursé : ${eurosLabel(c.amountCents)}`, size: 12, bold: true, gap: 24 },
+    ...footer(c.receipt.issuer, c.receipt.legalUrl),
+  ]);
+}
+
+function pdfDocument(title: string, lines: Line[]): Buffer {
   let y = 790;
   const ops = lines.map((l) => {
     y -= l.gap ?? l.size + 7;
@@ -71,7 +102,7 @@ export function receiptPdf(r: ReceiptData): Buffer {
     Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),
     Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'),
     Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`), content, Buffer.from('endstream')]),
-    Buffer.concat([Buffer.from('<< /Title ('), pdfText(`Reçu ${receiptNumberLabel(r.receiptNumber)}`), Buffer.from(') /Producer (Encre & Plume) >>')]),
+    Buffer.concat([Buffer.from('<< /Title ('), pdfText(title), Buffer.from(') /Producer (Encre & Plume) >>')]),
   ];
   const parts: Buffer[] = [Buffer.from('%PDF-1.4\n')];
   const offsets: number[] = [];

@@ -42,8 +42,10 @@ const STATUS_CLASS: Record<PaymentStatus, string> = {
   failed: 'ep-pay-status ep-pay-status--failed',
 };
 
+/** A payment's date is the day it was paid (a failed attempt: the day it was tried). */
+const dateOf = (p: PaymentDto) => longDate(p.paidAt ?? p.createdAt);
 /** « du paiement du 13 décembre 2026, 15 € »: what names each row's buttons for a screen reader. */
-const which = (p: PaymentDto) => `du paiement du ${longDate(p.createdAt)}, ${amount(p.amountCents)}`;
+const which = (p: PaymentDto) => `du paiement du ${dateOf(p)}, ${amount(p.amountCents)}`;
 
 export default function MesPaiementsClient() {
   const { account, loading: sessionLoading } = useSession();
@@ -175,12 +177,11 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
   const [error, setError] = useState(false);
   const request = p.refundRequest;
 
-  async function receipt() {
-    if (!p.receiptNumber) return;
+  async function download(get: () => Promise<void>) {
     setGenerating(true);
     setError(false);
     try {
-      await api.downloadReceipt(p.id, p.receiptNumber);
+      await get();
     } catch {
       setError(true);
     }
@@ -190,7 +191,7 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
   return (
     <tr role="row">
       <td role="cell" data-label="Date" style={{ whiteSpace: 'nowrap' }}>
-        {longDate(p.createdAt)}
+        {dateOf(p)}
       </td>
       <td role="cell" data-label="Description" className="ep-rev-td-name">
         <Parts items={[paymentLabel(p), p.recipient]} />
@@ -210,10 +211,31 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
       <td role="cell" data-label="">
         <span style={{ display: 'inline-flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
           {p.receiptNumber && (
-            <button type="button" onClick={() => void receipt()} disabled={generating} aria-label={`Reçu (PDF) ${which(p)}`} className="ep-btn-compact ep-btn-compact--secondary" style={rowBtn}>
+            <button
+              type="button"
+              onClick={() => void download(() => api.downloadReceipt(p.id, p.receiptNumber!))}
+              disabled={generating}
+              aria-label={`Reçu (PDF) ${which(p)}`}
+              className="ep-btn-compact ep-btn-compact--secondary"
+              style={rowBtn}
+            >
               Reçu (PDF)
             </button>
           )}
+          {/* A refund never edits the receipt: each one settled has its own credit note. */}
+          {p.creditNotes.map((c) => (
+            <button
+              key={c.refundId}
+              type="button"
+              onClick={() => void download(() => api.downloadCreditNote(p.id, c.refundId, c.number))}
+              disabled={generating}
+              aria-label={`Avoir (PDF) ${c.number} du ${longDate(c.issuedAt)}, ${amount(c.amountCents)}`}
+              className="ep-btn-compact ep-btn-compact--secondary"
+              style={rowBtn}
+            >
+              Avoir (PDF)
+            </button>
+          ))}
           {p.refundable && (
             <button type="button" onClick={onAsk} aria-label={`Demander un remboursement ${which(p)}`} className="ep-btn-compact ep-btn-compact--secondary" style={rowBtn}>
               Demander un remboursement
@@ -222,12 +244,12 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
         </span>
         {generating && (
           <span role="status" style={{ ...note, display: 'block', marginTop: 4 }}>
-            Génération du reçu…
+            Génération du document…
           </span>
         )}
         {error && (
           <span role="alert" style={{ ...errText, display: 'block', margin: '4px 0 0' }}>
-            Le reçu n&apos;a pas pu être généré. Réessayez.
+            Le document n&apos;a pas pu être généré. Réessayez.
           </span>
         )}
       </td>
@@ -270,7 +292,7 @@ function RefundDialog({ payment, onClose, onDone }: { payment: PaymentDto; onClo
       }
     >
       <p style={{ margin: 0, fontSize: 13 }}>
-        <Parts items={[paymentLabel(payment), payment.recipient]} /> {`${amount(payment.amountCents)}, le ${longDate(payment.createdAt)}.`}
+        <Parts items={[paymentLabel(payment), payment.recipient]} /> {`${amount(payment.amountCents)}, le ${dateOf(payment)}.`}
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span id="ep-refund-reason" style={sectionLabel}>

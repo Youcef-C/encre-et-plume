@@ -25,6 +25,15 @@ export class MyPaymentsController {
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
   }
 
+  /** The credit note (« avoir ») of a refund settled on one of my payments; built from frozen rows, like the receipt. */
+  @Get(':id/credit-notes/:refundId')
+  @UseGuards(SessionGuard)
+  @Header('Cache-Control', 'private, no-store')
+  async creditNote(@Param('id', ParseUUIDPipe) id: string, @Param('refundId', ParseUUIDPipe) refundId: string, @Req() req: AuthRequest): Promise<StreamableFile> {
+    const { fileName, pdf } = await this.refunds.creditNote(req.accountId, id, refundId);
+    return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
+  }
+
   @Post(':id/refund-request')
   @UseGuards(SessionGuard)
   requestRefund(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RefundRequestBodyDto, @Req() req: AuthRequest): Promise<PaymentDto> {

@@ -2,6 +2,9 @@ import { Logger } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ProviderEvent } from './payment-provider';
 import { openRefund, reverseEarning, settleRefund } from './refunds';
+import { paymentDescription } from './receipts';
+import { webOrigin } from './payment-provider';
+import { RECEIPT_ISSUER, type PaymentKind } from '@encre-et-plume/shared';
 
 type Tx = Prisma.TransactionClient;
 
@@ -343,18 +346,35 @@ interface PaymentRecord {
 }
 
 /**
+ * MR-7 (fix round 1): what the receipt says, FROZEN when it is issued (in the transaction that records the charge): what
+ * it paid for with the names of that day, the issuer, the legal notice's URL. Never re-read from the live rows after.
+ */
+async function issued(tx: Tx, p: Pick<PaymentRecord, 'kind' | 'tierId' | 'scope' | 'scopeId'>) {
+  const tier = p.tierId ? await tx.supportTier.findUnique({ where: { id: p.tierId }, select: { name: true } }) : null;
+  const recipient =
+    p.scope === 'project'
+      ? ((await tx.work.findUnique({ where: { id: p.scopeId }, select: { title: true } }))?.title ?? null)
+      : ((await tx.account.findUnique({ where: { id: p.scopeId }, select: { displayName: true } }))?.displayName ?? null);
+  return {
+    description: paymentDescription({ kind: p.kind as PaymentKind, tierName: tier?.name ?? null, recipient }),
+    issuer: RECEIPT_ISSUER,
+    legalUrl: `${webOrigin()}/mentions-legales`,
+  };
+}
+
+/**
  * MR-7: the payer's side of a charge, in the transaction that records its Earning: one Payment per charge, numbered on
- * the gap-free receipt sequence. The number comes from the counter row's UPDATE (a row lock held to commit: a rollback
- * gives it back, so no number is ever skipped). A failed attempt recorded first (the provider retried the same invoice)
- * becomes the paid one. ponytail: one counter row serialises the paid events' commits; a counter per year if it ever
- * becomes the bottleneck.
+ * the gap-free receipt sequence, its receipt frozen (`issued`). The number comes from the counter row's UPDATE (a row
+ * lock held to commit: a rollback gives it back, so no number is ever skipped). A failed attempt recorded first (the
+ * provider retried the same invoice) becomes the paid one. ponytail: one counter row serialises the paid events'
+ * commits; a counter per year if it ever becomes the bottleneck.
  */
 async function recordPayment(tx: Tx, p: PaymentRecord & { earningId: string; at: Date }): Promise<string> {
   const { at, ...fields } = p;
   const existing = await tx.payment.findUnique({ where: { providerRef: p.providerRef }, select: { id: true, status: true } });
   if (existing && existing.status !== 'failed') return existing.id;
   const [{ value }] = await tx.$queryRaw<{ value: number }[]>`UPDATE "ReceiptCounter" SET value = value + 1 WHERE id = 1 RETURNING value`;
-  const data = { ...fields, status: 'paid', receiptNumber: value, paidAt: at };
+  const data = { ...fields, ...(await issued(tx, p)), status: 'paid', receiptNumber: value, paidAt: at };
   if (existing) return (await tx.payment.update({ where: { id: existing.id }, data, select: { id: true } })).id;
   return (await tx.payment.create({ data: { ...data, createdAt: at }, select: { id: true } })).id;
 }
@@ -362,7 +382,7 @@ async function recordPayment(tx: Tx, p: PaymentRecord & { earningId: string; at:
 /** MR-7: a charge attempt the provider could not take, in the payer's history (no receipt); never over a paid one. */
 async function recordFailedPayment(tx: Tx, p: PaymentRecord & { at: Date }): Promise<void> {
   const { at, ...fields } = p;
-  await tx.payment.createMany({ data: [{ ...fields, status: 'failed', createdAt: at }], skipDuplicates: true });
+  await tx.payment.createMany({ data: [{ ...fields, ...(await issued(tx, p)), status: 'failed', createdAt: at }], skipDuplicates: true });
 }
 
 /**

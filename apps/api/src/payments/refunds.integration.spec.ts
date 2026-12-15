@@ -13,6 +13,7 @@ import { createPayout, redriveMoney, unpaidShares } from './payouts';
 import { executeRefund, openRefund, settleRefund } from './refunds';
 import { applyPaymentEvent } from './ledger';
 import { RefundsService } from './refunds.service';
+import { RECEIPT_ISSUER } from '@encre-et-plume/shared';
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -41,6 +42,7 @@ async function payment(key: string, amount: number) {
     data: {
       payerId: ids.F, kind: 'donation', refId: ids[`don_${key}`], scope: 'project', scopeId: ids.W, amountCents: amount, status: 'paid',
       receiptNumber: value, providerRef: earning.providerRef, paymentIntentRef: earning.providerRef, earningId: earning.id, paidAt: ago(10), createdAt: ago(10),
+      description: 'Don : Lames de Brume MR7', issuer: RECEIPT_ISSUER, legalUrl: 'http://localhost:3000/mentions-legales',
     },
   });
   ids[`pay_${key}`] = p.id;
@@ -200,12 +202,12 @@ describe('MR-7 receipt numbers: sequential and gap-free', () => {
 });
 
 describe('MR-7 re-drive: a refund whose job was lost or dead-lettered is queued again', () => {
-  it('a pending refund past its job\'s retries is re-queued under a fresh key, once per sweep; a settled one never', async () => {
+  it('a pending refund past its job\'s retries is re-queued under a fresh key, once per sweep; a finished one never', async () => {
     if (!dbAvailable) return;
     const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
     const stale = await prisma.refund.create({ data: { paymentId: ids.pay_p3, amountCents: 100, reason: 'admin', createdAt: new Date(Date.now() - 2 * 3600_000) } });
     const fresh = await prisma.refund.create({ data: { paymentId: ids.pay_p3, amountCents: 100, reason: 'admin' } });
-    const done = await prisma.refund.create({ data: { paymentId: ids.pay_p3, amountCents: 100, reason: 'admin', status: 'succeeded', createdAt: new Date(Date.now() - 2 * 3600_000) } });
+    const done = await prisma.refund.create({ data: { paymentId: ids.pay_p3, amountCents: 100, reason: 'admin', status: 'failed', createdAt: new Date(Date.now() - 2 * 3600_000) } });
     const only = { eventIds: [], payoutIds: [], refundIds: [stale.id, fresh.id, done.id] };
     expect(await redriveMoney(prisma as never, queue as never, only)).toEqual({ events: 0, payouts: 0, refunds: 1 });
     expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'refund', { refundId: stale.id }, expect.objectContaining({ idempotencyKey: `refund-${stale.id}-redrive-1` }));
@@ -228,6 +230,7 @@ describe('MR-7 « Mes paiements »: the payer\'s own history, receipts and refun
       data: {
         payerId: payer, kind: 'donation', refId: don.id, scope: 'project', scopeId: ids.W, amountCents: 500, status, receiptNumber: number,
         providerRef: `pi_mr7_${key}_${tag}`, paymentIntentRef: `pi_mr7_${key}_${tag}`, paidAt: status === 'failed' ? null : ago(daysAgo), createdAt: ago(daysAgo),
+        description: 'Don : Lames de Brume MR7', issuer: RECEIPT_ISSUER, legalUrl: 'http://localhost:3000/mentions-legales',
       },
     });
     ids[key] = p.id;
@@ -298,8 +301,11 @@ describe('MR-7 « Mes paiements »: the payer\'s own history, receipts and refun
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     const text = pdf.toString('latin1');
     expect(text).toContain(fileName.slice(5, 14)); // the number
-    expect(text).toContain('Montant TTC : 5,00 \x80'); // WinAnsi euro sign
+    // No VAT computed: the amount paid, never a « TTC » claim (fix round 1).
+    expect(text).toContain('Montant payé : 5,00 \x80'); // WinAnsi euro sign
+    expect(text).not.toContain('TTC');
     expect(text).toContain('Don : Lames de Brume MR7');
+    expect(text).not.toContain('MR7 fan'); // no payer name on a receipt (fix round 1)
     expect(text).toMatch(/startxref\n\d+\n%%EOF\n$/);
     await expect(svc().receipt(ids.F, ids.failed)).rejects.toThrow('Reçu introuvable.');
     await expect(svc().receipt(ids.F, ids.theirs)).rejects.toThrow('Reçu introuvable.');
@@ -526,5 +532,62 @@ describe('MR-7 fix round 1: a subscription charge knows its provider payment; di
     await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('d', 'charge.dispute.created', `pi_sc5_${tag}`, 700) as never));
     const entries = await prisma.earning.findMany({ where: { reversesId: late.payment.earningId! }, select: { amountCents: true } });
     expect(entries.reduce((s, e) => s + e.amountCents, 0)).toBe(0); // held and released: nothing held for ever
+  });
+});
+
+describe('MR-7 fix round 1: a receipt is frozen when issued; a refund gets its own credit note', () => {
+  const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+  const svc = () => new RefundsService(prisma as never, queue as never, { create: jest.fn() } as never, { send: jest.fn() } as never, { record: jest.fn() } as never);
+
+  it('the receipt keeps what was true when paid (names, issuer, link) whatever changes later; a refund never edits it', async () => {
+    if (!dbAvailable) return;
+    const donor = await prisma.account.create({ data: { displayName: 'MR7 frozen', email: `mr7-frozen-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-frozen-${tag}` } });
+    ids.FROZEN = donor.id;
+    const don = await prisma.donation.create({ data: { donorId: donor.id, scope: 'project', scopeId: ids.W, amountCents: 800 } });
+    const at = Math.floor(Date.now() / 1000);
+    const ev = { id: `evt_mr7_${tag}_frozen`, type: 'checkout.session.completed', created: at, data: { object: { id: `cs_mr7_frozen_${tag}`, mode: 'payment', payment_status: 'paid', amount_total: 800, currency: 'eur', metadata: { donationId: don.id }, payment_intent: `pi_mr7_frozen_${tag}` } } };
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, ev as never));
+    const p = await prisma.payment.findUniqueOrThrow({ where: { providerRef: `pi_mr7_frozen_${tag}` } });
+    expect(p).toMatchObject({ description: 'Don : Lames de Brume MR7', issuer: RECEIPT_ISSUER, legalUrl: expect.stringMatching(/\/mentions-legales$/), vatCents: null });
+
+    await prisma.work.update({ where: { id: ids.W }, data: { title: 'Titre changé MR7' } });
+    const r = await prisma.$transaction((tx) => openRefund(tx, p.id, { reason: 'admin', amountCents: 300 }));
+    await prisma.$transaction((tx) => settleRefund(tx, r.id, `re_mr7_frozen_${tag}`, new Date()));
+    const receipt = (await svc().receipt(donor.id, p.id)).pdf.toString('latin1');
+    expect(receipt).toContain('Don : Lames de Brume MR7');
+    expect(receipt).not.toContain('Titre changé');
+    expect(receipt).not.toContain('rembours'); // the refund is the credit note's, not the receipt's
+    await prisma.work.update({ where: { id: ids.W }, data: { title: 'Lames de Brume MR7' } });
+
+    // The credit note: its own number (its own gap-free sequence) and date, the receipt it relates to, the amount back.
+    const refund = await prisma.refund.findUniqueOrThrow({ where: { id: r.id } });
+    expect(refund.creditNoteNumber).toEqual(expect.any(Number));
+    const { fileName, pdf } = await svc().creditNote(donor.id, p.id, r.id);
+    expect(fileName).toMatch(/^avoir-AV-\d{6}\.pdf$/);
+    const note = pdf.toString('latin1');
+    expect(note).toContain(`Avoir n° AV-${String(refund.creditNoteNumber).padStart(6, '0')}`.replace('°', '\xb0'));
+    expect(note).toContain(`EP-${String(p.receiptNumber).padStart(6, '0')}`);
+    expect(note).toContain('Montant remboursé : 3,00 \x80');
+    expect(note).not.toContain('MR7 frozen');
+    await expect(svc().creditNote(ids.F, p.id, r.id)).rejects.toThrow('Avoir introuvable.');
+
+    // A second refund: the next credit note number, no gap.
+    const r2 = await prisma.$transaction((tx) => openRefund(tx, p.id, { reason: 'admin', amountCents: 100 }));
+    await prisma.$transaction((tx) => settleRefund(tx, r2.id, `re_mr7_frozen2_${tag}`, new Date()));
+    const second = await prisma.refund.findUniqueOrThrow({ where: { id: r2.id } });
+    expect(await prisma.refund.count({ where: { creditNoteNumber: { gt: refund.creditNoteNumber!, lte: second.creditNoteNumber! } } })).toBe(second.creditNoteNumber! - refund.creditNoteNumber!);
+
+    const row = (await svc().list(donor.id, {})).items[0];
+    expect(row.creditNotes).toEqual([
+      { refundId: r.id, number: `AV-${String(refund.creditNoteNumber).padStart(6, '0')}`, amountCents: 300, issuedAt: expect.any(String) },
+      { refundId: r2.id, number: `AV-${String(second.creditNoteNumber).padStart(6, '0')}`, amountCents: 100, issuedAt: expect.any(String) },
+    ]);
+    expect(row.paidAt).toEqual(p.paidAt!.toISOString());
+
+    await prisma.refund.deleteMany({ where: { paymentId: p.id } });
+    await prisma.payment.delete({ where: { id: p.id } });
+    await prisma.earning.deleteMany({ where: { donationId: don.id } });
+    await prisma.donation.delete({ where: { id: don.id } });
+    await prisma.account.delete({ where: { id: donor.id } });
   });
 });

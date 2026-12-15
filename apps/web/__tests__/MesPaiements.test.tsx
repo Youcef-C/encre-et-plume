@@ -16,6 +16,7 @@ vi.mock('../lib/api', () => ({
   getMyPayments: vi.fn(),
   requestRefund: vi.fn(),
   downloadReceipt: vi.fn(),
+  downloadCreditNote: vi.fn(),
 }));
 
 import * as api from '../lib/api';
@@ -33,17 +34,21 @@ const pay = (over: Partial<PaymentDto> = {}): PaymentDto => ({
   status: 'paid',
   receiptNumber: 'EP-000042',
   createdAt: '2026-12-13T10:00:00.000Z',
+  paidAt: '2026-12-13T10:00:00.000Z',
   refundable: true,
   refundRequest: null,
+  creditNotes: [],
   ...over,
 });
 const res = (items: PaymentDto[], nextCursor: string | null = null): PaymentsResponse => ({ items, nextCursor });
 
 const ROWS = [
   pay(),
-  pay({ id: 'pay-2', kind: 'subscription', tierName: 'Mécène', recipient: 'Yuki Moreau', amountCents: 450, createdAt: '2026-12-01T10:00:00.000Z', refundable: false, receiptNumber: 'EP-000040' }),
-  pay({ id: 'pay-3', status: 'failed', receiptNumber: null, refundable: false, createdAt: '2026-11-20T10:00:00.000Z' }),
-  pay({ id: 'pay-4', status: 'refunded', refundedCents: 1500, refundable: false, receiptNumber: 'EP-000031', createdAt: '2026-11-02T10:00:00.000Z',
+  // A payment first refused on the 28th, paid on the 1st: its date is the paid one.
+  pay({ id: 'pay-2', kind: 'subscription', tierName: 'Mécène', recipient: 'Yuki Moreau', amountCents: 450, createdAt: '2026-11-28T10:00:00.000Z', paidAt: '2026-12-01T10:00:00.000Z', refundable: false, receiptNumber: 'EP-000040' }),
+  pay({ id: 'pay-3', status: 'failed', receiptNumber: null, refundable: false, createdAt: '2026-11-20T10:00:00.000Z', paidAt: null }),
+  pay({ id: 'pay-4', status: 'refunded', refundedCents: 1500, refundable: false, receiptNumber: 'EP-000031', createdAt: '2026-11-02T10:00:00.000Z', paidAt: '2026-11-02T10:00:00.000Z',
+    creditNotes: [{ refundId: 'ref-4', number: 'AV-000003', amountCents: 1500, issuedAt: '2026-11-05T10:00:00.000Z' }],
     refundRequest: { id: 'rr-1', reason: 'paid_by_mistake', details: null, status: 'approved', decisionNote: null, createdAt: '2026-11-03T10:00:00.000Z', decidedAt: '2026-11-04T10:00:00.000Z' } }),
   pay({ id: 'pay-5', refundable: false, receiptNumber: 'EP-000030', createdAt: '2026-10-30T10:00:00.000Z',
     refundRequest: { id: 'rr-2', reason: 'other', details: null, status: 'denied', decisionNote: 'Le contenu a bien été livré.', createdAt: '2026-10-31T10:00:00.000Z', decidedAt: '2026-11-01T10:00:00.000Z' } }),
@@ -68,6 +73,7 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     expect(rows[0]).toHaveTextContent('15 €');
     expect(rows[0]).toHaveTextContent('Payé');
     expect(rows[1]).toHaveTextContent('Abonnement, palier Mécène Yuki Moreau');
+    expect(rows[1]).toHaveTextContent('1 décembre 2026'); // the paid date
     expect(rows[1]).toHaveTextContent('4,50 €');
     expect(rows[2]).toHaveTextContent('Échoué');
     expect(rows[3]).toHaveTextContent('Remboursé');
@@ -85,9 +91,19 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     const receipt = within(rows[0]).getByRole('button', { name: 'Reçu (PDF) du paiement du 13 décembre 2026, 15 €' });
     await userEvent.click(receipt);
     expect(api.downloadReceipt).toHaveBeenCalledWith('pay-1', 'EP-000042');
-    expect(within(rows[0]).getByRole('status')).toHaveTextContent('Génération du reçu…');
+    expect(within(rows[0]).getByRole('status')).toHaveTextContent('Génération du document…');
     finish();
-    await waitFor(() => expect(within(rows[0]).queryByText('Génération du reçu…')).toBeNull());
+    await waitFor(() => expect(within(rows[0]).queryByText('Génération du document…')).toBeNull());
+  });
+
+  it('a refund settled has its own credit note (« Avoir (PDF) »), named after it; the receipt stays as it was issued', async () => {
+    vi.mocked(api.downloadCreditNote).mockResolvedValue(undefined);
+    render(<MesPaiementsClient />);
+    const table = await screen.findByRole('table', { name: 'Paiements' });
+    const row = within(table).getAllByRole('row')[4];
+    await userEvent.click(within(row).getByRole('button', { name: 'Avoir (PDF) AV-000003 du 5 novembre 2026, 15 €' }));
+    expect(api.downloadCreditNote).toHaveBeenCalledWith('pay-4', 'ref-4', 'AV-000003');
+    expect(within(row).getByRole('button', { name: /^Reçu \(PDF\)/ })).toBeInTheDocument();
   });
 
   it('a receipt that cannot be made says so in the row', async () => {
@@ -96,7 +112,7 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     const table = await screen.findByRole('table', { name: 'Paiements' });
     const row = within(table).getAllByRole('row')[1];
     await userEvent.click(within(row).getByRole('button', { name: /Reçu \(PDF\)/ }));
-    expect(await within(row).findByRole('alert')).toHaveTextContent("Le reçu n'a pas pu être généré. Réessayez.");
+    expect(await within(row).findByRole('alert')).toHaveTextContent("Le document n'a pas pu être généré. Réessayez.");
   });
 
   it('« Demander un remboursement » only where eligible: a dialog with the reason, the details, then « Demande envoyée » and the new status', async () => {
@@ -141,7 +157,7 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     expect(await screen.findByText("Aucun paiement pour l'instant.")).toBeInTheDocument();
     unmount();
 
-    vi.mocked(api.getMyPayments).mockRejectedValueOnce({ statusCode: 404, message: 'Introuvable' }).mockResolvedValueOnce(res([pay()], 'c1')).mockResolvedValueOnce(res([pay({ id: 'pay-9', createdAt: '2026-09-01T10:00:00.000Z' })]));
+    vi.mocked(api.getMyPayments).mockRejectedValueOnce({ statusCode: 404, message: 'Introuvable' }).mockResolvedValueOnce(res([pay()], 'c1')).mockResolvedValueOnce(res([pay({ id: 'pay-9', createdAt: '2026-09-01T10:00:00.000Z', paidAt: '2026-09-01T10:00:00.000Z' })]));
     render(<MesPaiementsClient />);
     await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Voir plus' }));

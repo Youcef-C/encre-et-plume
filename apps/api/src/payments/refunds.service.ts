@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type Payment, type Refund, type RefundRequest } from '@prisma/client';
 import {
-  REFUND_WINDOW_DAYS,
+  GOODWILL_REFUND_WINDOW_DAYS,
+  creditNoteNumberLabel,
   receiptNumberLabel,
   type CreateRefundRequestBody,
   type PaymentDto,
@@ -17,22 +18,27 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../email/email.service';
 import { ActionLogService } from '../action-log/action-log.service';
 import { enqueueRefund, eurosLabel, openRefund } from './refunds';
-import { frenchDate, paymentDescription, receiptFileName, receiptPdf, recipientsOf } from './receipts';
+import { creditNoteFileName, creditNotePdf, frenchDate, receiptFileName, receiptPdf, recipientsOf } from './receipts';
 
 const PAGE = 20;
 const DAY_MS = 24 * 3600 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ALREADY_OPEN = 'Une demande de remboursement est déjà en cours pour ce paiement.';
 
-type Row = Payment & { refundRequests: RefundRequest[] };
+type Row = Payment & { refundRequests: RefundRequest[]; refunds: Refund[] };
+/** What a row of « Mes paiements » reads: its latest request and its credit notes (settled refunds). */
+const ROW_INCLUDE = {
+  refundRequests: { orderBy: { createdAt: 'desc' }, take: 1 },
+  refunds: { where: { status: 'succeeded' }, orderBy: { creditNoteNumber: 'asc' } },
+} satisfies Prisma.PaymentInclude;
 
 /** Why a payment cannot be refunded on request now (null: it can). The server's rule; the page only mirrors it. */
 function refusal(p: Payment, open: boolean, now: Date): string | null {
   if (p.status === 'failed') return "Ce paiement n'a pas abouti : il n'y a rien à rembourser.";
   if (p.refundedCents >= p.amountCents) return 'Ce paiement est déjà remboursé.';
   if (open) return ALREADY_OPEN;
-  if (!p.paidAt || p.paidAt.getTime() < now.getTime() - REFUND_WINDOW_DAYS * DAY_MS) {
-    return `Le délai de ${REFUND_WINDOW_DAYS} jours pour demander un remboursement est dépassé.`;
+  if (!p.paidAt || p.paidAt.getTime() < now.getTime() - GOODWILL_REFUND_WINDOW_DAYS * DAY_MS) {
+    return `Le délai de ${GOODWILL_REFUND_WINDOW_DAYS} jours pour demander un remboursement est dépassé.`;
   }
   return null;
 }
@@ -63,7 +69,7 @@ export class RefundsService {
     const rows = await this.prisma.payment.findMany({
       where: { payerId: me, ...(q.cursor && { OR: [{ createdAt: { lt: cursorAt } }, { createdAt: cursorAt, id: { lt: id } }] }) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      include: { refundRequests: { orderBy: { createdAt: 'desc' }, take: 1 } },
+      include: ROW_INCLUDE,
       take: pageSize + 1,
     });
     const page = rows.slice(0, pageSize);
@@ -71,21 +77,24 @@ export class RefundsService {
     return { items: await this.toDtos(page), nextCursor: rows.length > pageSize ? `${last.createdAt.toISOString()}~${last.id}` : null };
   }
 
-  /** GET /me/payments/:id/receipt — the PDF of one of my paid payments. */
+  /** GET /me/payments/:id/receipt — the PDF of one of my paid payments, as it was issued (its frozen columns only). */
   async receipt(me: string, id: string): Promise<{ fileName: string; pdf: Buffer }> {
-    const p = await this.prisma.payment.findFirst({ where: { id, payerId: me }, include: { payer: { select: { displayName: true } } } });
+    const p = await this.prisma.payment.findFirst({ where: { id, payerId: me } });
     if (!p?.receiptNumber || !p.paidAt) throw new NotFoundException('Reçu introuvable.');
-    const [described] = await this.describe([p]);
+    return { fileName: receiptFileName(p.receiptNumber), pdf: receiptPdf({ ...p, receiptNumber: p.receiptNumber, paidAt: p.paidAt }) };
+  }
+
+  /** GET /me/payments/:id/credit-notes/:refundId — the credit note (« avoir ») of a refund settled on one of my payments. */
+  async creditNote(me: string, paymentId: string, refundId: string): Promise<{ fileName: string; pdf: Buffer }> {
+    const r = await this.prisma.refund.findFirst({ where: { id: refundId, paymentId, status: 'succeeded', payment: { payerId: me } }, include: { payment: true } });
+    if (!r?.creditNoteNumber || !r.settledAt || !r.payment.receiptNumber || !r.payment.paidAt) throw new NotFoundException('Avoir introuvable.');
     return {
-      fileName: receiptFileName(p.receiptNumber),
-      pdf: receiptPdf({
-        receiptNumber: p.receiptNumber,
-        paidAt: p.paidAt,
-        payerName: p.payer.displayName,
-        description: paymentDescription(described),
-        amountCents: p.amountCents,
-        vatCents: p.vatCents,
-        refundedCents: p.refundedCents,
+      fileName: creditNoteFileName(r.creditNoteNumber),
+      pdf: creditNotePdf({
+        creditNoteNumber: r.creditNoteNumber,
+        settledAt: r.settledAt,
+        amountCents: r.amountCents,
+        receipt: { ...r.payment, receiptNumber: r.payment.receiptNumber, paidAt: r.payment.paidAt },
       }),
     };
   }
@@ -106,7 +115,7 @@ export class RefundsService {
       throw e;
     }
     await this.actionLog.record({ actorId: me, action: 'refund_requested', targetType: 'payment', targetId: id, metadata: { reason: body.reason }, ip: client.ip, userAgent: client.userAgent });
-    const fresh = await this.prisma.payment.findUniqueOrThrow({ where: { id }, include: { refundRequests: { orderBy: { createdAt: 'desc' }, take: 1 } } });
+    const fresh = await this.prisma.payment.findUniqueOrThrow({ where: { id }, include: ROW_INCLUDE });
     return (await this.toDtos([fresh]))[0];
   }
 
@@ -200,6 +209,10 @@ export class RefundsService {
         status: (open && (p.status === 'paid' || p.status === 'partially_refunded') ? 'refund_requested' : p.status) as PaymentStatus,
         receiptNumber: p.receiptNumber ? receiptNumberLabel(p.receiptNumber) : null,
         createdAt: p.createdAt.toISOString(),
+        paidAt: p.paidAt?.toISOString() ?? null,
+        creditNotes: p.refunds
+          .filter((r) => r.creditNoteNumber && r.settledAt)
+          .map((r) => ({ refundId: r.id, number: creditNoteNumberLabel(r.creditNoteNumber!), amountCents: r.amountCents, issuedAt: r.settledAt!.toISOString() })),
         refundable: refusal(p, open, now) === null,
         refundRequest: request && {
           id: request.id,

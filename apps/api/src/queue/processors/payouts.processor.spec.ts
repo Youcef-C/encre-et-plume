@@ -29,9 +29,11 @@ describe('PayoutsProcessor', () => {
     function db(row: unknown = pending) {
       const tx = {
         refund: {
-          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({}),
           findUniqueOrThrow: jest.fn().mockResolvedValue({ amountCents: 500, reason: 'request', paymentId: 'pay-1', payment: { earningId: null } }),
         },
+        // The refund's claim (still pending), then its credit note's number.
+        $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('FROM "Refund"') ? [{ status: 'pending' }] : [{ value: 7 }])),
         $executeRaw: jest.fn().mockResolvedValue(1),
       };
       return {
@@ -56,7 +58,7 @@ describe('PayoutsProcessor', () => {
       expect(r.setNx).toHaveBeenCalledWith('refund:ref-1', expect.any(String), 120);
       expect(provider.refund).toHaveBeenCalledWith({ refundId: 'ref-1', paymentRef: 'pi_1', paymentIntentRef: 'pi_1', amountCents: 500 });
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(tx.refund.updateMany).toHaveBeenCalledWith({ where: { id: 'ref-1', status: 'pending' }, data: { status: 'succeeded', providerRef: 're_1', settledAt: expect.any(Date) } });
+      expect(tx.refund.update).toHaveBeenCalledWith({ where: { id: 'ref-1' }, data: { status: 'succeeded', providerRef: 're_1', settledAt: expect.any(Date), creditNoteNumber: 7 } });
       expect(r.delIfEquals).toHaveBeenCalled();
     });
 

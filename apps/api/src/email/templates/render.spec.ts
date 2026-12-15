@@ -196,7 +196,8 @@ describe('renderEmail — MR-7 receipts and refunds', () => {
     expect(text).toContain('Reçu n° EP-000042');
     expect(text).toContain('3 décembre 2026');
     expect(text).toContain('Abonnement, palier Mécène : Lames de Brume');
-    expect(text).toContain('Montant TTC : 5,00 €');
+    expect(text).toContain('Montant payé : 5,00 €');
+    expect(text).not.toContain('TTC');
     expect(text).toContain('https://encre.test/mes-paiements');
     expect(`${subject}${text}`).not.toMatch(/[—·]/);
   });

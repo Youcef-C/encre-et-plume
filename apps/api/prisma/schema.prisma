@@ -2091,6 +2091,11 @@ model Payment {
   paymentIntentRef String? // the provider payment behind it, once known (refunds, disputes)
   earningId        String?         @unique @db.Uuid
   earning          Earning?        @relation(fields: [earningId], references: [id], onDelete: NoAction)
+  // Fix round 1: the receipt, FROZEN when issued (never re-read from the live names): what it paid for, the issuer, the
+  // legal notice's URL (null for a payment issued before it was recorded).
+  description      String
+  issuer           String
+  legalUrl         String?
   paidAt           DateTime?
   createdAt        DateTime        @default(now())
   refundRequests   RefundRequest[]
@@ -2100,7 +2105,7 @@ model Payment {
   @@index([paymentIntentRef])
 }
 
-// The single row numbering receipts (id = 1). Locked by the UPDATE that takes the next number.
+// The rows numbering receipts (id = 1) and credit notes (id = 2). Locked by the UPDATE that takes the next number.
 model ReceiptCounter {
   id    Int @id
   value Int
@@ -2145,6 +2150,7 @@ model Refund {
   actor         Account?       @relation(fields: [actorId], references: [id])
   status        String         @default("pending") // pending | succeeded | failed
   providerRef   String?        @unique // the provider refund (or dispute) id
+  creditNoteNumber Int?        @unique // fix round 1: its credit note (« avoir »), numbered when it settles (ReceiptCounter row 2)
   failureCode   String?
   createdAt     DateTime       @default(now())
   settledAt     DateTime?

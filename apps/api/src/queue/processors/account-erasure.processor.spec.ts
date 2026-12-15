@@ -451,7 +451,7 @@ describe('AccountErasureProcessor', () => {
 
   it('AD-2: staff snapshots of reports ABOUT the account\'s content are scrubbed (one SQL statement, name bound)', async () => {
     await run();
-    const raw = callsOn('$executeRaw').filter((c) => !(c.args as { sql: string }).sql.startsWith('SET LOCAL')); // the lock bound aside
+    const raw = callsOn('$executeRaw').filter((c) => (c.args as { sql: string }).sql.includes('UPDATE "Report"')); // one statement
     expect(raw).toHaveLength(1);
     const { sql, values } = raw[0]!.args as { sql: string; values: unknown[] };
     expect(sql).toContain('UPDATE "Report"');
@@ -476,6 +476,15 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.refundRequest.updateMany).toHaveBeenCalledWith({ where: { decidedById: ACCOUNT_ID }, data: { decidedById: null } });
     expect(prisma._tx.refund.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
     for (const m of ['payment', 'refundRequest', 'refund']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('MR-7 fix round 1: receipts others hold for its support page keep what they bought, its name replaced by the tombstone label', async () => {
+    await run();
+    const raw = callsOn('$executeRaw').filter((c) => (c.args as { sql: string }).sql.includes('UPDATE "Payment"'));
+    expect(raw).toHaveLength(1);
+    const { sql, values } = raw[0]!.args as { sql: string; values: unknown[] };
+    expect(sql).toMatch(/scope = 'profile' AND "scopeId" = \?::uuid/);
+    expect(values).toEqual([ACTIVE_ACCOUNT.displayName, ANONYMIZED_DISPLAY_NAME, ACCOUNT_ID]);
   });
 
   it('AD-10: its action log is KEPT (the record of what happened) without the person: actor, ip and browser nulled', async () => {
@@ -862,7 +871,7 @@ describe('AccountErasureProcessor', () => {
   it('everything runs inside the ONE erasure transaction', async () => {
     await run();
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(4); // + SET LOCAL lock_timeout
+    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(5); // + SET LOCAL lock_timeout, + the frozen receipts' name (MR-7)
   });
 
   it('fix round 1: a lock wait is bounded inside the transaction: SET LOCAL lock_timeout is its first statement, under the 60 s', async () => {

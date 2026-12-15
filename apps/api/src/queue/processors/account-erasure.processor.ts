@@ -281,6 +281,11 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   free text erased like an appeal's. Where it ACTED as staff (AD-12: decided a request, started a refund) →
       //   actor nulled, like every other audit row.
       await p.refundRequest.updateMany({ where: { requesterId: accountId }, data: { details: null } });
+      // The receipts OTHERS hold for its support page are frozen with its name (« Don : <name> »): they keep what was
+      //   bought, the name follows the tombstone like every other denormalised copy of it. Its own receipts name no payer.
+      await p.$executeRaw`
+        UPDATE "Payment" SET "description" = replace("description", ${name}, ${ANONYMIZED_DISPLAY_NAME})
+        WHERE scope = 'profile' AND "scopeId" = ${accountId}::uuid`;
       await p.refundRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
       await p.refund.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       // Subscription (MR-1) → KEEP (accounting); the live ones that would keep charging stop renewing now:

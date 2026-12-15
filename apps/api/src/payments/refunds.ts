@@ -82,12 +82,17 @@ export async function openRefund(
 
 /**
  * The money write of a refund the provider made, in the caller's transaction, once: claims it (pending → succeeded,
- * the idempotency key), adds it to the payment (refunded / partially refunded) and reverses the earning by the amount
- * (a lost dispute's money was already held by its hold entry: nothing more to reverse).
+ * the idempotency key) with its credit note's number (fix round 1: a refund never edits the receipt, it has its own
+ * document), adds it to the payment (refunded / partially refunded) and reverses the earning by the amount (a lost
+ * dispute's money was already held by its hold entry: nothing more to reverse).
  */
 export async function settleRefund(tx: Tx, refundId: string, providerRef: string, at: Date): Promise<boolean> {
-  const { count } = await tx.refund.updateMany({ where: { id: refundId, status: 'pending' }, data: { status: 'succeeded', providerRef, settledAt: at } });
-  if (!count) return false;
+  // The claim: the row locked, still pending. Its credit note's number is taken only then (gap-free: a rollback gives it
+  // back, and a refund already settled takes none).
+  const [row] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "Refund" WHERE id = ${refundId}::uuid FOR UPDATE`;
+  if (row?.status !== 'pending') return false;
+  const [{ value }] = await tx.$queryRaw<{ value: number }[]>`UPDATE "ReceiptCounter" SET value = value + 1 WHERE id = 2 RETURNING value`;
+  await tx.refund.update({ where: { id: refundId }, data: { status: 'succeeded', providerRef, settledAt: at, creditNoteNumber: value } });
   const r = await tx.refund.findUniqueOrThrow({ where: { id: refundId }, select: { amountCents: true, reason: true, paymentId: true, payment: { select: { earningId: true } } } });
   await tx.$executeRaw`
     UPDATE "Payment" SET

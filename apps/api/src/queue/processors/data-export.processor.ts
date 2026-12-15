@@ -236,7 +236,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
           where: { payerId: accountId },
           orderBy: { createdAt: 'desc' },
           select: {
-            id: true, kind: true, scope: true, scopeId: true, amountCents: true, currency: true, vatCents: true, refundedCents: true, status: true,
+            id: true, kind: true, scope: true, scopeId: true, description: true, amountCents: true, currency: true, vatCents: true, refundedCents: true, status: true,
             receiptNumber: true, paidAt: true, createdAt: true,
             refundRequests: { orderBy: { createdAt: 'asc' }, select: { reason: true, details: true, status: true, decisionNote: true, decidedAt: true, createdAt: true } },
           },
