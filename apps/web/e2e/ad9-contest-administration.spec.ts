@@ -74,7 +74,7 @@ test('staff close a contest, disqualify with a reason, appoint a juror and desig
   await expect(page.getByRole('button', { name: 'Confirmer la disqualification' })).toBeDisabled();
   await page.getByLabel('Motif de la disqualification').fill('Hors sujet');
   await page.getByRole('button', { name: 'Confirmer la disqualification' }).click();
-  expect(calls).toContain('{"accepted":false,"reason":"Hors sujet"}');
+  await expect.poll(() => calls).toContain('{"accepted":false,"reason":"Hors sujet"}');
 
   // The jury panel can remount after the disqualification refetch and drop the typed text: retype until the result shows.
   await expect(async () => {
@@ -82,8 +82,8 @@ test('staff close a contest, disqualify with a reason, appoint a juror and desig
     await expect(page.getByRole('button', { name: 'Ajouter Kenji au jury' })).toBeVisible({ timeout: 2000 });
   }).toPass();
   await page.getByRole('button', { name: 'Ajouter Kenji au jury' }).click();
-  expect(calls).toContain('{"accountId":"55555555-5555-4555-8555-555555555555"}');
+  await expect.poll(() => calls).toContain('{"accountId":"55555555-5555-4555-8555-555555555555"}');
 
   await page.getByRole('button', { name: 'Attribuer une place à Une ombre' }).click();
-  expect(calls).toContain('{"ranks":[{"entryId":"33333333-3333-4333-8333-333333333333","rank":1}]}');
+  await expect.poll(() => calls).toContain('{"ranks":[{"entryId":"33333333-3333-4333-8333-333333333333","rank":1}]}');
 });
