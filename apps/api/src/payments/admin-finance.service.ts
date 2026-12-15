@@ -88,8 +88,9 @@ const entry = (at: Date, kind: FinanceTimelineEntry['kind'], o: Partial<Omit<Fin
   note: o.note ?? null,
   actor: o.actor ?? null,
 });
-const audited = (a: FinanceAudit & { actor: { displayName: string } }) =>
-  entry(a.createdAt, a.action as AdminFinanceAction, { amountCents: a.amountCents, note: a.reason, actor: a.actor.displayName });
+/** An admin action in a timeline; « Compte supprimé » once that admin's account was erased (F-14 nulls the actor). */
+const audited = (a: FinanceAudit & { actor: { displayName: string } | null }) =>
+  entry(a.createdAt, a.action as AdminFinanceAction, { amountCents: a.amountCents, note: a.reason, actor: a.actor?.displayName ?? 'Compte supprimé' });
 const paged = (page?: number) => {
   const p = Math.max(1, page ?? 1);
   return { page: p, skip: (p - 1) * PAGE, take: PAGE };

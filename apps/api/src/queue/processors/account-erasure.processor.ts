@@ -138,6 +138,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ PayoutMethod (MR-6, accountId) — DELETED (bank details) (step 8)
     // ✓ Payment / Refund (MR-7, payerId / actorId) — KEPT (accounting); a staff refund's actor nulled (step 8)
     // ✓ RefundRequest (MR-7, requesterId / decidedById) — KEPT, its free text erased; a staff decision's actor nulled (step 8)
+    // ✓ FinanceAudit / BalanceAdjustment / PayoutFreeze (AD-12) — KEPT; where it acted as admin, its id nulled (step 8);
+    //   adjustments and a freeze ABOUT it stay (its balance's record; a freeze holds the money owed to the tombstone)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
@@ -286,6 +288,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   17(3)(b)); the payer already holds the e-mailed copy. Receipts name no payer.
       await p.refundRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
       await p.refund.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
+      // AD-12: its admin financial actions, adjustments and freezes → KEPT, its id nulled (same rule).
+      await p.financeAudit.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
+      await p.balanceAdjustment.updateMany({ where: { adminId: accountId }, data: { adminId: null } });
+      await p.payoutFreeze.updateMany({ where: { frozenById: accountId }, data: { frozenById: null } });
       // Subscription (MR-1) → KEEP (accounting); the live ones that would keep charging stop renewing now:
       //   those it pays, those others pay to its own page, and those on the works it was the LAST live member
       //   of (live: not retired, not itself erased; nobody is left there to earn, the money would accrue to a

@@ -2201,8 +2201,8 @@ model BalanceAdjustment {
   creator     Account      @relation("BalanceAdjusted", fields: [creatorId], references: [id])
   amountCents Int
   reason      String
-  adminId     String       @db.Uuid
-  admin       Account      @relation("BalanceAdjuster", fields: [adminId], references: [id])
+  adminId     String?      @db.Uuid // null once the admin's account was erased (F-14)
+  admin       Account?     @relation("BalanceAdjuster", fields: [adminId], references: [id], onDelete: Restrict)
   createdAt   DateTime     @default(now())
   payoutItems PayoutItem[]
 
@@ -2217,8 +2217,8 @@ model PayoutFreeze {
   accountId  String   @id @db.Uuid
   account    Account  @relation("PayoutFrozen", fields: [accountId], references: [id])
   reason     String
-  frozenById String   @db.Uuid
-  frozenBy   Account  @relation("PayoutFreezer", fields: [frozenById], references: [id])
+  frozenById String?  @db.Uuid // null once the admin's account was erased (F-14)
+  frozenBy   Account? @relation("PayoutFreezer", fields: [frozenById], references: [id], onDelete: Restrict)
   frozenAt   DateTime @default(now())
 
   @@index([frozenById])
@@ -2228,8 +2228,8 @@ model PayoutFreeze {
 // idempotency key: a replay finds it), and mirrored into UserActionLog by a trigger (AD-10, keep its column names).
 model FinanceAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id             String   @id @default(uuid(7)) @db.Uuid
-  actorId        String   @db.Uuid
-  actor          Account  @relation(fields: [actorId], references: [id])
+  actorId        String?  @db.Uuid // the admin; null once their account was erased (F-14)
+  actor          Account? @relation(fields: [actorId], references: [id], onDelete: Restrict)
   action         String // AdminFinanceAction (packages/shared admin-finance.ts)
   targetType     String // payment | account | dispute | subscription
   targetId       String   @db.Uuid

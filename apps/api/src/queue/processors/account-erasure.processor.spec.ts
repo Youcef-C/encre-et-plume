@@ -106,6 +106,9 @@ function makePrisma() {
     payment: makeTxModel('payment'),
     refundRequest: makeTxModel('refundRequest'),
     refund: makeTxModel('refund'),
+    // AD-12: the admin's financial actions, adjustments and freezes it made as staff.
+    financeAudit: makeTxModel('financeAudit'),
+    balanceAdjustment: makeTxModel('balanceAdjustment'),
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
   // MR-4 seam: the row lock is a raw SELECT … FOR UPDATE, then the « last live member » re-check.
@@ -128,7 +131,7 @@ function makePrisma() {
       findUnique: jest.fn().mockResolvedValue(null),
       deleteMany: jest.fn((args: unknown) => { txCalls.push({ model: 'payoutMethod', op: 'deleteMany', args }); return Promise.resolve({ count: 0 }); }),
     },
-    payoutFreeze: { findUnique: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0) }, // AD-12
+    payoutFreeze: { findUnique: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, // AD-12
     payout: {
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn((args: { data: Record<string, unknown> }) => { txCalls.push({ model: 'payout', op: 'create', args }); return Promise.resolve({ id: 'po-final', ...args.data }); }),
@@ -477,6 +480,14 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.refundRequest.updateMany).toHaveBeenCalledWith({ where: { decidedById: ACCOUNT_ID }, data: { decidedById: null } });
     expect(prisma._tx.refund.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
     for (const m of ['payment', 'refundRequest', 'refund']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('AD-12: where it acted as admin (a financial action, an adjustment, a freeze), the rows are KEPT and its id nulled', async () => {
+    await run();
+    expect(prisma._tx.financeAudit.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
+    expect(prisma._tx.balanceAdjustment.updateMany).toHaveBeenCalledWith({ where: { adminId: ACCOUNT_ID }, data: { adminId: null } });
+    expect((prisma._tx as unknown as { payoutFreeze: { updateMany: jest.Mock } }).payoutFreeze.updateMany).toHaveBeenCalledWith({ where: { frozenById: ACCOUNT_ID }, data: { frozenById: null } });
+    for (const m of ['financeAudit', 'balanceAdjustment']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
   });
 
   it('MR-7 fix round 2: an issued receipt or credit note never changes (C. com. L123-22, RGPD 17(3)(b)): no Payment is written', async () => {
