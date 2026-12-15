@@ -856,3 +856,78 @@ describe('ChaptersService · Studio 5F publish', () => {
     });
   });
 });
+
+describe('ChaptersService · PUB-1 unpublish', () => {
+  let service: ChaptersService;
+  let prisma: any;
+  const DAY = 86_400_000;
+  const ONLINE = (o: Record<string, unknown> = {}) => CHAPTER({ status: 'published', publishAt: new Date(Date.now() - 2 * DAY), ...o });
+
+  beforeEach(() => {
+    prisma = {
+      project: { findFirst: jest.fn().mockResolvedValue(PROJECT()), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      chapter: {
+        findUnique: jest.fn().mockResolvedValue(ONLINE()),
+        findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      planche: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
+      work: { update: jest.fn().mockResolvedValue({}) },
+      $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'proj-1' }]),
+      $executeRaw: jest.fn().mockResolvedValue(4),
+    };
+    service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, {} as never);
+  });
+
+  it('takes an online chapter back to draft: reader planches gone, counters resynced, release notices dropped', async () => {
+    prisma.chapter.count.mockResolvedValueOnce(2); // other chapters still online: the œuvre stays in the catalogue
+    await service.unpublish('acc-me', 'ch-1');
+    expect(prisma.chapter.updateMany).toHaveBeenCalledWith({
+      where: { id: 'ch-1', status: 'published' },
+      data: { status: 'draft', announcedAt: null, announceDoneAt: null, rightsHeldAt: null, notifyFollowers: false },
+    });
+    expect(prisma.planche.deleteMany).toHaveBeenCalledWith({ where: { chapterId: 'ch-1' } });
+    expect(prisma.work.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { publishedAt: null } }));
+    expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 0 } });
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { workId: 'work-1' }, data: { nextReleaseAt: null } });
+    expect(prisma.$executeRaw).toHaveBeenCalled(); // the bell's « nouveau chapitre » notices for it
+  });
+
+  it('the last online chapter takes the œuvre out of the catalogue (so the project can then be deleted)', async () => {
+    await service.unpublish('acc-me', 'ch-1');
+    expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { publishedAt: null } });
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { workId: 'work-1' }, data: { archivedPublishedAt: null } });
+  });
+
+  it('cancels a scheduled release at any time', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(CHAPTER({ status: 'scheduled', publishAt: new Date(Date.now() + DAY) }));
+    await service.unpublish('acc-me', 'ch-1');
+    expect(prisma.chapter.updateMany.mock.calls[0][0].where).toEqual({ id: 'ch-1', status: 'scheduled' });
+  });
+
+  it('honours « irréversible pour les 24 premières heures » (409), and refuses a draft (409)', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(ONLINE({ publishAt: new Date(Date.now() - 3_600_000) }));
+    await expect(service.unpublish('acc-me', 'ch-1')).rejects.toThrow(/24 heures/);
+    prisma.chapter.findUnique.mockResolvedValue(CHAPTER({ status: 'draft' }));
+    await expect(service.unpublish('acc-me', 'ch-1')).rejects.toThrow(ConflictException);
+    expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('is the leadership\'s (403 for a writer), 404 for a stranger or an unknown chapter', async () => {
+    await expect(service.unpublish('acc-yuki', 'ch-1')).rejects.toThrow(ForbiddenException);
+    await expect(service.unpublish('acc-stranger', 'ch-1')).rejects.toThrow(NotFoundException);
+    prisma.chapter.findUnique.mockResolvedValue(null);
+    await expect(service.unpublish('acc-me', 'nope')).rejects.toThrow(NotFoundException);
+    expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('409s when a concurrent change moved the chapter, or the project was deleted meanwhile', async () => {
+    prisma.chapter.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.unpublish('acc-me', 'ch-1')).rejects.toThrow(ConflictException);
+    prisma.$queryRaw.mockResolvedValue([]);
+    await expect(service.unpublish('acc-me', 'ch-1')).rejects.toThrow(ConflictException);
+    expect(prisma.planche.deleteMany).not.toHaveBeenCalled();
+  });
+});

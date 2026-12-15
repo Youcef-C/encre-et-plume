@@ -12,6 +12,7 @@ vi.mock('../lib/api', () => ({
   createPage: vi.fn(),
   updateChapter: vi.fn(),
   createChapter: vi.fn(),
+  deleteChapter: vi.fn(),
   deletePage: vi.fn(),
   updatePage: vi.fn(),
   updatePageStage: vi.fn(),
@@ -252,6 +253,39 @@ describe('ToutLeTome — writes', () => {
     expect(screen.queryByRole('button', { name: /Ajouter une planche/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Options du chapitre/ })).toBeNull();
     expect(screen.getAllByRole('link', { name: /^Planche/ }).length).toBeGreaterThan(0);
+  });
+});
+
+describe('ToutLeTome — CS-7 « Supprimer le chapitre »', () => {
+  it('deletes an empty draft chapter after a confirmation', async () => {
+    workspace = makeWorkspace();
+    workspace.chapters.push({ id: 'c3', number: 3, title: 'Le large', status: 'draft', plancheCount: 0, targetPages: 8, progressPct: 0, hasCover: true } as never);
+    mocked.deleteChapter.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<ToutLeTome />);
+    await user.click(screen.getByRole('button', { name: 'Options du chapitre 3' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Supprimer le chapitre' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Supprimer le chapitre' }));
+    expect(api.deleteChapter).toHaveBeenCalledWith('c3');
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it('states the blocker instead of a delete button: planches still inside, or the chapter is online', async () => {
+    const user = userEvent.setup();
+    render(<ToutLeTome />);
+    await user.click(screen.getByRole('button', { name: 'Options du chapitre 2' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Supprimer le chapitre' }));
+    let dialog = screen.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' });
+    expect(dialog).toHaveTextContent('Ce chapitre contient 5 planches. Déplacez-les ou supprimez-les d’abord.');
+    expect(within(dialog).queryByRole('button', { name: 'Supprimer le chapitre' })).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Fermer' }));
+
+    await user.click(screen.getByRole('button', { name: 'Options du chapitre 1' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Supprimer le chapitre' }));
+    dialog = screen.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' });
+    expect(dialog).toHaveTextContent('Ce chapitre est en ligne : dépubliez-le d’abord depuis Publier.');
+    expect(api.deleteChapter).not.toHaveBeenCalled();
   });
 });
 

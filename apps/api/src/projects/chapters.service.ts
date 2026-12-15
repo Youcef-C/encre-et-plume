@@ -39,6 +39,9 @@ import { RIGHTS_PENDING_MESSAGE, commitChapterPublish } from './chapter-publish'
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
 
+/** Redesign 5F: « Publier est irréversible pour les 24 premières heures ». */
+const UNPUBLISH_LOCK_MS = 24 * 60 * 60 * 1000;
+
 /** R3-4 — retries left for the residual READ COMMITTED overlap the in-statement number can still lose. */
 const QUICK_CREATE_ATTEMPTS = 5;
 
@@ -410,6 +413,56 @@ export class ChaptersService {
     }
 
     return { status: live ? 'published' : 'scheduled', publishAt: publishAt.toISOString(), planches: result.planches };
+  }
+
+  // ── POST /chapters/:id/unpublish ───────────────────────────────────────────
+  /**
+   * PUB-1 « Dépublier »: the leadership takes a published (or scheduled) chapter back to draft. Readers lose it
+   * (the reader planches are dropped, rebuilt by the next publish; a pending release job finds a draft and does
+   * nothing), the calendar and the bell's « nouveau chapitre » notices drop it. The last chapter online takes the
+   * œuvre out of the catalogue, sitemap and search (`Work.publishedAt`), which is what lets CS-16 delete the project.
+   * Earnings, reading history, comments and likes are untouched. The redesign's 5F rule holds server-side: a
+   * chapter is « irréversible pour les 24 premières heures ».
+   */
+  async unpublish(accountId: string, chapterId: string): Promise<void> {
+    const chapter = (await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT })) as unknown as ChapterRow | null;
+    if (!chapter) throw new NotFoundException('Chapitre introuvable');
+    const project = (await this.prisma.project.findFirst({
+      where: { workId: chapter.workId, deletedAt: null },
+      include: PROJECT_GATE_INCLUDE,
+    })) as unknown as ProjectRow | null;
+    if (!project) throw new NotFoundException('Chapitre introuvable');
+    assertMember(project, accountId);
+    if (!canManageProject(project, accountId)) throw new ForbiddenException('Seule la direction du groupe peut dépublier un chapitre.');
+    if (chapter.status === 'draft') throw new ConflictException('Ce chapitre n’est pas publié.');
+    if (chapter.status === 'published' && Date.now() - chapter.publishAt.getTime() < UNPUBLISH_LOCK_MS) {
+      throw new ConflictException('Un chapitre se retire 24 heures après sa mise en ligne.');
+    }
+    const workId = chapter.workId;
+    await this.prisma.$transaction(async (tx) => {
+      // Same row lock as publish and CS-16 delete: the « anything still online? » read below cannot race them.
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+      if (locked.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+      const { count } = await tx.chapter.updateMany({
+        where: { id: chapterId, status: chapter.status as 'published' | 'scheduled' },
+        data: { status: 'draft', announcedAt: null, announceDoneAt: null, rightsHeldAt: null, notifyFollowers: false },
+      });
+      if (!count) throw new ConflictException('Le chapitre a changé entre-temps, rechargez la page.');
+      // Derived from the board on publish; left behind, a later chapter delete would orphan them onto the work grid.
+      await tx.planche.deleteMany({ where: { chapterId } });
+      if (!(await tx.chapter.count({ where: { workId, status: { in: ['published', 'scheduled'] } } }))) {
+        await tx.work.update({ where: { id: workId }, data: { publishedAt: null } });
+        await tx.project.updateMany({ where: { workId }, data: { archivedPublishedAt: null } });
+      }
+    });
+    await syncWorkChapterCount(this.prisma, workId);
+    await syncNextRelease(this.prisma, workId);
+    try {
+      // Literal type in the SQL so the partial index (refId WHERE type = 'release') serves it.
+      await this.prisma.$executeRaw`DELETE FROM "Notification" WHERE "type" = 'release' AND "refId" = ${chapterId}::uuid`;
+    } catch (e) {
+      this.logger.error(`release notices cleanup failed for ${chapterId}: ${(e as Error).message}`); // best-effort: the unpublish is committed
+    }
   }
 
   // ── DELETE /chapters/:id ───────────────────────────────────────────────────

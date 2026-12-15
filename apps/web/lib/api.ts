@@ -1479,6 +1479,10 @@ export const publishChapter = (
 
 // 204, no body. R2-6: 409 while the chapter still holds cards (move or delete them first) and 409
 // on a published chapter — a chapter delete never destroys or orphans a member's cards.
+/** PUB-1 « Dépublier »: a published (after its first 24 h) or scheduled chapter back to draft; leadership only. */
+export const unpublishChapter = (id: string): Promise<void> =>
+  request<void>(`/chapters/${encodeURIComponent(id)}/unpublish`, { method: 'POST' });
+
 export const deleteChapter = (id: string): Promise<void> =>
   request<void>(`/chapters/${encodeURIComponent(id)}`, { method: 'DELETE' });
 

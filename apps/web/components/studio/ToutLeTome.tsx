@@ -10,10 +10,11 @@ import { useId, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { chapterPageNumbers, PAGE_STAGES, type PageStage, type WorkspaceChapter, type WorkspacePage } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { createPage, updateChapter } from '../../lib/api';
+import { createPage, deleteChapter, updateChapter } from '../../lib/api';
 import { FileTextIcon } from '../icons';
 import Parts from '../Parts';
 import Toast from '../Toast';
+import ConfirmDialog from '../projet/ConfirmDialog';
 import ContextMenu, { MenuHead, MenuNote, MenuRow, type MenuPoint } from './ContextMenu';
 import { drawingVersion, STAGE_META } from './PlanchesTab';
 import { Splitter, usePanelSize } from './Resizable';
@@ -65,6 +66,7 @@ export default function ToutLeTome() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<WorkspaceChapter | null>(null);
 
   const groups = useMemo(
     () =>
@@ -169,6 +171,24 @@ export default function ToutLeTome() {
       setError((e as { message?: string })?.message ?? 'La couverture n’a pas pu être modifiée. Réessayez.');
     }
   }
+
+  // CS-7: an empty draft chapter goes; the server refuses the rest (cards inside, online), so the dialog says why first.
+  async function removeChapter(c: WorkspaceChapter) {
+    setConfirmDelete(null);
+    setError(null);
+    try {
+      await deleteChapter(c.id);
+      flash('Chapitre supprimé');
+      reload();
+    } catch (e) {
+      setError((e as { message?: string })?.message ?? 'Le chapitre n’a pas pu être supprimé. Réessayez.');
+    }
+  }
+  const deleteBlocker = (c: WorkspaceChapter) => {
+    if (c.status === 'published' || c.status === 'scheduled') return 'Ce chapitre est en ligne : dépubliez-le d’abord depuis Publier.';
+    const held = workspace.pages.filter((p) => p.chapterId === c.id).length;
+    return held ? `Ce chapitre contient ${plural(held, 'planche')}. Déplacez-les ou supprimez-les d’abord.` : null;
+  };
 
   const visibleGroups = groups
     .map((g) => ({ ...g, shown: g.rows.filter(matches) }))
@@ -369,7 +389,28 @@ export default function ToutLeTome() {
             </MenuRow>
           </div>
           <MenuNote>La 1re page du chapitre, seule dans le lecteur.</MenuNote>
+          <div style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+            <MenuRow
+              danger
+              onClick={() => {
+                setConfirmDelete(menu.chapter);
+                setMenu(null);
+              }}
+            >
+              Supprimer le chapitre
+            </MenuRow>
+          </div>
         </ContextMenu>
+      )}
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Supprimer le chapitre ?"
+          message={deleteBlocker(confirmDelete) ?? `« ${confirmDelete.title ?? `Chapitre ${confirmDelete.number}`} » quitte le tome. Cette action est définitive.`}
+          blocked={!!deleteBlocker(confirmDelete)}
+          confirmLabel="Supprimer le chapitre"
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={() => void removeChapter(confirmDelete)}
+        />
       )}
 
       <Toast message={status} />

@@ -25,7 +25,7 @@ import Parts from '../Parts';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import { CaretDownIcon } from '../icons';
 import { coverStyle } from '../../lib/cover';
-import { publishChapter, updateChapter, updateProjectInfo } from '../../lib/api';
+import { publishChapter, unpublishChapter, updateChapter, updateProjectInfo } from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
@@ -50,6 +50,9 @@ function plancheList(labels: string[]): string {
   if (rest > 0) return `${shown.join(', ')} +${rest}`;
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} et ${shown[shown.length - 1]}` : (shown[0] ?? '');
 }
+
+/** Redesign 5F: « Publier est irréversible pour les 24 premières heures » (the API enforces it too). */
+const UNPUBLISH_LOCK_MS = 24 * 3_600_000;
 
 const isOnline = (c: WorkspaceChapter, now: number) => c.status === 'published' && !!c.publishAt && new Date(c.publishAt).getTime() <= now;
 
@@ -90,7 +93,8 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
   const [allowComments, setAllowComments] = useState(chapter.allowComments ?? true);
   const [allowOffline, setAllowOffline] = useState(!!chapter.allowOffline);
   const [readingVersion, setReadingVersion] = useState(!!chapter.readingVersion);
-  const [busy, setBusy] = useState<'draft' | 'publish' | null>(null);
+  const [busy, setBusy] = useState<'draft' | 'publish' | 'unpublish' | null>(null);
+  const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const chQs = `ch=${chapter.number}`;
@@ -241,6 +245,23 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
       reload();
     } catch (e) {
       setMsg({ ok: false, text: apiErrorMessage(e, 'La publication n’a pas abouti. Réessayez.') });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // PUB-1 « Dépublier »: back to draft (a scheduled release is cancelled the same way). Two steps, both danger.
+  const unpublishLocked = published && !!chapter.publishAt && now - new Date(chapter.publishAt).getTime() < UNPUBLISH_LOCK_MS;
+  async function unpublish() {
+    setBusy('unpublish');
+    setMsg(null);
+    try {
+      await unpublishChapter(chapter.id);
+      setConfirmUnpublish(false);
+      setMsg({ ok: true, text: published ? 'Le chapitre est retiré : il repasse en brouillon.' : 'La sortie est annulée : le chapitre repasse en brouillon.' });
+      reload();
+    } catch (e) {
+      setMsg({ ok: false, text: apiErrorMessage(e, 'Le retrait n’a pas abouti. Réessayez.') });
     } finally {
       setBusy(null);
     }
@@ -437,6 +458,19 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                 Publier est irréversible pour les 24 premières heures : passé ce délai, un chapitre peut être retiré mais reste dans l&apos;historique des lecteurs.
               </span>
               <div className="ep-pub-foot-btns">
+                {canManage && (published || scheduledAt) && (
+                  <button
+                    type="button"
+                    className="ep-btn-danger-outline ep-pub-tap"
+                    disabled={unpublishLocked || busy !== null}
+                    title={unpublishLocked ? 'Possible 24 heures après la mise en ligne' : undefined}
+                    aria-expanded={confirmUnpublish}
+                    onClick={() => setConfirmUnpublish(true)}
+                    style={{ fontSize: 12, padding: '11px 16px' }}
+                  >
+                    {published ? 'Dépublier le chapitre' : 'Annuler la sortie'}
+                  </button>
+                )}
                 <button type="button" className="ep-btn-secondary ep-pub-tap" disabled={!canManage || busy !== null} onClick={() => void saveDraft()} style={{ fontSize: 12, padding: '11px 16px' }}>
                   {busy === 'draft' ? 'Enregistrement…' : 'Enregistrer le brouillon'}
                 </button>
@@ -452,6 +486,21 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                 </button>
               </div>
             </div>
+            {confirmUnpublish && (
+              <div role="alertdialog" aria-label={published ? 'Dépublier le chapitre' : 'Annuler la sortie'} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 4, background: 'var(--surface2)' }}>
+                <span style={{ fontSize: 12, lineHeight: 1.5, flex: '1 1 260px' }}>
+                  {published
+                    ? 'Le chapitre quitte le lecteur, le catalogue et le calendrier, et repasse en brouillon. Les revenus, les commentaires et l’historique des lecteurs sont conservés.'
+                    : 'La sortie programmée est annulée et le chapitre repasse en brouillon.'}
+                </span>
+                <button type="button" className="ep-btn-secondary ep-pub-tap" disabled={busy !== null} onClick={() => setConfirmUnpublish(false)} style={{ fontSize: 12, padding: '11px 16px' }}>
+                  Garder en ligne
+                </button>
+                <button type="button" className="ep-btn-danger ep-pub-tap" disabled={busy !== null} aria-busy={busy === 'unpublish'} onClick={() => void unpublish()} style={{ fontSize: 12, padding: '11px 16px' }}>
+                  {busy === 'unpublish' ? 'Retrait…' : published ? 'Confirmer : dépublier' : 'Confirmer : annuler la sortie'}
+                </button>
+              </div>
+            )}
             {msg && (
               <p role={msg.ok ? 'status' : 'alert'} style={{ margin: 0, fontSize: 12, fontWeight: 700, color: msg.ok ? 'var(--green)' : 'var(--red-text)' }}>
                 {msg.text}

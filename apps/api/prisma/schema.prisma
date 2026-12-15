@@ -368,6 +368,7 @@ model Notification {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([sourceUserId])
   @@index([createdAt]) // F-25: nightly read-notification retention sweep
+  // PUB-1: partial index ("refId") WHERE type = 'release' lives in the migration (Prisma cannot express it)
 }
 
 // ── MC-3: Collaboration invitations + CS-1 project seam ───────────────────────
