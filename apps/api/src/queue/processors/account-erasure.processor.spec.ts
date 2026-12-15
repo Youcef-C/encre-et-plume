@@ -81,21 +81,28 @@ function makePrisma() {
     commentHeart: makeTxModel('commentHeart'),
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
+  // MR-4 seam: the row lock is a raw SELECT … FOR UPDATE, then the « last live member » re-check.
   Object.assign(tx, {
     $executeRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
       txCalls.push({ model: '$executeRaw', op: 'raw', args: { sql: strings.join('?'), values } });
       return Promise.resolve(0);
     }),
+    $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+      txCalls.push({ model: '$queryRaw', op: 'raw', args: { sql: strings.join('?'), values } });
+      return Promise.resolve([]);
+    }),
+    workCreator: {
+      findMany: jest.fn((args: unknown) => { txCalls.push({ model: 'workCreator', op: 'findMany', args }); return Promise.resolve([]); }),
+    },
   });
 
   return {
     account: {
       findUnique: jest.fn().mockResolvedValue(ACTIVE_ACCOUNT),
     },
-    // MR-4 seam: the subscriptions it pays or receives, its open checkouts, the works it is the last live member of.
+    // MR-4 seam: its open checkouts (before), the subscriptions the erasure marked (after commit).
     subscription: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
-    workCreator: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
       await cb(tx);
     }),
@@ -441,40 +448,75 @@ describe('AccountErasureProcessor', () => {
       OR: [{ supporterId: ACCOUNT_ID }, { scope: 'profile', scopeId: ACCOUNT_ID }, { scope: 'project', scopeId: { in: works } }],
     });
     const enqueued = (name: string) => queue.enqueue.mock.calls.filter((c) => c[1] === name);
-
-    it('queues one immediate provider cancel per live subscription, BEFORE the tombstone (a retried erasure skips a tombstone)', async () => {
-      prisma.subscription.findMany.mockImplementation(({ where }: { where: { status: unknown } }) =>
-        Promise.resolve(where.status === 'pending' ? [] : [{ id: 'sub-1', providerRef: 'sub_stripe_1' }]),
+    const marked = (subs: { id: string; providerRef: string }[]) =>
+      prisma.subscription.findMany.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
+        Promise.resolve(where['cancelledByErasure'] ? subs : []),
       );
-      await run();
-      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { ...charged([]), providerRef: { not: null } }, select: { id: true, providerRef: true } });
-      expect(queue.enqueue).toHaveBeenCalledWith(
-        'account-erasure',
-        'subscription-cancel',
-        { providerRef: 'sub_stripe_1' },
-        expect.objectContaining({ idempotencyKey: 'erasure-cancel-sub-1', attempts: expect.any(Number) }),
-      );
-      expect(queue.enqueue.mock.calls[0][3].attempts).toBeGreaterThan(3); // outlasts a provider outage
-      expect(queue.enqueue.mock.invocationCallOrder[0]).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
-      expect(provider.cancelSubscription).not.toHaveBeenCalled(); // never held by the provider inline
-    });
 
-    it('others\' subscriptions to its own page, and to the works it was the LAST live member of, stop too', async () => {
-      prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w-solo' }]);
-      await run();
-      // Live = not retired and not itself an erased account: a work with any other live member keeps earning.
-      expect(prisma.workCreator.findMany).toHaveBeenCalledWith({
-        where: { accountId: ACCOUNT_ID, retiredAt: null, work: { creators: { none: { accountId: { not: ACCOUNT_ID }, retiredAt: null, account: { deletedAt: null } } } } },
-        select: { workId: true },
+    it('inside the transaction: lock the works it is a live member of (and their credits), THEN decide who was the last live member', async () => {
+      (prisma._tx.workCreator as unknown as { findMany: jest.Mock }).findMany.mockImplementation((args: unknown) => {
+        prisma._txCalls.push({ model: 'workCreator', op: 'findMany', args });
+        return Promise.resolve([{ workId: 'w-solo' }]);
       });
-      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { ...charged(['w-solo']), providerRef: { not: null } }, select: { id: true, providerRef: true } });
+      await run();
+      const lock = callsOn('$queryRaw');
+      expect(lock).toHaveLength(1);
+      // A joining WorkCreator INSERT takes FOR KEY SHARE on its Work (FK): FOR UPDATE on Work makes it wait. A
+      // returning member is an UPDATE of its own WorkCreator row (no parent lock): those rows are locked too.
+      expect((lock[0].args as { sql: string }).sql).toMatch(/FROM "Work" w\s+JOIN "WorkCreator"[\s\S]*FOR UPDATE/);
+      expect((lock[0].args as { values: unknown[] }).values).toEqual([ACCOUNT_ID]);
+      expect(callsOn('workCreator')).toEqual([
+        {
+          model: 'workCreator',
+          op: 'findMany',
+          args: {
+            where: { accountId: ACCOUNT_ID, retiredAt: null, work: { creators: { none: { accountId: { not: ACCOUNT_ID }, retiredAt: null, account: { deletedAt: null } } } } },
+            select: { workId: true },
+          },
+        },
+      ]);
+      const order = prisma._txCalls.map((c) => c.model);
+      expect(order.indexOf('$queryRaw')).toBeLessThan(order.indexOf('workCreator'));
+      expect(order.indexOf('workCreator')).toBeLessThan(order.indexOf('subscription'));
+      // …and the durable marker: the rows THIS erasure stopped, for the cancels queued after commit (and on a retry).
       expect(callsOn('subscription')).toEqual([
-        { model: 'subscription', op: 'updateMany', args: { where: charged(['w-solo']), data: { status: 'cancelled', cancelledAt: expect.any(Date) } } },
+        {
+          model: 'subscription',
+          op: 'updateMany',
+          args: { where: charged(['w-solo']), data: { status: 'cancelled', cancelledAt: expect.any(Date), cancelledByErasure: ACCOUNT_ID } },
+        },
       ]);
     });
 
+    it('the PSP cancels are queued AFTER commit, from the marker, one per stopped subscription, keyed by its id', async () => {
+      marked([{ id: 'sub-1', providerRef: 'sub_stripe_1' }]);
+      await run();
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { cancelledByErasure: ACCOUNT_ID, providerRef: { not: null } }, select: { id: true, providerRef: true } });
+      expect(enqueued('subscription-cancel')).toEqual([
+        ['account-erasure', 'subscription-cancel', { providerRef: 'sub_stripe_1' }, expect.objectContaining({ idempotencyKey: 'erasure-cancel-sub-1', attempts: expect.any(Number) })],
+      ]);
+      expect(queue.enqueue.mock.calls[0][3].attempts).toBeGreaterThan(3); // outlasts a provider outage
+      expect(queue.enqueue.mock.invocationCallOrder[0]).toBeGreaterThan(prisma.$transaction.mock.invocationCallOrder[0]);
+      expect(provider.cancelSubscription).not.toHaveBeenCalled(); // never held by the provider inline
+    });
+
+    it('a transaction that fails queues no cancel (nothing was decided)', async () => {
+      marked([{ id: 'sub-1', providerRef: 'sub_stripe_1' }]);
+      prisma.$transaction.mockRejectedValueOnce(new Error('deadlock detected'));
+      await expect(run()).rejects.toThrow('deadlock detected');
+      expect(enqueued('subscription-cancel')).toEqual([]);
+    });
+
+    it('a retry after commit (the account is already a tombstone) still queues every marked cancel, same keys, and nothing else', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, displayName: ANONYMIZED_DISPLAY_NAME });
+      marked([{ id: 'sub-1', providerRef: 'sub_stripe_1' }, { id: 'sub-2', providerRef: 'sub_stripe_2' }]);
+      await run();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(enqueued('subscription-cancel').map((c) => c[3].idempotencyKey)).toEqual(['erasure-cancel-sub-1', 'erasure-cancel-sub-2']);
+    });
+
     it('its open checkouts (subscriptions and donations) are expired through the same queue', async () => {
-      prisma.subscription.findMany.mockImplementation(({ where }: { where: { status: unknown } }) =>
+      prisma.subscription.findMany.mockImplementation(({ where }: { where: { status?: unknown } }) =>
         Promise.resolve(where.status === 'pending' ? [{ id: 'sub-p', checkoutRef: 'cs_sub' }] : []),
       );
       prisma.donation.findMany.mockResolvedValue([{ id: 'don-p', checkoutRef: 'cs_don' }]);
@@ -485,7 +527,6 @@ describe('AccountErasureProcessor', () => {
         ['account-erasure', 'checkout-expire', { sessionId: 'cs_sub', subscriptionId: 'sub-p' }, expect.objectContaining({ idempotencyKey: 'erasure-expire-sub-p' })],
         ['account-erasure', 'checkout-expire', { sessionId: 'cs_don' }, expect.objectContaining({ idempotencyKey: 'erasure-expire-don-p' })],
       ]);
-      expect(queue.enqueue.mock.invocationCallOrder.at(-1)).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
     });
 
     it('nothing live nor open, nothing queued', async () => {
@@ -508,26 +549,22 @@ describe('AccountErasureProcessor', () => {
       await expect(processor.process({ sessionId: 'cs_don' } as never, { name: 'checkout-expire' } as never)).rejects.toThrow('provider down');
     });
 
-    it('a checkout PAID meanwhile: a donation is done; a subscription is cancelled once its payment activated it (retried until then)', async () => {
+    it('a checkout PAID meanwhile: a donation is done; a subscription is cancelled (and marked) once its payment activated it (retried until then)', async () => {
       const paid = () => new ConflictException('Un paiement est déjà en cours de confirmation pour ce soutien.');
       provider.expireCheckout.mockRejectedValue(paid());
       await expect(processor.process({ sessionId: 'cs_don' } as never, { name: 'checkout-expire' } as never)).resolves.toBeUndefined();
 
-      prisma.subscription.findUnique.mockResolvedValueOnce({ status: 'pending', providerRef: null });
+      prisma.subscription.findUnique.mockResolvedValueOnce({ status: 'pending', providerRef: null, supporterId: ACCOUNT_ID });
       await expect(processor.process({ sessionId: 'cs_sub', subscriptionId: 'sub-p' } as never, { name: 'checkout-expire' } as never)).rejects.toThrow();
       expect(provider.cancelSubscription).not.toHaveBeenCalled();
 
-      prisma.subscription.findUnique.mockResolvedValueOnce({ status: 'active', providerRef: 'sub_stripe_9' });
+      prisma.subscription.findUnique.mockResolvedValueOnce({ status: 'active', providerRef: 'sub_stripe_9', supporterId: ACCOUNT_ID });
       await processor.process({ sessionId: 'cs_sub', subscriptionId: 'sub-p' } as never, { name: 'checkout-expire' } as never);
       expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_9', { atPeriodEnd: false });
-      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-p', status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: expect.any(Date) } });
-    });
-
-    it('inside the erasure transaction the rows stop renewing (cancelled now); amounts, tier and periods untouched', async () => {
-      await run();
-      expect(callsOn('subscription')).toEqual([
-        { model: 'subscription', op: 'updateMany', args: { where: charged([]), data: { status: 'cancelled', cancelledAt: expect.any(Date) } } },
-      ]);
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+        where: { id: 'sub-p', status: { in: LIVE } },
+        data: { status: 'cancelled', cancelledAt: expect.any(Date), cancelledByErasure: ACCOUNT_ID },
+      });
     });
   });
 

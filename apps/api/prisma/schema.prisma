@@ -1827,6 +1827,7 @@ model Subscription {
   startedAt        DateTime?
   currentPeriodEnd DateTime? // paid until: access runs to here, a cancelled subscription included
   cancelledAt      DateTime? // MR-4: stopped renewing (the supporter's cancel, or the provider ended it)
+  cancelledByErasure String?  @db.Uuid // F-14: the erased account whose erasure stopped it (its provider cancel is queued from this mark)
   createdAt        DateTime    @default(now())
   earnings         Earning[]
 
@@ -1837,6 +1838,7 @@ model Subscription {
   @@index([nextTierId])
   @@index([scope, scopeId, startedAt]) // MR-5: the overview's « started » count over the window
   @@index([scope, scopeId, cancelledAt]) // MR-5: the overview's « cancelled » count, the activity's cancellations
+  @@index([cancelledByErasure])
 }
 
 // Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction

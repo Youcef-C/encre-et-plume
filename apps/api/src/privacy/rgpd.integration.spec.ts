@@ -363,10 +363,22 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     if (!dbAvailable) return;
     const cancels = queue.enqueue.mock.calls.filter((c) => c[1] === 'subscription-cancel').map((c) => c[2].providerRef).sort();
     expect(cancels).toEqual([`sub_rgpd_${tag}`, `sub_rgpd_page_${tag}`, `sub_rgpd_w3_${tag}`].sort());
-    for (const id of [ids.subPage, ids.subW3]) {
-      expect(await prisma.subscription.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'cancelled', cancelledAt: expect.any(Date), currentPeriodEnd: new Date(ids.periodEnd) });
+    for (const id of [ids.sub, ids.subPage, ids.subW3]) {
+      // The durable mark the provider cancels are queued from, after commit (and again on a retry).
+      expect(await prisma.subscription.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        status: 'cancelled', cancelledAt: expect.any(Date), currentPeriodEnd: new Date(ids.periodEnd), cancelledByErasure: ids.me,
+      });
     }
-    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.subW2 } })).toMatchObject({ status: 'active', cancelledAt: null });
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.subW2 } })).toMatchObject({ status: 'active', cancelledAt: null, cancelledByErasure: null });
+  });
+
+  it('MR-4 seam: a retry after commit (the account is a tombstone) queues the same cancels again, same keys', async () => {
+    if (!dbAvailable) return;
+    const retryQueue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    await new AccountErasureProcessor(prisma as never, {} as never, retryQueue as never, provider as never).process({ accountId: ids.me }, {} as never);
+    const keys = (q: { enqueue: jest.Mock }) => q.enqueue.mock.calls.filter((c) => c[1] === 'subscription-cancel').map((c) => c[3].idempotencyKey).sort();
+    expect(keys(retryQueue)).toEqual(keys(queue));
+    expect(keys(retryQueue)).toEqual([ids.sub, ids.subPage, ids.subW3].map((id) => `erasure-cancel-${id}`).sort());
   });
 
   it('MR-4 seam: my open checkouts (a subscription, a donation) are expired through the same queue', async () => {
@@ -385,5 +397,69 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
   it('a notification that baked my name keeps its slot but loses the name', async () => {
     if (!dbAvailable) return;
     expect(await prisma.notification.findUniqueOrThrow({ where: { id: ids.notif } })).toMatchObject({ sourceUserId: null, message: null, type: 'donation' });
+  });
+});
+
+describe('MR-4 seam × CS-10: « last live member » is decided under lock (real Postgres)', () => {
+  const race: Record<string, string> = {};
+
+  afterAll(async () => {
+    if (!dbAvailable || !race.work) return;
+    await prisma.subscription.deleteMany({ where: { scopeId: race.work } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: race.work } });
+    await prisma.workCreator.deleteMany({ where: { workId: race.work } });
+    await prisma.work.deleteMany({ where: { id: race.work } });
+    await prisma.account.deleteMany({ where: { id: { in: [race.solo, race.joiner, race.fan] } } });
+  });
+
+  it('a member joining while the erasure decides makes it wait; seen once committed, the work keeps its subscriptions', async () => {
+    if (!dbAvailable) return;
+    const t = randomUUID().slice(0, 8);
+    const mk = (n: string) => prisma.account.create({ data: { displayName: `Race ${n} ${t}`, email: `race-${n}-${t}@example.test`, passwordHash: 'x', profileSlug: `race-${n}-${t}` } });
+    const [solo, joiner, fan] = await Promise.all([mk('solo'), mk('joiner'), mk('fan')]);
+    await prisma.account.update({ where: { id: solo.id }, data: { deletedAt: new Date() } }); // what DELETE /me/account does first
+    const work = await prisma.work.create({ data: { slug: `race-${t}`, title: 'Course', genre: 'Seinen', publishedAt: new Date() } });
+    Object.assign(race, { solo: solo.id, joiner: joiner.id, fan: fan.id, work: work.id });
+    await prisma.workCreator.create({ data: { workId: work.id, accountId: solo.id, role: 'dessinateur', sharePct: 100 } });
+    const tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: work.id, name: 'Lecture', priceCents: 300 } });
+    const sub = await prisma.subscription.create({
+      data: { supporterId: fan.id, scope: 'project', scopeId: work.id, tierId: tier.id, status: 'active', startedAt: new Date(), currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000), providerRef: `sub_race_${t}` },
+    });
+
+    // The join's INSERT runs (its FK holds FOR KEY SHARE on the Work), its transaction stays open.
+    let inserted!: () => void;
+    let commit!: () => void;
+    const insertedP = new Promise<void>((r) => (inserted = r));
+    const join = prisma.$transaction(
+      async (tx) => {
+        await tx.workCreator.create({ data: { workId: work.id, accountId: joiner.id, role: 'scenariste', order: 1 } });
+        inserted();
+        await new Promise<void>((r) => (commit = r));
+      },
+      { timeout: 20_000 },
+    );
+    await insertedP;
+    const raceQueue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    const erasure = new AccountErasureProcessor(prisma as never, { deleteAllOwnerMedia: jest.fn().mockResolvedValue(undefined) } as never, raceQueue as never, provider as never)
+      .process({ accountId: solo.id }, {} as never);
+
+    // Proven, not slept on: the erasure's lock is waiting on the join.
+    let waiting = false;
+    for (let i = 0; i < 50 && !waiting; i++) {
+      const [{ n }] = await prisma.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%JOIN "WorkCreator" wc%FOR UPDATE%'`;
+      waiting = n > 0;
+      if (!waiting) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(waiting).toBe(true);
+    commit();
+    await join;
+    await erasure;
+
+    // The re-check under the lock saw the new live member: the work keeps earning, nothing was cancelled.
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).toMatchObject({ status: 'active', cancelledAt: null, cancelledByErasure: null });
+    expect(raceQueue.enqueue.mock.calls.filter((c) => c[1] === 'subscription-cancel')).toEqual([]);
+    expect(await prisma.account.findUniqueOrThrow({ where: { id: solo.id } })).toMatchObject({ displayName: ANONYMIZED_DISPLAY_NAME });
   });
 });

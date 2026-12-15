@@ -61,6 +61,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     const row = account as unknown as Record<string, unknown>;
     if (row['displayName'] === ANONYMIZED_DISPLAY_NAME) {
       this.logger.debug(`AccountErasure: account ${accountId} already tombstoned, idempotent skip`);
+      // A retry after commit (queueing failed): the marked subscriptions still get their provider cancels.
+      await this.queueCancels(accountId);
       return;
     }
 
@@ -70,27 +72,13 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     );
 
     // ── MR-4 seam: nothing keeps charging once the account is gone ────────
-    // What stops: the subscriptions it pays, those others pay to its own page, and those on the works it
-    // was the LAST live member of (live: not retired, not itself erased): nobody is left there to earn,
-    // the money would accrue to a tombstone. Its open checkouts are expired. Queued, never called inline:
-    // a job retries while the provider is down (the erasure is not held by it), and is queued BEFORE the
-    // tombstone, so a retried erasure (which skips a tombstone) cannot lose it. Keyed: a re-queue is a no-op.
-    const orphaned = await this.prisma.workCreator.findMany({
-      where: { accountId, retiredAt: null, work: { creators: { none: { accountId: { not: accountId }, retiredAt: null, account: { deletedAt: null } } } } },
-      select: { workId: true },
-    });
-    const charged = {
-      status: { in: LIVE },
-      OR: [{ supporterId: accountId }, { scope: 'profile', scopeId: accountId }, { scope: 'project', scopeId: { in: orphaned.map((w) => w.workId) } }],
-    };
-    const [live, openSubs, openDons] = await Promise.all([
-      this.prisma.subscription.findMany({ where: { ...charged, providerRef: { not: null } }, select: { id: true, providerRef: true } }),
+    // Its open checkouts are expired (queued here: the account is locked, none can open, and a failure
+    // before the tombstone re-runs all of this). What stops renewing is decided INSIDE the transaction,
+    // under row locks (step 8), and its provider cancels are queued after commit (queueCancels).
+    const [openSubs, openDons] = await Promise.all([
       this.prisma.subscription.findMany({ where: { supporterId: accountId, status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } }),
       this.prisma.donation.findMany({ where: { donorId: accountId, status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } }),
     ]);
-    for (const sub of live) {
-      await this.queues.enqueue<SubscriptionCancelJob>('account-erasure', SUBSCRIPTION_CANCEL_JOB, { providerRef: sub.providerRef! }, { idempotencyKey: `erasure-cancel-${sub.id}`, ...RETRY });
-    }
     for (const sub of openSubs) {
       await this.queues.enqueue<CheckoutExpireJob>('account-erasure', CHECKOUT_EXPIRE_JOB, { sessionId: sub.checkoutRef!, subscriptionId: sub.id }, { idempotencyKey: `erasure-expire-${sub.id}`, ...RETRY });
     }
@@ -250,10 +238,34 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.
       await p.donation.updateMany({ where: { donorId: accountId }, data: { message: null } });
-      // Subscription (MR-1) → KEEP (accounting); the live ones it pays or receives stop renewing now (their
-      //   provider cancels are queued above); amounts, tier and periods untouched. A later provider end event
-      //   finds them cancelled.
-      await p.subscription.updateMany({ where: charged, data: { status: 'cancelled', cancelledAt: new Date() } });
+      // Subscription (MR-1) → KEEP (accounting); the live ones that would keep charging stop renewing now:
+      //   those it pays, those others pay to its own page, and those on the works it was the LAST live member
+      //   of (live: not retired, not itself erased; nobody is left there to earn, the money would accrue to a
+      //   tombstone). Amounts, tier and periods untouched; a later provider end event finds them cancelled.
+      //   « Last live member » is decided under lock: the works it is a live member of, and every credit on
+      //   them, FOR UPDATE. A member joining is a WorkCreator INSERT, whose FK takes FOR KEY SHARE on its Work:
+      //   it waits for this commit; a former member returning is an UPDATE of its own WorkCreator row (no
+      //   parent lock), locked here too. One committed before the lock is seen by the re-check below.
+      //   ponytail: a membership change that locks a credit and then inserts a Work child may deadlock with
+      //   this; Postgres aborts one side and the erasure job retries.
+      await p.$queryRaw`
+        SELECT w.id FROM "Work" w
+        JOIN "WorkCreator" wc ON wc."workId" = w.id
+        WHERE w.id IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid AND "retiredAt" IS NULL)
+        ORDER BY w.id, wc.id
+        FOR UPDATE`;
+      const orphaned = await p.workCreator.findMany({
+        where: { accountId, retiredAt: null, work: { creators: { none: { accountId: { not: accountId }, retiredAt: null, account: { deletedAt: null } } } } },
+        select: { workId: true },
+      });
+      await p.subscription.updateMany({
+        where: {
+          status: { in: LIVE },
+          OR: [{ supporterId: accountId }, { scope: 'profile', scopeId: accountId }, { scope: 'project', scopeId: { in: orphaned.map((w) => w.workId) } }],
+        },
+        // The durable mark: their provider cancels are queued from it after commit, and again on a retry.
+        data: { status: 'cancelled', cancelledAt: new Date(), cancelledByErasure: accountId },
+      });
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id.
@@ -277,14 +289,36 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // ConsentRecord intentionally untouched — RGPD legal proof
     });
 
+    // After commit, from the transaction's own decision (the mark): a failure here fails the job, whose
+    // retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
+    await this.queueCancels(accountId);
+
     // ponytail: AD-10 ActionLogService.record('account_erasure_completed') seam
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
+  }
+
+  /**
+   * One provider cancel per subscription this account's erasure stopped, now rather than at the period end
+   * (nobody is left to use the access, or to earn). Queued, never called inline: the job retries while the
+   * provider is down; keyed by the subscription, so queueing twice is a no-op.
+   */
+  private async queueCancels(accountId: string): Promise<void> {
+    const stopped = await this.prisma.subscription.findMany({
+      where: { cancelledByErasure: accountId, providerRef: { not: null } },
+      select: { id: true, providerRef: true },
+    });
+    for (const sub of stopped) {
+      await this.queues.enqueue<SubscriptionCancelJob>('account-erasure', SUBSCRIPTION_CANCEL_JOB, { providerRef: sub.providerRef! }, { idempotencyKey: `erasure-cancel-${sub.id}`, ...RETRY });
+    }
   }
 
   /**
    * An erased account's open checkout, closed. Paid meanwhile (the provider answers 409): a donation is a
    * one-off, done; a subscription is cancelled like the others once its payment activated it (until the
    * webhook lands, the job fails and retries).
+   * The money taken in that window stays here (ruling, MR-5 fix round 2): MR-7 refunds in full and
+   * automatically any first payment that activated a subscription for an erased account, page or work.
+   * Not built here.
    */
   private async expireCheckout({ sessionId, subscriptionId }: CheckoutExpireJob): Promise<void> {
     try {
@@ -294,12 +328,15 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       if (!(e instanceof ConflictException)) throw e; // the provider is down: retry
     }
     if (!subscriptionId) return;
-    const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { status: true, providerRef: true } });
+    const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { status: true, providerRef: true, supporterId: true } });
     if (!sub || !LIVE.includes(sub.status)) {
       if (sub?.status === 'pending') throw new Error(`checkout ${sessionId} paid, subscription ${subscriptionId} not active yet`);
       return;
     }
     if (sub.providerRef) await this.provider.cancelSubscription(sub.providerRef, { atPeriodEnd: false });
-    await this.prisma.subscription.updateMany({ where: { id: subscriptionId, status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: new Date() } });
+    await this.prisma.subscription.updateMany({
+      where: { id: subscriptionId, status: { in: LIVE } },
+      data: { status: 'cancelled', cancelledAt: new Date(), cancelledByErasure: sub.supporterId },
+    });
   }
 }
