@@ -15,7 +15,7 @@ import { PrismaClient } from '@prisma/client';
 import { PAYOUT_MIN_CENTS, payoutBreakdown } from '@encre-et-plume/shared';
 import { createPaymentProvider, PayoutRejectedError } from './payment-provider';
 import { PayoutsService } from './payouts.service';
-import { MONEY_REDRIVE_JOB, PAYOUT_JOB, runScheduledPayouts, unpaidShares } from './payouts';
+import { MONEY_REDRIVE_JOB, PAYOUT_JOB, redriveMoney, runScheduledPayouts, unpaidShares } from './payouts';
 import { PayoutsProcessor } from '../queue/processors/payouts.processor';
 
 process.env['DATABASE_URL'] = (
@@ -263,31 +263,61 @@ describe('MR-6 the automatic payout (the 1st of each month)', () => {
   });
 });
 
-describe('carry: dead-letter re-drive, with a FRESH job id', () => {
-  it('re-queues payment events left unapplied and payouts left in flight for 10 minutes; recent or applied ones are left alone', async () => {
+describe('carry: dead-letter re-drive, with a FRESH job id, bounded (fix round 1)', () => {
+  const MIN = 60_000;
+  const ago = (ms: number) => new Date(Date.now() - ms);
+  const only = (c: unknown[][], queueName: string) => c.filter((x) => x[0] === queueName);
+
+  it('re-queues unapplied events and in-flight payouts with a fresh key per re-drive, counted on the row; recent, applied or 7-day-old ones are left alone', async () => {
     if (!dbAvailable) return;
-    const old = new Date(Date.now() - 15 * 60_000);
     await prisma.paymentEvent.createMany({
       data: [
-        { eventId: `evt_mr6_${tag}_stuck`, type: 'invoice.paid', payload: {}, receivedAt: old },
-        { eventId: `evt_mr6_${tag}_done`, type: 'invoice.paid', payload: {}, receivedAt: old, processedAt: old },
+        { eventId: `evt_mr6_${tag}_stuck`, type: 'invoice.paid', payload: {}, receivedAt: ago(15 * MIN) },
+        { eventId: `evt_mr6_${tag}_done`, type: 'invoice.paid', payload: {}, receivedAt: ago(15 * MIN), processedAt: ago(14 * MIN) },
         { eventId: `evt_mr6_${tag}_fresh`, type: 'invoice.paid', payload: {} },
+        { eventId: `evt_mr6_${tag}_ancient`, type: 'invoice.paid', payload: {}, receivedAt: ago(8 * 24 * 60 * MIN) }, // a human's now
       ],
     });
-    // A payout whose job was lost (or dead-lettered): still in flight 15 minutes later.
-    const inFlight = await prisma.payout.create({
-      data: { creatorId: ids.C, periodStart: old, periodEnd: old, ...payoutBreakdown(1000), requestedAt: old },
-    });
+    // A payout whose job was lost: in flight 80 minutes later (past its own 8 attempts' backoff). And one 15 minutes
+    // old: its first job may still be backing off, never doubled.
+    const lost = await prisma.payout.create({ data: { creatorId: ids.C, periodStart: ago(80 * MIN), periodEnd: ago(80 * MIN), ...payoutBreakdown(1000), requestedAt: ago(80 * MIN) } });
+    const mine = { events: [`evt_mr6_${tag}_stuck`, `evt_mr6_${tag}_done`, `evt_mr6_${tag}_fresh`, `evt_mr6_${tag}_ancient`] };
 
     await worker().process({}, job(MONEY_REDRIVE_JOB));
-    const calls = queue.enqueue.mock.calls;
-    const events = calls.filter((c) => c[0] === 'stripe-events').map((c) => [c[2].eventId, c[3].idempotencyKey]);
-    expect(events).toContainEqual([`evt_mr6_${tag}_stuck`, expect.stringMatching(new RegExp(`^evt_mr6_${tag}_stuck-redrive-\\d+$`))]);
-    expect(events.map((e) => e[0])).not.toContain(`evt_mr6_${tag}_done`);
-    expect(events.map((e) => e[0])).not.toContain(`evt_mr6_${tag}_fresh`);
-    const payouts = calls.filter((c) => c[0] === 'payouts').map((c) => [c[2].payoutId, c[3].idempotencyKey]);
-    expect(payouts).toContainEqual([inFlight.id, expect.stringMatching(new RegExp(`^payout-${inFlight.id}-\\d+$`))]);
-    await prisma.payout.delete({ where: { id: inFlight.id } });
+    const events = only(queue.enqueue.mock.calls, 'stripe-events').map((c) => [(c[2] as { eventId: string }).eventId, (c[3] as { idempotencyKey: string }).idempotencyKey]);
+    expect(events.filter(([id]) => mine.events.includes(id as string))).toEqual([[`evt_mr6_${tag}_stuck`, `evt_mr6_${tag}_stuck-redrive-1`]]);
+    expect(await prisma.paymentEvent.findUniqueOrThrow({ where: { eventId: `evt_mr6_${tag}_stuck` } })).toMatchObject({ redriveCount: 1, redrivenAt: expect.any(Date) });
+    expect(only(queue.enqueue.mock.calls, 'payouts').map((c) => (c[3] as { idempotencyKey: string }).idempotencyKey)).toContain(`payout-${lost.id}-redrive-1`);
+
+    // Straight away again: everything just re-driven is within its wait, nothing doubles.
+    queue.enqueue.mockClear();
+    await worker().process({}, job(MONEY_REDRIVE_JOB));
+    expect(only(queue.enqueue.mock.calls, 'stripe-events').filter((c) => mine.events.includes((c[2] as { eventId: string }).eventId))).toEqual([]);
+    expect(only(queue.enqueue.mock.calls, 'payouts').filter((c) => (c[2] as { payoutId: string }).payoutId === lost.id)).toEqual([]);
+    await prisma.payout.delete({ where: { id: lost.id } });
+  });
+
+  it('a payout whose first job may still be backing off is not re-queued', async () => {
+    if (!dbAvailable) return;
+    const young = await prisma.payout.create({ data: { creatorId: ids.C, periodStart: ago(15 * MIN), periodEnd: ago(15 * MIN), ...payoutBreakdown(1000), requestedAt: ago(15 * MIN) } });
+    queue.enqueue.mockClear();
+    await worker().process({}, job(MONEY_REDRIVE_JOB));
+    expect(only(queue.enqueue.mock.calls, 'payouts').filter((c) => (c[2] as { payoutId: string }).payoutId === young.id)).toEqual([]);
+    await prisma.payout.delete({ where: { id: young.id } });
+  });
+
+  it('pages past the head: the least recently re-driven go first, so poison rows cannot starve newer ones', async () => {
+    if (!dbAvailable) return;
+    await prisma.paymentEvent.createMany({
+      data: [
+        { eventId: `evt_mr6_${tag}_poison`, type: 'invoice.paid', payload: {}, receivedAt: ago(3 * 24 * 60 * MIN), redriveCount: 40, redrivenAt: ago(11 * MIN) },
+        { eventId: `evt_mr6_${tag}_newer`, type: 'invoice.paid', payload: {}, receivedAt: ago(12 * MIN) },
+      ],
+    });
+    const fake = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    // A page of one, among this fixture's rows only (the dev database is shared).
+    await redriveMoney(prisma as never, fake as never, { take: 1, eventIds: [`evt_mr6_${tag}_poison`, `evt_mr6_${tag}_newer`] });
+    expect(fake.enqueue.mock.calls.map((c) => c[2])).toEqual([{ eventId: `evt_mr6_${tag}_newer` }]);
   });
 });
 

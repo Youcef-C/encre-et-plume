@@ -7,16 +7,11 @@ import { RedisService } from '../../redis/redis.service';
 import { QueueService } from '../queue.service';
 import { MetricsService } from '../../observability/metrics.service';
 import { PAYMENT_PROVIDER, PayoutRejectedError, type PaymentProvider } from '../../payments/payment-provider';
-import { SWEEP_PAGE } from '../../maintenance/sweep';
-import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, enqueuePayout, failPayout, runScheduledPayouts } from '../../payments/payouts';
+import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, failPayout, redriveMoney, runScheduledPayouts } from '../../payments/payouts';
 import { reconcile } from '../../payments/reconciliation';
 
 /** One payout's provider calls (list + create transfer: 2 x 2 attempts x 15 s) and the database, with room. */
 const PAYOUT_MUTEX_S = 120;
-/** A payment event unapplied, or a payout still in flight, this long after it came in is re-driven. */
-const REDRIVE_AFTER_MS = 10 * 60_000;
-/** One re-drive per item per hour: within the hour the fresh job id is the same (a re-queue is a no-op). */
-const REDRIVE_BUCKET_MS = 60 * 60_000;
 
 /**
  * MR-6: the `payouts` queue.
@@ -26,10 +21,7 @@ const REDRIVE_BUCKET_MS = 60 * 60_000;
  *   in the balance.
  * - `payout-run` (the 1st of each month): every verified method's unpaid shares earned before the month
  *   began, settled and queued like a withdrawal.
- * - `money-redrive` (every 10 minutes): BullMQ keeps a job that exhausted its retries under its id, so
- *   re-queueing the same key is a silent no-op; this re-queues the payment events still unapplied and the
- *   payouts still in flight with a FRESH id (key + hour). The money writes stay idempotent through the
- *   database (the event claim on processedAt; the payout's status guard and the provider's key).
+ * - `money-redrive` (every 10 minutes): payouts.ts redriveMoney (fresh keys, bounded, least recently re-driven first).
  * - `reconcile` (daily): the ledger against the provider's own record (payments/reconciliation.ts); it
  *   alerts, it never corrects money.
  */
@@ -88,17 +80,9 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
 
 
   private async redrive(): Promise<void> {
-    const before = new Date(Date.now() - REDRIVE_AFTER_MS);
-    const bucket = Math.floor(Date.now() / REDRIVE_BUCKET_MS);
-    const [events, payouts] = await Promise.all([
-      this.prisma.paymentEvent.findMany({ where: { processedAt: null, receivedAt: { lt: before } }, select: { eventId: true, type: true }, orderBy: { receivedAt: 'asc' }, take: SWEEP_PAGE }),
-      this.prisma.payout.findMany({ where: { status: 'processing', requestedAt: { lt: before } }, select: { id: true }, orderBy: { requestedAt: 'asc' }, take: SWEEP_PAGE }),
-    ]);
-    for (const e of events) {
-      await this.queues.enqueue('stripe-events', e.type, { eventId: e.eventId }, { idempotencyKey: `${e.eventId}-redrive-${bucket}`, attempts: 5, backoffMs: 2000 });
-    }
-    for (const p of payouts) await enqueuePayout(this.queues, p.id, bucket);
+    const { events, payouts } = await redriveMoney(this.prisma, this.queues);
     // Ids only (RGPD). Anything here means a job was lost or dead-lettered: worth a look.
-    if (events.length || payouts.length) this.logger.warn(`money-redrive: events=${events.length} payouts=${payouts.length}`);
+    if (events || payouts) this.logger.warn(`money-redrive: events=${events} payouts=${payouts}`);
   }
+
 }

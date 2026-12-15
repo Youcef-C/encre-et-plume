@@ -1922,8 +1922,10 @@ model PaymentEvent {
   payload     Json // the verified event as received
   receivedAt  DateTime  @default(now())
   processedAt DateTime? // null = stored + enqueued, not applied yet
+  redriveCount Int      @default(0) // MR-6: how many times the re-drive sweep queued it again (after 7 days, a human's)
+  redrivenAt   DateTime? // …and when last
 
-  // + partial index (migration SQL): receivedAt WHERE processedAt IS NULL, for the MR-6 re-drive sweep.
+  // + partial index (migration SQL): (redrivenAt NULLS FIRST, receivedAt) WHERE processedAt IS NULL, for the re-drive.
 }
 
 // CS-10 « Revenue is attributed when EARNED »: append-only versions of who shares a scope's revenue.
@@ -2015,11 +2017,14 @@ model Payout {
   providerRef     String?      @unique // the provider transfer
   requestedAt     DateTime     @default(now())
   paidAt          DateTime?
+  redriveCount    Int          @default(0) // the re-drive sweep's count (after 7 days, a human's)
+  redrivenAt      DateTime?
   items           PayoutItem[]
 
-  // + partial unique index (migration SQL): one payout in flight per creator.
+  // + partial unique index (migration SQL): one payout in flight per creator; + partial index for the re-drive.
   @@index([creatorId, requestedAt])
-  @@index([status, requestedAt]) // the re-drive sweep
+  @@index([status, requestedAt])
+  @@index([status, paidAt]) // the reconciliation's « paid yesterday »
 }
 
 model PayoutItem {

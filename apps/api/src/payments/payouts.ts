@@ -99,8 +99,79 @@ export async function failPayout(db: Pick<PrismaClient, '$transaction'>, payoutI
  * The transfer, queued. Keyed by the payout (re-queueing is a no-op); a re-drive passes a time bucket for a
  * FRESH key, because a job that exhausted its retries keeps its id in the failed set.
  */
-export function enqueuePayout(queue: Pick<QueueService, 'enqueue'>, payoutId: string, bucket?: number): Promise<void> {
-  return queue.enqueue('payouts', PAYOUT_JOB, { payoutId }, { idempotencyKey: bucket === undefined ? `payout-${payoutId}` : `payout-${payoutId}-${bucket}`, attempts: 8, backoffMs: 30_000 });
+export function enqueuePayout(queue: Pick<QueueService, 'enqueue'>, payoutId: string, redrive?: number): Promise<void> {
+  const idempotencyKey = redrive === undefined ? `payout-${payoutId}` : `payout-${payoutId}-redrive-${redrive}`;
+  return queue.enqueue('payouts', PAYOUT_JOB, { payoutId }, { idempotencyKey, ...PAYOUT_RETRY });
+}
+/** 8 attempts, 30 s doubling: a payout job's retries end within ~64 minutes. */
+const PAYOUT_RETRY = { attempts: 8, backoffMs: 30_000 };
+const MIN_MS = 60_000;
+/** An event's own retries (5 attempts from 2 s) end within a minute: re-driven after 10. */
+const EVENT_WAIT_MS = 10 * MIN_MS;
+/** A payout job may back off for ~64 minutes: never doubled before 70 (from its request or its last re-drive). */
+const PAYOUT_WAIT_MS = 70 * MIN_MS;
+/** Ruling (fix round 1): after 7 days the sweep stops; the reconciliation's alert hands it to a human. */
+const REDRIVE_MAX_AGE_MS = 7 * 24 * 60 * MIN_MS;
+
+/**
+ * The dead-letter re-drive (every 10 minutes). BullMQ keeps a job that exhausted its retries under its id, so
+ * re-queueing the same key is a silent no-op: payment events still unapplied and payouts still in flight are
+ * queued again under a FRESH key (`…-redrive-<n>`, n counted on the row, claimed by a guarded update so two
+ * sweeps never double one). Bounded: each waits out its own job's retries first, the least recently re-driven
+ * go first (poison rows cannot starve newer ones), and nothing older than 7 days. The money writes stay
+ * idempotent through the database (the event claim on processedAt; the payout's status guard, the provider key).
+ * `eventIds` / `payoutIds` narrow it (tests on the shared database).
+ */
+export async function redriveMoney(
+  prisma: Pick<PrismaClient, 'paymentEvent' | 'payout'>,
+  queue: Pick<QueueService, 'enqueue'>,
+  opts: { now?: Date; take?: number; eventIds?: string[]; payoutIds?: string[] } = {},
+): Promise<{ events: number; payouts: number }> {
+  const now = (opts.now ?? new Date()).getTime();
+  const take = opts.take ?? SWEEP_PAGE;
+  const waited = (ms: number) => [{ redrivenAt: null }, { redrivenAt: { lt: new Date(now - ms) } }];
+  const [events, payouts] = await Promise.all([
+    prisma.paymentEvent.findMany({
+      where: {
+        processedAt: null,
+        receivedAt: { lt: new Date(now - EVENT_WAIT_MS), gte: new Date(now - REDRIVE_MAX_AGE_MS) },
+        OR: waited(EVENT_WAIT_MS),
+        ...(opts.eventIds && { eventId: { in: opts.eventIds } }),
+      },
+      select: { eventId: true, type: true, redriveCount: true },
+      orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { receivedAt: 'asc' }],
+      take,
+    }),
+    prisma.payout.findMany({
+      where: {
+        status: 'processing',
+        requestedAt: { lt: new Date(now - PAYOUT_WAIT_MS), gte: new Date(now - REDRIVE_MAX_AGE_MS) },
+        OR: waited(PAYOUT_WAIT_MS),
+        ...(opts.payoutIds && { id: { in: opts.payoutIds } }),
+      },
+      select: { id: true, redriveCount: true },
+      orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { requestedAt: 'asc' }],
+      take,
+    }),
+  ]);
+  const at = new Date(now);
+  let e = 0;
+  for (const ev of events) {
+    const n = ev.redriveCount + 1;
+    const { count } = await prisma.paymentEvent.updateMany({ where: { eventId: ev.eventId, redriveCount: ev.redriveCount }, data: { redriveCount: n, redrivenAt: at } });
+    if (!count) continue; // another sweep took it
+    await queue.enqueue('stripe-events', ev.type, { eventId: ev.eventId }, { idempotencyKey: `${ev.eventId}-redrive-${n}`, attempts: 5, backoffMs: 2000 });
+    e++;
+  }
+  let p = 0;
+  for (const po of payouts) {
+    const n = po.redriveCount + 1;
+    const { count } = await prisma.payout.updateMany({ where: { id: po.id, redriveCount: po.redriveCount, status: 'processing' }, data: { redriveCount: n, redrivenAt: at } });
+    if (!count) continue;
+    await enqueuePayout(queue, po.id, n);
+    p++;
+  }
+  return { events: e, payouts: p };
 }
 
 /**
