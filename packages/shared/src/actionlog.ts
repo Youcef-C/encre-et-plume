@@ -134,6 +134,8 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
 };
 
 export const ACTION_LOG_PAGE_SIZE = 20;
+/** AD-11: a staff read of someone's conversations (`message_oversight_view`) is deleted after this many months (nightly). */
+export const MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS = 12;
 export const ACTION_LOG_MAX_LIMIT = 50;
 
 export interface UserActionLogItem {

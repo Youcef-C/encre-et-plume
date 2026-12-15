@@ -22,10 +22,10 @@ describe('OversightController (AD-11)', () => {
   });
 
   it('the viewer is the session; the query arrives as strings and is converted once', async () => {
-    await ctl.list({ accountId: 'staff-1' } as AuthRequest, { participantId: ID, type: 'group', page: '2', limit: '10' });
-    expect(svc.list).toHaveBeenCalledWith('staff-1', { participantId: ID, type: 'group', page: 2, limit: 10 });
-    await ctl.thread({ accountId: 'staff-1' } as AuthRequest, ID, { page: '3' });
-    expect(svc.thread).toHaveBeenCalledWith('staff-1', ID, { page: 3, limit: undefined });
+    await ctl.list({ accountId: 'staff-1' } as AuthRequest, { participantId: ID, type: 'group', page: '2', limit: '10', motive: 'securite' });
+    expect(svc.list).toHaveBeenCalledWith('staff-1', { participantId: ID, type: 'group', page: 2, limit: 10, motive: 'securite', reportId: undefined });
+    await ctl.thread({ accountId: 'staff-1' } as AuthRequest, ID, { page: '3', motive: 'signalement', reportId: ID });
+    expect(svc.thread).toHaveBeenCalledWith('staff-1', ID, { page: 3, limit: undefined, motive: 'signalement', reportId: ID });
   });
 
   it('validates the query: a uuid person, a known type, bounded page and limit', async () => {
@@ -40,5 +40,9 @@ describe('OversightController (AD-11)', () => {
     await expect(thread({ page: '9999999' })).rejects.toBeDefined();
     await expect(thread({ limit: '100' })).resolves.toBeDefined();
     await expect(thread({ limit: '101' })).rejects.toBeDefined();
+    // the purpose: a motive from the fixed list, a uuid report id
+    await expect(thread({ motive: 'obligation_legale', reportId: ID })).resolves.toBeDefined();
+    await expect(thread({ motive: 'curiosite' })).rejects.toBeDefined();
+    await expect(list({ participantId: ID, motive: 'signalement', reportId: 'r2' })).rejects.toBeDefined();
   });
 });

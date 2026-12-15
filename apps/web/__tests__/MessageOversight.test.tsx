@@ -28,7 +28,7 @@ const list = (items: OversightConversationItem[], over: Partial<OversightConvers
 const thread = (over: Partial<OversightThreadResponse> = {}): OversightThreadResponse => ({
   conversation: conv(),
   items: [
-    { id: 'm1', senderId: 'u9', senderName: 'Yuki Moreau', body: 'Tu as vu la planche ?', attachments: [], createdAt: '2026-12-14T09:00:00.000Z', editedAt: '2026-12-14T09:05:00.000Z' },
+    { id: 'm1', senderId: 'u9', senderName: 'Yuki Moreau', body: 'Tu as vu la planche ?', attachments: [], createdAt: '2026-12-14T09:00:00.000Z', editedAt: '2026-12-14T09:05:00.000Z', replyTo: null, share: null },
     {
       id: 'm2',
       senderId: 'u7',
@@ -40,7 +40,11 @@ const thread = (over: Partial<OversightThreadResponse> = {}): OversightThreadRes
       ],
       createdAt: '2026-12-14T10:00:00.000Z',
       editedAt: null,
+      replyTo: { id: 'm1', senderId: 'u9', senderName: 'Yuki Moreau', excerpt: 'Tu as vu la planche ?', deleted: false },
+      share: null,
     },
+    { id: 'm3', senderId: 'u9', senderName: 'Yuki Moreau', body: '', attachments: [], createdAt: '2026-12-14T10:05:00.000Z', editedAt: null, replyTo: null, share: { targetType: 'work', targetId: 'w1', title: 'Lames de Brume', url: '/oeuvre/lames-de-brume', imageUrl: null } },
+    { id: 'm4', senderId: 'u7', senderName: 'Léa Martin', body: '', attachments: [], createdAt: '2026-12-14T10:06:00.000Z', editedAt: null, replyTo: null, share: null },
   ],
   page: 1,
   pageSize: 50,
@@ -74,11 +78,12 @@ describe('Surveillance des messages (AD-11)', () => {
     api.getOversightConversations.mockResolvedValue(
       list([conv(), conv({ id: 'c-proj', type: 'group', name: null, project: { id: 'p1', title: 'Lames de Brume' }, messageCount: 1 })], { person: { id: 'u9', displayName: 'Yuki Moreau' } }),
     );
-    render(<PersonConversations id="u9" />);
+    render(<PersonConversations id="u9" motive="securite" />);
     expect(await screen.findByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeInTheDocument();
-    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1 });
+    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1, motive: 'securite' });
+    expect(screen.getByText('Motif : Sécurité des personnes')).toBeInTheDocument();
     const [dm, project] = within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('link');
-    expect(dm).toHaveAttribute('href', '/admin/messages/c-dm');
+    expect(dm).toHaveAttribute('href', '/admin/messages/c-dm?motif=securite'); // the purpose travels with the read
     expect(dm).toHaveTextContent('Yuki Moreau, Léa Martin');
     expect(dm).toHaveTextContent('Privé');
     expect(dm).toHaveTextContent('12 messages');
@@ -91,21 +96,45 @@ describe('Surveillance des messages (AD-11)', () => {
 
   it('empty, unknown person and loading states', async () => {
     api.getOversightConversations.mockResolvedValueOnce(list([], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
-    const { unmount } = render(<PersonConversations id="u9" />);
+    const { unmount } = render(<PersonConversations id="u9" motive="securite" />);
     expect(screen.getByRole('status', { name: 'Chargement des conversations' })).toBeInTheDocument();
     expect(await screen.findByText('Aucune conversation.')).toBeInTheDocument();
     unmount();
 
     api.getOversightConversations.mockRejectedValueOnce({ statusCode: 404, message: 'Compte introuvable.' });
-    render(<PersonConversations id="u404" />);
+    render(<PersonConversations id="u404" motive="securite" />);
     expect(await screen.findByText("Ce compte n'existe pas ou a été supprimé.")).toBeInTheDocument();
+  });
+
+  it('purpose (RGPD art. 5.2): without a motive, staff pick one from the fixed list before anything is read', async () => {
+    const user = userEvent.setup();
+    api.getOversightConversations.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
+    render(<PersonConversations id="u9" />);
+    expect(api.getOversightConversations).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('combobox', { name: 'Motif de la consultation' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Choisir un motif', 'Signalement', 'Sécurité des personnes', 'Obligation légale']);
+    await user.click(screen.getByRole('option', { name: 'Obligation légale' }));
+    expect(await screen.findByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeInTheDocument();
+    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1, motive: 'obligation_legale' });
+  });
+
+  it('entered from a report: the report id goes with every read and every link', async () => {
+    api.getOversightConversations.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
+    render(<PersonConversations id="u9" motive="signalement" reportId="r2" />);
+    expect(await screen.findByRole('link', { name: /Yuki Moreau, Léa Martin/ })).toHaveAttribute('href', '/admin/messages/c-dm?motif=signalement&signalement=r2');
+    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1, motive: 'signalement', reportId: 'r2' });
+
+    api.getOversightThread.mockResolvedValue(thread());
+    render(<OversightThread id="c-dm" motive="signalement" reportId="r2" />);
+    expect(await screen.findByRole('log', { name: 'Messages de la conversation' })).toBeInTheDocument();
+    expect(api.getOversightThread).toHaveBeenCalledWith('c-dm', 1, { motive: 'signalement', reportId: 'r2' });
   });
 
   it('a thread is read-only: the banner, a log region in order (sender, time, body, attachments inline), no composer', async () => {
     api.getOversightThread.mockResolvedValue(thread());
-    render(<OversightThread id="c-dm" />);
+    render(<OversightThread id="c-dm" motive="securite" />);
     expect(await screen.findByRole('heading', { name: 'Yuki Moreau, Léa Martin' })).toBeInTheDocument();
-    expect(api.getOversightThread).toHaveBeenCalledWith('c-dm', 1);
+    expect(api.getOversightThread).toHaveBeenCalledWith('c-dm', 1, { motive: 'securite' });
     const banner = screen.getByRole('note');
     expect(banner).toHaveTextContent('Lecture seule accès modération');
     expect(banner).not.toHaveTextContent('·');
@@ -118,6 +147,10 @@ describe('Surveillance des messages (AD-11)', () => {
     expect(within(items[0]).getByText(/14 décembre 2026/).closest('time')).toHaveAttribute('dateTime', '2026-12-14T09:00:00.000Z');
     expect(within(items[1]).getByRole('img', { name: 'planche.png' })).toHaveAttribute('src', 'https://signed/planche.png');
     expect(within(items[1]).getByRole('link', { name: 'script.pdf' })).toHaveAttribute('href', 'https://signed/script.pdf');
+    // MC-15 reply quote; PUB-5 share card; a share whose target is gone is said so, never an empty line
+    expect(items[1]).toHaveTextContent('Tu as vu la planche ?');
+    expect(within(items[2]).getByRole('link', { name: /Lames de Brume/ })).toHaveAttribute('href', '/oeuvre/lames-de-brume');
+    expect(items[3]).toHaveTextContent("Partage d'un contenu qui n'est plus disponible.");
 
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Envoyer/ })).not.toBeInTheDocument();
@@ -126,16 +159,27 @@ describe('Surveillance des messages (AD-11)', () => {
   it('pages through the history from the most recent slice; an empty thread says so', async () => {
     const user = userEvent.setup();
     api.getOversightThread.mockResolvedValueOnce(thread({ total: 120 })).mockResolvedValueOnce(thread({ total: 120, page: 2 }));
-    render(<OversightThread id="c-dm" />);
+    render(<OversightThread id="c-dm" motive="securite" />);
     const pages = await screen.findByRole('navigation', { name: 'Pages de la conversation' });
     expect(pages).toHaveTextContent('Page 1 sur 3');
     expect(within(pages).getByRole('button', { name: 'Messages plus récents' })).toBeDisabled();
     await user.click(within(pages).getByRole('button', { name: 'Messages plus anciens' }));
-    expect(api.getOversightThread).toHaveBeenLastCalledWith('c-dm', 2);
+    expect(api.getOversightThread).toHaveBeenLastCalledWith('c-dm', 2, { motive: 'securite' });
 
     api.getOversightThread.mockResolvedValue(thread({ conversation: SALON, items: [], total: 0 }));
-    render(<OversightThread id="c-salon" />);
+    render(<OversightThread id="c-salon" motive="securite" />);
     expect(await screen.findByText('Aucun message.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Le Comptoir' })).toBeInTheDocument();
+  });
+
+  it('a thread without a motive asks for one first; a malformed id (400) is not found, not a retry', async () => {
+    const user = userEvent.setup();
+    api.getOversightThread.mockRejectedValue({ statusCode: 400, message: 'Validation failed (uuid is expected)' });
+    render(<OversightThread id="pas-un-uuid" />);
+    expect(api.getOversightThread).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('combobox', { name: 'Motif de la consultation' }));
+    await user.click(screen.getByRole('option', { name: 'Signalement' }));
+    expect(await screen.findByText("Cette conversation n'existe pas.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument();
   });
 });

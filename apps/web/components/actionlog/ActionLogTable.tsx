@@ -15,6 +15,7 @@ import {
   EDITOR_VERIFICATION_STATUS_LABEL,
   SANCTION_LEVEL_LABEL,
   SUPPORT_STATUS_LABELS,
+  OVERSIGHT_MOTIVE_LABEL,
   type ActionLogPage,
   type ActionLogQuery,
   type ActionType,
@@ -55,8 +56,10 @@ export function actionDetail(i: UserActionLogItem): string | null {
       return m['kind'] === 'status'
         ? `Statut : ${label(SUPPORT_STATUS_LABELS, m['from']) ?? ''} → ${label(SUPPORT_STATUS_LABELS, m['to']) ?? ''}`
         : label(ACTION_DETAIL_LABEL.support_ticket_action ?? {}, m['kind']);
-    case 'message_oversight_view':
-      return label(ACTION_DETAIL_LABEL.message_oversight_view ?? {}, i.targetType === 'account' ? 'list' : m['type']);
+    case 'message_oversight_view': {
+      const motive = label(OVERSIGHT_MOTIVE_LABEL, m['motive']);
+      return [label(ACTION_DETAIL_LABEL.message_oversight_view ?? {}, i.targetType === 'account' ? 'list' : m['type']), motive && `motif : ${motive}`].filter(Boolean).join(', ') || null;
+    }
     default:
       return null;
   }

@@ -247,6 +247,18 @@ describe('MaintenanceProcessor (F-25)', () => {
   });
   // ── AD-10 · action log: ip and browser kept 12 months (GDPR 5(1)(e)), the row itself kept ──
 
+  it('AD-11 · deletes the staff message-oversight reads past their retention, those rows only (the rest of the log stays)', async () => {
+    prisma.userActionLog.findMany.mockImplementation(async ({ where }: { where: { action?: string } }) => (where.action === 'message_oversight_view' && !prisma.userActionLog.deleteMany.mock.calls.length ? rows(2) : []));
+    prisma.userActionLog.deleteMany.mockResolvedValue({ count: 2 });
+    await processor.process({}, {} as Job);
+    const call = prisma.userActionLog.findMany.mock.calls.map((c: [{ where: { action?: string; createdAt: { lt: Date } } }]) => c[0]).find((a: { where: { action?: string } }) => a.where.action === 'message_oversight_view');
+    const age = Date.now() - call.where.createdAt.lt.getTime();
+    expect(age).toBeGreaterThanOrEqual(365 * DAY - 2 * DAY); // MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS = 12
+    expect(age).toBeLessThanOrEqual(366 * DAY + 5000);
+    expect(prisma.userActionLog.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prisma.userActionLog.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['id-0', 'id-1'] }, action: 'message_oversight_view' } });
+  });
+
   it('AD-10 · nulls the ip and user agent of action-log rows older than 12 months, never deletes the rows', async () => {
     prisma.userActionLog.findMany.mockResolvedValueOnce(rows(2));
     prisma.userActionLog.updateMany.mockResolvedValueOnce({ count: 2 });

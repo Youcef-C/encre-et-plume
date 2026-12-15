@@ -8,14 +8,21 @@ import {
   type OversightConversationItem,
   type OversightConversationsResponse,
   type OversightMessageItem,
+  type OversightMotive,
   type OversightThreadResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActionLogService, type ActionLogEntry } from '../action-log/action-log.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { SIGNED_URL_TTL } from '../media/media.service';
+import { loadMessageExtras } from './message-extras';
+import { loadShareCards } from '../share/share.service';
 
-interface ListQuery {
+interface Purpose {
+  motive?: OversightMotive;
+  reportId?: string;
+}
+interface ListQuery extends Purpose {
   participantId?: string;
   type?: ConversationType;
   page?: number;
@@ -42,7 +49,8 @@ type ConversationRow = Prisma.ConversationGetPayload<{ select: typeof CONVERSATI
  * AD-11. Staff read access to any conversation (DM, group or CS-8 project chat, the MC-11 salon), reusing the
  * MC-9 storage. Reached by person (or for the public salon): there is no browse-all list of private conversations.
  * Every read of private data (a person's conversation list, a thread) is written to the AD-10 action log BEFORE
- * anything is served, fail-closed: no log row, no read. The log holds ids and the type, never message content.
+ * anything is served, fail-closed: no log row, no read. The log holds ids, the type and the purpose (a motive from a
+ * fixed list, the report id when entered from one: RGPD art. 5.2), never message content.
  */
 @Injectable()
 export class OversightService {
@@ -56,11 +64,12 @@ export class OversightService {
     if (!q.participantId && q.type !== 'salon') throw new BadRequestException('Choisissez une personne.');
     let person: OversightConversationsResponse['person'] = null;
     if (q.participantId) {
+      const purpose = await this.purpose(q);
       const p = await this.prisma.account.findUnique({ where: { id: q.participantId }, select: { id: true, displayName: true, deletedAt: true } });
       if (!p || p.deletedAt) throw new NotFoundException('Compte introuvable.');
       person = { id: p.id, displayName: p.displayName };
       // Who someone talks to is personal data too: listing it is logged like a thread read.
-      await this.logged({ actorId: staffId, action: 'message_oversight_view', targetType: 'account', targetId: p.id });
+      await this.logged({ actorId: staffId, action: 'message_oversight_view', targetType: 'account', targetId: p.id, metadata: purpose });
     }
     const page = q.page ?? 1;
     const pageSize = q.limit ?? OVERSIGHT_CONVERSATIONS_PAGE_SIZE;
@@ -75,7 +84,8 @@ export class OversightService {
     return { items: await this.items(rows), page, pageSize, total, person };
   }
 
-  async thread(staffId: string, id: string, q: { page?: number; limit?: number }): Promise<OversightThreadResponse> {
+  async thread(staffId: string, id: string, q: Purpose & { page?: number; limit?: number }): Promise<OversightThreadResponse> {
+    const purpose = await this.purpose(q);
     const conv = await this.prisma.conversation.findUnique({ where: { id }, select: CONVERSATION_SELECT });
     if (!conv) throw new NotFoundException('Conversation introuvable.');
     await this.logged({
@@ -83,7 +93,7 @@ export class OversightService {
       action: 'message_oversight_view',
       targetType: 'conversation',
       targetId: id,
-      metadata: conv.type === 'salon' ? { type: conv.type } : { type: conv.type, participantIds: conv.participants.map((p) => p.accountId) },
+      metadata: { type: conv.type, ...(conv.type === 'salon' ? {} : { participantIds: conv.participants.map((p) => p.accountId) }), ...purpose },
     });
     const page = q.page ?? 1;
     const pageSize = q.limit ?? OVERSIGHT_MESSAGES_PAGE_SIZE;
@@ -93,9 +103,26 @@ export class OversightService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * pageSize,
       take: pageSize,
-      select: { id: true, senderId: true, body: true, attachments: true, attachmentIds: true, createdAt: true, editedAt: true, sender: { select: { displayName: true } } },
+      select: {
+        id: true,
+        senderId: true,
+        body: true,
+        attachments: true,
+        attachmentIds: true,
+        createdAt: true,
+        editedAt: true,
+        replyToId: true,
+        replyToDeleted: true,
+        shareRef: true,
+        sender: { select: { displayName: true } },
+      },
     });
-    const urls = await this.attachmentUrls(rows.flatMap((m) => m.attachmentIds));
+    // The MC-15 quotes and PUB-5 share cards of the whole page, through the loaders every message surface uses.
+    const [urls, extras, shares] = await Promise.all([
+      this.attachmentUrls(rows.flatMap((m) => m.attachmentIds)),
+      loadMessageExtras(this.prisma, rows, staffId),
+      loadShareCards(this.prisma, rows),
+    ]);
     const [conversation] = await this.items([conv]);
     const items = rows.toReversed().map(
       (m): OversightMessageItem => ({
@@ -106,9 +133,20 @@ export class OversightService {
         attachments: (Array.isArray(m.attachments) ? (m.attachments as unknown as MessageAttachment[]) : []).map((a) => ({ ...a, url: urls.get(a.mediaId) ?? null })),
         createdAt: m.createdAt.toISOString(),
         editedAt: m.editedAt?.toISOString() ?? null,
+        replyTo: extras.get(m.id)?.replyTo ?? null,
+        share: shares.get(m.id) ?? null,
       }),
     );
     return { conversation, items, page, pageSize, total: conv._count.messages };
+  }
+
+  /** Every logged read states why (RGPD art. 5.2): a motive from the fixed list; a report id only with « signalement », and a real one. */
+  private async purpose(q: Purpose): Promise<{ motive: OversightMotive; reportId?: string }> {
+    if (!q.motive) throw new BadRequestException('Indiquez le motif de la consultation.');
+    if (!q.reportId) return { motive: q.motive };
+    if (q.motive !== 'signalement') throw new BadRequestException('Un signalement va avec le motif « Signalement ».');
+    if (!(await this.prisma.report.findUnique({ where: { id: q.reportId }, select: { id: true } }))) throw new BadRequestException('Signalement introuvable.');
+    return { motive: q.motive, reportId: q.reportId };
   }
 
   /** Fail-closed: the 503 never carries the driver's message (it can quote the row). */

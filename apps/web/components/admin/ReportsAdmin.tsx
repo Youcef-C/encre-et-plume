@@ -288,8 +288,8 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                   )}
                   {report.targetOwnerName ? <span style={{ color: 'var(--muted)' }}>{`, de ${report.targetOwnerName}`}</span> : null}
                   {report.targetType === 'profile' && (
-                    // AD-11: the reported person's conversations (read-only, every read logged).
-                    <Link href={`/admin/messages/personne/${report.targetId}`} style={{ display: 'flex', alignItems: 'center', minHeight: 44 }}>
+                    // AD-11: the reported person's conversations (read-only, every read logged with this report as its purpose).
+                    <Link href={`/admin/messages/personne/${report.targetId}?motif=signalement&signalement=${report.id}`} style={{ display: 'flex', alignItems: 'center', minHeight: 44 }}>
                       Lire ses conversations
                     </Link>
                   )}

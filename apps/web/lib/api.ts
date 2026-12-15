@@ -287,11 +287,11 @@ export const getActionLogPeople = (search: string): Promise<ActionLogPeopleRespo
   request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
 
 // AD-11 « Surveillance des messages » (admin + maintainer; the API logs every read before serving it).
-import type { ConversationType, OversightConversationsResponse, OversightThreadResponse } from '@encre-et-plume/shared';
-export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number }): Promise<OversightConversationsResponse> =>
+import type { ConversationType, OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
+export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number } & Partial<OversightPurpose>): Promise<OversightConversationsResponse> =>
   request<OversightConversationsResponse>(`/admin/conversations${queryOf(q)}`);
-export const getOversightThread = (id: string, page: number): Promise<OversightThreadResponse> =>
-  request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages?page=${page}`);
+export const getOversightThread = (id: string, page: number, purpose: OversightPurpose): Promise<OversightThreadResponse> =>
+  request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages${queryOf({ page, ...purpose })}`);
 
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {

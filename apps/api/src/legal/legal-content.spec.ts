@@ -59,6 +59,10 @@ describe('legal-content (seed source loader)', () => {
       expect(text).toContain('uniquement pour traiter un signalement ou une question de sécurité des personnes ou d&#39;obligation légale');
       expect(text).toMatch(/[Cc]haque consultation est journalisée/);
     }
+    // The salon is not private: every signed-in member sees it.
+    expect(byKind['cgu']!.content).toContain('le salon communautaire est visible de tous les membres connectés');
+    // Retention of the access journal: 12 months (MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS), counsel to confirm.
+    expect(byKind['privacy']!.content).toContain('journal des consultations : 12 mois');
   });
 
   it('stamps every document with the same published version', () => {

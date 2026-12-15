@@ -3,14 +3,25 @@
 // AD-11 « Surveillance des messages » (admin + maintainer; the API re-checks the role from the DB and logs every
 // read before serving it). Not drawn in the redesign: the console's flat card + list idiom (AD-10's picker).
 // Reached by person (the name search, the AD-6 user row, a profile report) or for the public salon; never a
-// browse-all list of private conversations. Read-only: no composer anywhere.
+// browse-all list of private conversations. Read-only: no composer anywhere. Every read states its purpose (RGPD
+// art. 5.2): a motive from a fixed list, plus the report id when entered from one; both travel in the URL.
 import { useState } from 'react';
 import Link from 'next/link';
-import { OVERSIGHT_TYPE_LABEL, type OversightConversationItem } from '@encre-et-plume/shared';
+import {
+  OVERSIGHT_MOTIVES,
+  OVERSIGHT_MOTIVE_LABEL,
+  OVERSIGHT_TYPE_LABEL,
+  type OversightConversationItem,
+  type OversightMotive,
+  type OversightPurpose,
+} from '@encre-et-plume/shared';
 import { getOversightConversations, getOversightThread } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { fmtDateTime } from '../../lib/sanctions';
 import Parts from '../Parts';
+import OnBrandSelect from '../form/OnBrandSelect';
+import MessageQuote from '../messaging/MessageQuote';
+import ShareCardLink from '../messaging/ShareCardLink';
 import { PersonSearch } from './ActionLogAdmin';
 
 const heading = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', margin: '22px 0 8px' } as const;
@@ -24,7 +35,33 @@ const plural = (n: number, one: string, many: string) => (
 
 /** The group's or salon's name, else who is in it. */
 const titleOf = (c: OversightConversationItem) => c.name || c.participants.map((p) => p.displayName).join(', ') || OVERSIGHT_TYPE_LABEL[c.type];
-const notFound = (e: unknown) => (e as { statusCode?: number } | null)?.statusCode === 404;
+// A malformed id is a 400: it is not found either, and retrying cannot change that.
+const notFound = (e: unknown) => [400, 404].includes((e as { statusCode?: number } | null)?.statusCode ?? 0);
+
+/** `?motif=…&signalement=…`: the purpose a link carries to the next read. */
+const purposeQs = (p: OversightPurpose) => `?${new URLSearchParams({ motif: p.motive, ...(p.reportId ? { signalement: p.reportId } : {}) })}`;
+/** A motive read from the URL, if it is one of the list. */
+export const asMotive = (v: unknown): OversightMotive | undefined => (OVERSIGHT_MOTIVES.includes(v as OversightMotive) ? (v as OversightMotive) : undefined);
+
+function MotiveGate({ onChoose }: { onChoose: (m: OversightMotive) => void }) {
+  return (
+    <div className="ep-card" style={{ padding: 17, maxWidth: 560 }}>
+      <p style={{ fontWeight: 700, margin: '0 0 4px' }}>Motif de la consultation</p>
+      <p style={{ ...muted, fontSize: 13, marginBottom: 12 }}>
+        Une conversation n&apos;est lue que pour traiter un signalement, une question de sécurité des personnes ou une obligation légale. Le motif est enregistré avec chaque consultation.
+      </p>
+      <OnBrandSelect aria-label="Motif de la consultation" value="" onChange={(e) => asMotive(e.target.value) && onChoose(e.target.value as OversightMotive)} style={{ minHeight: 44, minWidth: 260 }}>
+        <option value="">Choisir un motif</option>
+        {OVERSIGHT_MOTIVES.map((m) => (
+          <option key={m} value={m}>
+            {OVERSIGHT_MOTIVE_LABEL[m]}
+          </option>
+        ))}
+      </OnBrandSelect>
+    </div>
+  );
+}
+
 
 function Skeleton({ label }: { label: string }) {
   return (
@@ -47,10 +84,10 @@ function Failed({ text, retry }: { text: string; retry: () => void }) {
   );
 }
 
-function ConversationRow({ c }: { c: OversightConversationItem }) {
+function ConversationRow({ c, query = '' }: { c: OversightConversationItem; query?: string }) {
   return (
     <li style={{ borderBottom: '1px solid var(--line)' }}>
-      <Link href={`/admin/messages/${c.id}`} style={{ display: 'grid', gap: 3, minHeight: 44, padding: '10px 14px', color: 'inherit', textDecoration: 'none', overflowWrap: 'anywhere' }}>
+      <Link href={`/admin/messages/${c.id}${query}`} style={{ display: 'grid', gap: 3, minHeight: 44, padding: '10px 14px', color: 'inherit', textDecoration: 'none', overflowWrap: 'anywhere' }}>
         <Parts items={[titleOf(c), OVERSIGHT_TYPE_LABEL[c.type], c.project ? `Projet : ${c.project.title}` : null]} />
         <span style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 14px', fontSize: 12 }}>
           <Parts peers items={[plural(c.messageCount, 'message', 'messages'), plural(c.participantCount, 'membre', 'membres')]} />
@@ -95,9 +132,22 @@ export function MessageOversight() {
 }
 
 /** /admin/messages/personne/[id]: every conversation the person takes part in, newest activity first. */
-export function PersonConversations({ id }: { id: string }) {
+export function PersonConversations({ id, motive, reportId }: { id: string; motive?: OversightMotive; reportId?: string }) {
+  const [chosen, setChosen] = useState(motive);
+  if (chosen) return <PersonConversationList id={id} purpose={{ motive: chosen, ...(reportId ? { reportId } : {}) }} />;
+  return (
+    <section aria-labelledby="oversight-title">
+      <h2 id="oversight-title" className="ep-page-title" style={{ fontSize: 28, marginBottom: 14 }}>
+        Conversations
+      </h2>
+      <MotiveGate onChoose={setChosen} />
+    </section>
+  );
+}
+
+function PersonConversationList({ id, purpose }: { id: string; purpose: OversightPurpose }) {
   const [page, setPage] = useState(1);
-  const { state, data, error, retry } = useFetchState(() => getOversightConversations({ participantId: id, page }), [id, page]);
+  const { state, data, error, retry } = useFetchState(() => getOversightConversations({ participantId: id, page, ...purpose }), [id, page]);
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   return (
     <section aria-labelledby="oversight-title">
@@ -109,6 +159,7 @@ export function PersonConversations({ id }: { id: string }) {
           Changer de personne
         </Link>
       </div>
+      <p style={{ ...muted, fontSize: 13, marginBottom: 12 }}>{`Motif : ${OVERSIGHT_MOTIVE_LABEL[purpose.motive]}`}</p>
       {state === 'error' && notFound(error) ? (
         <div className="ep-card" role="alert" style={{ padding: 17 }}>
           <p style={{ fontWeight: 700, margin: 0 }}>Ce compte n&apos;existe pas ou a été supprimé.</p>
@@ -124,7 +175,7 @@ export function PersonConversations({ id }: { id: string }) {
       ) : (
         <ul className="ep-card" aria-label="Conversations" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {data.items.map((c) => (
-            <ConversationRow key={c.id} c={c} />
+            <ConversationRow key={c.id} c={c} query={purposeQs(purpose)} />
           ))}
         </ul>
       )}
@@ -146,9 +197,25 @@ export function PersonConversations({ id }: { id: string }) {
 }
 
 /** /admin/messages/[id]: the read-only thread. Page 1 is the most recent slice, each page oldest first. */
-export function OversightThread({ id }: { id: string }) {
+export function OversightThread({ id, motive, reportId }: { id: string; motive?: OversightMotive; reportId?: string }) {
+  const [chosen, setChosen] = useState(motive);
+  if (chosen) return <ThreadView id={id} purpose={{ motive: chosen, ...(reportId ? { reportId } : {}) }} />;
+  return (
+    <section aria-labelledby="oversight-title">
+      <Link href="/admin/messages" style={backLink}>
+        Surveillance des messages
+      </Link>
+      <h2 id="oversight-title" className="ep-page-title" style={{ fontSize: 28, margin: '4px 0 14px' }}>
+        Conversation
+      </h2>
+      <MotiveGate onChoose={setChosen} />
+    </section>
+  );
+}
+
+function ThreadView({ id, purpose }: { id: string; purpose: OversightPurpose }) {
   const [page, setPage] = useState(1);
-  const { state, data, error, retry } = useFetchState(() => getOversightThread(id, page), [id, page]);
+  const { state, data, error, retry } = useFetchState(() => getOversightThread(id, page, purpose), [id, page]);
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const c = data?.conversation;
   return (
@@ -167,7 +234,9 @@ export function OversightThread({ id }: { id: string }) {
       )}
       <p role="note" className="ep-card" style={{ margin: '0 0 14px', padding: '10px 14px', border: '1px solid var(--ink)', fontSize: 13 }}>
         <Parts items={['Lecture seule', 'accès modération']} />
-        <span style={{ display: 'block', color: 'var(--muted)', marginTop: 2 }}>Cette consultation est enregistrée dans le journal d&apos;activité. Aucun message ne peut être envoyé d&apos;ici.</span>
+        <span style={{ display: 'block', color: 'var(--muted)', marginTop: 2 }}>
+          {`Motif : ${OVERSIGHT_MOTIVE_LABEL[purpose.motive]}. Cette consultation est enregistrée dans le journal d'activité avec son motif. Aucun message ne peut être envoyé d'ici.`}
+        </span>
       </p>
 
       {state === 'error' && notFound(error) ? (
@@ -204,7 +273,21 @@ export function OversightThread({ id }: { id: string }) {
                       style={{ fontSize: 13 }}
                       items={[m.senderName, <time key="t" dateTime={m.createdAt}>{fmtDateTime(m.createdAt)}</time>, m.editedAt ? 'modifié' : null]}
                     />
+                    {m.replyTo && (
+                      <div style={{ maxWidth: 360, marginTop: 4 }}>
+                        <MessageQuote reply={m.replyTo} />
+                      </div>
+                    )}
                     {m.body && <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap', fontSize: 14 }}>{m.body}</p>}
+                    {m.share && (
+                      <div style={{ marginTop: 6 }}>
+                        <ShareCardLink share={m.share} />
+                      </div>
+                    )}
+                    {!m.body && !m.share && m.attachments.length === 0 && (
+                      // A shared work, illustration or chapter that is no longer public: said so, never an empty line.
+                      <p style={{ ...muted, margin: '4px 0 0', fontSize: 13, fontStyle: 'italic' }}>Partage d&apos;un contenu qui n&apos;est plus disponible.</p>
+                    )}
                     {m.attachments.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
                         {m.attachments.map((a) =>

@@ -240,7 +240,8 @@ describe('ReportsAdmin (AD-6 ban action)', () => {
 
   it("AD-11: a profile report opens the reported person's conversations (read-only, logged)", async () => {
     const { dialog } = await panel('maintainer');
-    expect(await within(dialog).findByRole('link', { name: 'Lire ses conversations' })).toHaveAttribute('href', '/admin/messages/personne/u9');
+    // The purpose travels with the read: the « signalement » motive and this report's id.
+    expect(await within(dialog).findByRole('link', { name: 'Lire ses conversations' })).toHaveAttribute('href', '/admin/messages/personne/u9?motif=signalement&signalement=r1');
   });
 
   it('is offered to an admin only, on a profile that is not banned yet', async () => {

@@ -162,7 +162,7 @@ L'Utilisateur peut soumettre le litige à un organe de règlement extrajudiciair
 
 ### 9.6 Accès de la modération aux conversations
 
-Les messages privés, les discussions de projet et le salon communautaire ne sont pas des Contenus publics. Les membres habilités de l'équipe d'administration et de modération de l'Éditeur peuvent toutefois lire une conversation, y compris une conversation privée, **uniquement pour traiter un signalement ou une question de sécurité des personnes ou d'obligation légale**. Cet accès est en lecture seule : l'équipe ne peut ni écrire, ni modifier un message, ni agir au nom d'un Utilisateur. **Chaque consultation est journalisée** (membre de l'équipe, conversation consultée, date), sans copie du contenu des messages. Ce traitement est décrit dans la [Politique de confidentialité](./politique-de-confidentialite.md).
+Les messages privés et les discussions de projet ne sont visibles que de leurs participants ; le salon communautaire est visible de tous les membres connectés. Les membres habilités de l'équipe d'administration et de modération de l'Éditeur peuvent toutefois lire une conversation, y compris une conversation privée, **uniquement pour traiter un signalement ou une question de sécurité des personnes ou d'obligation légale**. Cet accès est en lecture seule : l'équipe ne peut ni écrire, ni modifier un message, ni agir au nom d'un Utilisateur. **Chaque consultation est journalisée** (membre de l'équipe, conversation consultée, date), sans copie du contenu des messages. Ce traitement est décrit dans la [Politique de confidentialité](./politique-de-confidentialite.md).
 
 ## Article 10 : Projets collaboratifs, groupe et gouvernance
 

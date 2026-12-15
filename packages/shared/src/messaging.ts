@@ -297,6 +297,22 @@ export const OVERSIGHT_TYPE_LABEL: Record<ConversationType, string> = { dm: 'Pri
 export const OVERSIGHT_CONVERSATIONS_PAGE_SIZE = 20;
 export const OVERSIGHT_MESSAGES_PAGE_SIZE = 50;
 
+/**
+ * Why a member of staff reads (RGPD art. 5.2, accountability): required on every logged read, recorded with it.
+ * Entering from a report (AD-2) carries its id, with the « signalement » motive.
+ */
+export const OVERSIGHT_MOTIVES = ['signalement', 'securite', 'obligation_legale'] as const;
+export type OversightMotive = (typeof OVERSIGHT_MOTIVES)[number];
+export const OVERSIGHT_MOTIVE_LABEL: Record<OversightMotive, string> = {
+  signalement: 'Signalement',
+  securite: 'Sécurité des personnes',
+  obligation_legale: 'Obligation légale',
+};
+export interface OversightPurpose {
+  motive: OversightMotive;
+  reportId?: string;
+}
+
 export interface OversightConversationItem {
   id: string;
   type: ConversationType;
@@ -311,7 +327,7 @@ export interface OversightConversationItem {
   messageCount: number;
 }
 
-/** GET /admin/conversations?participantId=&type=&page=&limit= (participantId required unless type=salon). */
+/** GET /admin/conversations?participantId=&type=&page=&limit=&motive=&reportId= (participantId + motive required unless type=salon). */
 export interface OversightConversationsResponse {
   items: OversightConversationItem[];
   page: number;
@@ -330,9 +346,13 @@ export interface OversightMessageItem {
   attachments: (MessageAttachment & { url: string | null })[];
   createdAt: string;
   editedAt: string | null;
+  /** MC-15: the quote a reply carries. */
+  replyTo: MessageReplyRef | null;
+  /** PUB-5: the card of a shared work, illustration or chapter (null when it is no longer public). */
+  share: ShareCard | null;
 }
 
-/** GET /admin/conversations/:id/messages?page=&limit=: page 1 is the most recent slice, each page in chronological order. */
+/** GET /admin/conversations/:id/messages?page=&limit=&motive=&reportId= (motive required): page 1 is the most recent slice, each page in chronological order. */
 export interface OversightThreadResponse {
   conversation: OversightConversationItem;
   items: OversightMessageItem[];

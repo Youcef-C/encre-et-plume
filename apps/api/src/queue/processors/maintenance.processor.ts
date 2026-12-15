@@ -4,7 +4,7 @@ import type { JobProcessor } from '../job-processor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PrivacyService } from '../../privacy/privacy.service';
 import { MediaService } from '../../media/media.service';
-import { EVENT_RETENTION_DAYS } from '@encre-et-plume/shared';
+import { EVENT_RETENTION_DAYS, MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS } from '@encre-et-plume/shared';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../../maintenance/sweep';
 import { COMPACTION_IDLE_MS, compactDocument } from '../../projects/scenario-compaction';
 import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, releaseDueChapters, type ChapterReleaseJob } from '../../projects/chapter-release';
@@ -125,6 +125,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'action-log-client', run: () => this.sweepActionLogClient() }, // AD-10 retention
+      { name: 'message-oversight-reads', run: () => this.purgeOversightReads() }, // AD-11 retention
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
       { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
@@ -277,6 +278,23 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
         }),
       async (rows) =>
         (await this.prisma.userActionLog.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { ip: null, userAgent: null } })).count,
+    );
+  }
+
+  /**
+   * AD-11 retention: a staff read of someone's conversations (`message_oversight_view`) is deleted after
+   * MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS (the privacy policy's figure). Those rows only: the rest of the action
+   * log is the record of what people did and stays. The partial index on createdAt for this action (migration
+   * 20261216420000) keeps the nightly scan to these rows.
+   */
+  private async purgeOversightReads(): Promise<number> {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS);
+    const action = 'message_oversight_view';
+    return sweepPaged<{ id: string }>(
+      (cursor) =>
+        this.prisma.userActionLog.findMany({ where: { action, createdAt: { lt: cutoff }, ...afterCursor(cursor) }, take: SWEEP_PAGE, orderBy: { id: 'asc' }, select: { id: true } }),
+      async (rows) => (await this.prisma.userActionLog.deleteMany({ where: { id: { in: rows.map((r) => r.id) }, action } })).count,
     );
   }
 
