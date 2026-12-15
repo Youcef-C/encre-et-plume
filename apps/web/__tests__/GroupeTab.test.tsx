@@ -207,6 +207,19 @@ describe('5B — « Rôle ▾ » menu', () => {
     expect(api.updateGroupMember).toHaveBeenLastCalledWith('wc-lea', { creatorRole: 'scenariste', permissions: ['ecriture', 'corrections'] });
   });
 
+  // Owner decision 2026-12-15 (Q2): a role pick never touches « Fusion » (a leader's call on Rôles & droits).
+  it('a role pick keeps the member’s « Fusion » right as it is', async () => {
+    const base = group();
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({ members: base.members.map((m) => (m.id === 'wc-yuki' ? { ...m, permissions: ['ecriture', 'corrections', 'fusion'], effectivePermissions: ['ecriture', 'corrections', 'fusion'] } : m)) }),
+    );
+    vi.mocked(api.updateGroupMember).mockResolvedValue(group());
+    renderTab();
+    await userEvent.click(await screen.findByRole('button', { name: 'Rôle de Yuki Moreau' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Lecture seule/ }));
+    expect(api.updateGroupMember).toHaveBeenCalledWith('wc-yuki', { permissions: ['fusion'] });
+  });
+
   it('« Lecture seule » is locked on a leader row and the owner cannot be removed', async () => {
     renderTab();
     await userEvent.click(await screen.findByRole('button', { name: 'Rôle de Camille Roux' }));
@@ -363,6 +376,28 @@ describe('5B — viewer rights and side cards', () => {
       'Camille a changé le rôle de Léa (lecture seule)',
       'Camille a modifié les droits de Yuki',
       'Camille a changé la part de Yuki : 0 % → 30 %',
+    ]);
+  });
+
+  // Owner decision 2026-12-15 (Q2): every « Fusion » change lands in the history the whole group reads.
+  it('the activity says who granted or revoked « Fusion »', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    const ev = (day: number, fusion: boolean): GroupActivityItem => ({
+      kind: 'role_changed',
+      at: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`,
+      actorName: 'Camille Roux',
+      targetName: 'Yuki Moreau',
+      creatorRole: null,
+      permissions: fusion ? ['ecriture', 'fusion'] : ['ecriture'],
+      fusion,
+    });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ activity: [ev(9, false), ev(8, true)] }));
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const items = await feed.findAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.ep-parts > :nth-child(2)')?.textContent)).toEqual([
+      'Camille a retiré le droit « Fusion » à Yuki',
+      'Camille a donné le droit « Fusion » à Yuki',
     ]);
   });
 

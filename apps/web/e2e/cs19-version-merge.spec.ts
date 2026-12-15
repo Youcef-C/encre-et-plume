@@ -152,3 +152,31 @@ test('CS19-E5: the editor says « Proposer », and the saved version waits; togg
   expect(await proposed.json()).toMatchObject({ currentVersion: 3, proposedVersion: 4 });
   await cCtx.close();
 });
+
+// Owner decision 2026-12-15 (Q2): the « Fusion » toggle on Rôles & droits. Ends with the right revoked again.
+test('CS19-E6: a leader grants and revokes « Fusion » per member; leadership is locked; the history says so', async ({ page }) => {
+  await login(page, OWNER_EMAIL);
+  const group = await (await page.request.get(`${API}/projects/${SLUG}/members`)).json();
+  const owner = group.members.find((m: { isOwner: boolean }) => m.isOwner) as { id: string; name: string };
+  const collab = group.members.find((m: { isOwner: boolean }) => !m.isOwner) as { id: string; name: string };
+
+  await page.goto(`/projet/${SLUG}/groupe`);
+  const card = page.getByRole('region', { name: 'Droit « Fusion »' });
+  await expect(card.getByRole('checkbox', { name: `Fusion pour ${owner.name}` })).toBeChecked();
+  await expect(card.getByRole('checkbox', { name: `Fusion pour ${owner.name}` })).toBeDisabled();
+  const box = card.getByRole('checkbox', { name: `Fusion pour ${collab.name}` });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await expect(box).toBeChecked();
+
+  await page.goto(`/projet/${SLUG}?tab=groupe`);
+  const first = collab.name.trim().split(/\s+/)[0];
+  await expect(page.getByText(`a donné le droit « Fusion » à ${first}`)).toBeVisible();
+
+  await page.goto(`/projet/${SLUG}/groupe`);
+  await card.getByRole('checkbox', { name: `Fusion pour ${collab.name}` }).uncheck();
+  await expect(card.getByRole('checkbox', { name: `Fusion pour ${collab.name}` })).not.toBeChecked();
+
+  // Nobody grants a right to themselves (server-side, not just the locked box).
+  expect((await page.request.patch(`${API}/members/${owner.id}`, { data: { permissions: ['ecriture', 'corrections', 'fusion'] } })).status()).toBe(403);
+});

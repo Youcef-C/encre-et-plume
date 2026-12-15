@@ -504,6 +504,16 @@ export class MembersService {
         throw new BadRequestException('Permission invalide.');
       }
       data.permissions = [...new Set(dto.permissions)];
+      const held = row.permissions ?? [];
+      // Owner decision 2026-12-15 (Q2): « Fusion » is granted or revoked by a leader (or the owner) only.
+      if (data.permissions.includes('fusion') !== held.includes('fusion') && !isGroupLeader(project, accountId)) {
+        throw new ForbiddenException('Seule une personne responsable de groupe peut accorder ou retirer le droit « Fusion ».');
+      }
+      // CLAUDE.md « nobody grants themselves a permission they lack »: leadership holds every right already, and a
+      // toggle stored on their own row would outlive stepping down.
+      if (row.accountId === accountId && data.permissions.some((p) => !held.includes(p))) {
+        throw new ForbiddenException('Personne ne peut s’accorder un droit à soi-même.');
+      }
     }
 
     if (dto.groupRole !== undefined) {
@@ -1196,7 +1206,7 @@ function toActivityItem(
   name: (id: string) => string,
   progress: Map<string, { accepted: number; needed: number }> = new Map(),
 ): GroupActivityItem {
-  const before = (e.before ?? {}) as { sharePct?: number };
+  const before = (e.before ?? {}) as { sharePct?: number; permissions?: GroupPermission[] };
   const after = (e.after ?? {}) as {
     role?: string;
     permissions?: GroupPermission[];
@@ -1225,6 +1235,10 @@ function toActivityItem(
     targetName: own ? null : (e.subject?.displayName ?? 'Quelqu’un'),
     creatorRole: after.role ?? null,
     ...(after.permissions !== undefined && { permissions: after.permissions }),
+    // Q2: the « Fusion » toggle reads as granted / revoked, not as a generic rights change.
+    ...(after.permissions !== undefined &&
+      before.permissions !== undefined &&
+      after.permissions.includes('fusion') !== before.permissions.includes('fusion') && { fusion: after.permissions.includes('fusion') }),
     ...(after.groupRole !== undefined && { groupRole: after.groupRole }),
     ...(e.kind === 'share_changed' && { share: { from: before.sharePct ?? 0, to: after.sharePct ?? 0 } }),
     // CS-11: the agreement version written or accepted, and for new terms what moved.
