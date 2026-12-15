@@ -154,7 +154,7 @@ describe('ContractsService.transition (PE-4)', () => {
   });
 
   it('refuses a move off the allowed path (409), terminal states included', async () => {
-    for (const [from, to] of [['proposed', 'signed'], ['signed', 'declined'], ['declined', 'negotiation'], ['negotiation', 'negotiation']]) {
+    for (const [from, to] of [['void', 'signed'], ['signed', 'declined'], ['declined', 'negotiation'], ['negotiation', 'negotiation']]) {
       const { service, tx } = build(row({ status: from }));
       await expect(service.transition('c1', TA, 'talent', to as never)).rejects.toBeInstanceOf(ConflictException);
       expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
@@ -177,6 +177,17 @@ describe('ContractsService.transition (PE-4)', () => {
     expect(r.status).toBe('signed');
     expect(r.signedAt).not.toBeNull();
     expect(r.history.map((h) => `${h.status}:${h.side}`)).toEqual(['proposed:editor', 'negotiation:talent', 'signed:talent']);
+  });
+
+  it('the talent signs straight from « Proposé », without negotiating first (owner 2026-12-15); the editor still never signs', async () => {
+    const { service, tx, notifications } = build(row({ status: 'proposed' }));
+    await expect(service.transition('c1', ED, 'editor', 'signed')).rejects.toBeInstanceOf(ForbiddenException);
+    const r = await service.transition('c1', TA, 'talent', 'signed');
+    const upd = tx.contractProposal.updateMany.mock.calls[0][0];
+    expect(upd).toMatchObject({ where: { id: 'c1', status: 'proposed' }, data: { status: 'signed', signedAt: expect.any(Date) } });
+    expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'signed', actorId: TA, at: upd.data.signedAt } });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, message: 'Yuki a signé votre proposition de contrat' }));
+    expect(r.history.map((h) => `${h.status}:${h.side}`)).toEqual(['proposed:editor', 'signed:talent']);
   });
 
   it('a concurrent move wins: the loser gets a 409 and appends nothing', async () => {
@@ -362,6 +373,18 @@ describe('CS-11: a contract on a shared title binds the whole group', () => {
     expect(tx.contractProposal.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 'c1', status: 'negotiation' }, data: { status: 'signed' } });
     expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'signed', actorId: CO, at: expect.any(Date) } });
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, type: 'contract_reply', sourceUserId: CO }));
+  });
+
+  it('a shared title is signed straight from « Proposé » too: every rights-holder still signs (owner 2026-12-15)', async () => {
+    const { service, tx } = build(row({ status: 'proposed', workId: 'w1', work: sharedWork() }));
+    tx.$queryRaw.mockResolvedValue([{ status: 'proposed' }]);
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: CO }]);
+    await service.transition('c1', CO, 'talent', 'signed');
+    expect(tx.contractSignature.createMany).toHaveBeenCalledWith({ data: [{ contractId: 'c1', accountId: CO, signedAt: expect.any(Date) }], skipDuplicates: true });
+    expect(tx.contractProposal.updateMany).not.toHaveBeenCalled(); // the talent has not signed yet
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: CO }, { accountId: TA }]);
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 'c1', status: 'proposed' }, data: { status: 'signed' } });
   });
 
   it('a signature on a contract that just closed is refused', async () => {

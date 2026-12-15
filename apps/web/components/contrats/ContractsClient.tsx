@@ -5,7 +5,8 @@
 // Espace édition head + card patterns. Talent side (/contrats): « Mes contrats », the proposals addressed
 // to the signed-in account. Each row shows the terms, a text status badge and the append-only history
 // (who, when). The buttons are exactly the moves CONTRACT_TRANSITIONS allows this side; signing and
-// declining are irreversible, so they take a confirmation step. CS-11: a contract that binds a shared title shows
+// declining are irreversible, so they take a confirmation step; the talent may sign a fresh proposal without
+// negotiating first (owner 2026-12-15). CS-11: a contract that binds a shared title shows
 // the title, its group's rights base and every rights-holder's signature (former co-authors included); a co-author
 // signs or refuses, never negotiates.
 import { useState } from 'react';
@@ -169,7 +170,7 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
           </li>
         ))}
       </ol>
-      {signedByMe && c.status === 'negotiation' && !allSigned && (
+      {signedByMe && (c.status === 'proposed' || c.status === 'negotiation') && !allSigned && (
         <p style={{ margin: 0, fontSize: 12, fontWeight: 700 }}>Vous avez signé : en attente des autres titulaires des droits.</p>
       )}
       {moves.length > 0 && (

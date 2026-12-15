@@ -29,11 +29,12 @@ export type ContractSide = 'editor' | 'talent';
 
 /**
  * The only moves, and who may make each (the server enforces this, the UI only offers these).
- * Signing is the talent's acceptance, never the editor's: nothing consequential is unilateral.
+ * Signing is the talent's acceptance, never the editor's: nothing consequential is unilateral. The talent may sign
+ * straight from `proposed`, negotiating first is optional (owner 2026-12-15).
  * Either side may decline before signature (the editor withdrawing is a decline too). Terminal: signed, declined, void.
  */
 export const CONTRACT_TRANSITIONS: Record<ContractStatus, Partial<Record<ContractStatus, readonly ContractSide[]>>> = {
-  proposed: { negotiation: ['editor', 'talent'], declined: ['editor', 'talent'] },
+  proposed: { negotiation: ['editor', 'talent'], signed: ['talent'], declined: ['editor', 'talent'] },
   negotiation: { signed: ['talent'], declined: ['editor', 'talent'] },
   signed: {},
   declined: {},

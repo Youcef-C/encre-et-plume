@@ -96,15 +96,27 @@ describe('ContractsClient, editor side (PE-4)', () => {
 });
 
 describe('ContractsClient, talent side (PE-4)', () => {
-  it('shows the house and the editor message, and lets the talent negotiate or refuse a fresh proposal', async () => {
+  it('shows the house and the editor message, and lets the talent negotiate, sign or refuse a fresh proposal', async () => {
     vi.mocked(api.getMyContracts).mockResolvedValue(page([contract()]));
     renderTalent();
     const row = (await screen.findByText('Maison Kodama')).closest('li')!;
     expect(screen.getByRole('heading', { name: 'Mes contrats' })).toBeInTheDocument();
     expect(within(row).getByText('Votre trait nous parle.')).toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Négocier' })).toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Refuser' })).toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: /Signer/ })).not.toBeInTheDocument();
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Négocier', 'Signer', 'Refuser']);
+  });
+
+  it('signs a fresh proposal directly, without negotiating first (owner 2026-12-15)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([contract()]));
+    vi.mocked(api.moveMyContract).mockResolvedValue({
+      ...contract(), status: 'signed', signedAt: '2026-12-03T10:00:00.000Z',
+      history: [...contract().history, { status: 'signed', at: '2026-12-03T10:00:00.000Z', side: 'talent' }],
+    });
+    renderTalent();
+    await user.click(await screen.findByRole('button', { name: 'Signer' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmer la signature' }));
+    expect(api.moveMyContract).toHaveBeenCalledWith('c1', 'signed');
+    expect(await screen.findByText('Signé')).toBeInTheDocument();
   });
 
   it('signs in negotiation through a confirmation step, then reads « Signé »', async () => {
@@ -223,5 +235,13 @@ describe('ContractsClient, a shared title (CS-11)', () => {
     expect(screen.queryByRole('button', { name: 'Signer' })).toBeNull();
     expect(screen.getByText('Vous avez signé : en attente des autres titulaires des droits.')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: 'Historique' })).getByText(/En négociation le 2 déc. 2026 par Yuki Moreau/)).toBeInTheDocument();
+  });
+
+  it('signed straight from « Proposé », it waits for the others the same way', async () => {
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([shared({ status: 'proposed', history: [shared().history[0]!] })]));
+    renderTalent(me);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    expect(screen.queryByRole('button', { name: 'Signer' })).toBeNull();
+    expect(screen.getByText('Vous avez signé : en attente des autres titulaires des droits.')).toBeInTheDocument();
   });
 });

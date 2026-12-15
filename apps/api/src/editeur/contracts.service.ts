@@ -323,7 +323,8 @@ export class ContractsService {
     const at = new Date();
     const done = await this.prisma.$transaction(async (tx) => {
       const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT "status" FROM "ContractProposal" WHERE "id" = ${row.id}::uuid FOR UPDATE`;
-      if (locked?.status !== 'negotiation') throw new ConflictException('La proposition vient de changer. Rechargez la page.');
+      // Open: proposed or in negotiation (a signature needs no negotiation first, owner 2026-12-15).
+      if (!locked || !CONTRACT_TRANSITIONS[locked.status as ContractStatus]?.signed) throw new ConflictException('La proposition vient de changer. Rechargez la page.');
       const [holders, talent] = await Promise.all([
         tx.workCreator.findMany({ where: { workId: row.workId!, account: { deletedAt: null } }, select: { accountId: true } }),
         tx.account.findUnique({ where: { id: row.talentId }, select: { id: true, deletedAt: true } }),
@@ -341,7 +342,7 @@ export class ContractsService {
       await tx.contractSignature.createMany({ data: [{ contractId: row.id, accountId: actorId, signedAt: at }], skipDuplicates: true });
       const signed = new Set((await tx.contractSignature.findMany({ where: { contractId: row.id }, select: { accountId: true } })).map((s) => s.accountId));
       if (!signers.every((id) => signed.has(id))) return false;
-      await tx.contractProposal.updateMany({ where: { id: row.id, status: 'negotiation' }, data: { status: 'signed', updatedAt: at, signedAt: at } });
+      await tx.contractProposal.updateMany({ where: { id: row.id, status: locked.status }, data: { status: 'signed', updatedAt: at, signedAt: at } });
       await tx.contractEvent.create({ data: { contractId: row.id, status: 'signed', actorId, at } });
       return true;
     });
