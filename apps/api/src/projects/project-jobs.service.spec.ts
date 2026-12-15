@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
 import { ProjectJobsService, purgeExpiredProjectJobs, purgeOrphanJobMedia } from './project-jobs.service';
 
 const CH = '0190a000-0000-7000-8000-0000000000c2';
@@ -130,19 +130,19 @@ describe('ProjectJobsService.requestExport (CS-9 5F)', () => {
   });
 });
 
-describe('ProjectJobsService.requestDuplicate (CS-12 « Dupliquer »)', () => {
-  it('leadership queues a copy of the project', async () => {
-    const { service, prisma, queue } = setup();
-    prisma.project.findUnique.mockResolvedValue(PROJECT({ work: { creators: [{ accountId: 'acc-me', groupRole: 'coleader', permissions: [] }] } }));
+describe('ProjectJobsService.requestDuplicate (CS-12 « Dupliquer »: a solo draft)', () => {
+  it('any member queues a copy of the project (not only the leadership)', async () => {
+    const { service, prisma, queue } = setup(); // acc-me is a plain member
     const job = await service.requestDuplicate('acc-me', 'lame-de-fond');
     expect(prisma.projectJob.create).toHaveBeenCalledWith({ data: { projectId: 'proj-1', chapterId: null, format: 'duplicate', requestedById: 'acc-me' } });
     expect(queue.enqueue).toHaveBeenCalled();
     expect(job.format).toBe('duplicate');
   });
 
-  it('403 for a member outside the leadership, nothing queued', async () => {
-    const { service, queue } = setup();
-    await expect(service.requestDuplicate('acc-me', 'lame-de-fond')).rejects.toBeInstanceOf(ForbiddenException);
+  it('404 for a non-member, nothing queued', async () => {
+    const { service, prisma, queue } = setup();
+    prisma.project.findUnique.mockResolvedValue(PROJECT({ work: { creators: [] } }));
+    await expect(service.requestDuplicate('acc-stranger', 'lame-de-fond')).rejects.toBeInstanceOf(NotFoundException);
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 });
@@ -150,7 +150,6 @@ describe('ProjectJobsService.requestDuplicate (CS-12 « Dupliquer »)', () => {
 describe('wording follows the job', () => {
   it('a duplicate past the cap speaks of duplications, not exports', async () => {
     const { service, prisma } = setup();
-    prisma.project.findUnique.mockResolvedValue(PROJECT({ ownerId: 'acc-me' }));
     prisma.projectJob.count.mockResolvedValue(3);
     await expect(service.requestDuplicate('acc-me', 'lame-de-fond')).rejects.toThrow('Déjà 3 duplications en cours');
   });

@@ -10,7 +10,6 @@ import { MediaService } from '../../media/media.service';
 import { S3StorageService } from '../../media/s3-storage.service';
 import { ExportRefused, buildProjectExport } from '../../projects/project-export';
 import { duplicateProject } from '../../projects/project-duplicate';
-import { NotificationsService } from '../../notifications/notifications.service';
 import { GROUP_GATE_CREATORS } from '../../projects/members.service';
 import { isMemberOf } from '../../projects/projects.service';
 
@@ -30,7 +29,6 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
     private readonly s3: S3StorageService,
-    private readonly notifications: NotificationsService,
   ) {}
 
   async process({ jobId }: ProjectJobPayload, job?: Job): Promise<void> {
@@ -75,13 +73,9 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     await this.prisma.projectJob.updateMany({ where: { id: jobId, status: 'pending' }, data: { status: 'failed', error: 'Le traitement a échoué. Réessayez dans un instant.' } });
   }
 
-  /** CS-12 « Dupliquer »: the copy, then the job points at it; the other current members are told (never silent). */
+  /** CS-12 « Dupliquer »: a private solo draft; the job turns ready in the copy's own transaction. Nobody else is
+   *  told: nothing of theirs moved. */
   private async duplicate(jobId: string, projectId: string, actorId: string): Promise<void> {
-    const copy = await duplicateProject({ prisma: this.prisma, s3: this.s3 }, projectId, actorId, jobId);
-    const actor = await this.prisma.account.findUnique({ where: { id: actorId }, select: { displayName: true } });
-    const message = `${actor?.displayName ?? 'Une personne responsable'} a dupliqué le projet : vous êtes membre de « ${copy.title} ».`;
-    for (const recipientId of copy.notify) {
-      await this.notifications.create({ recipientId, type: 'project_activity', refId: copy.projectId, sourceUserId: actorId, message }).catch(() => null);
-    }
+    await duplicateProject({ prisma: this.prisma, s3: this.s3 }, projectId, actorId, jobId);
   }
 }

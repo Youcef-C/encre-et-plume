@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import {
   CHAPTER_EXPORT_FORMATS,
   PROJECT_EXPORT_TTL_DAYS,
@@ -11,7 +11,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { MediaService } from '../media/media.service';
-import { GROUP_GATE_CREATORS, canManageProject } from './members.service';
+import { GROUP_GATE_CREATORS } from './members.service';
 import { isMemberOf } from './projects.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 
@@ -65,10 +65,10 @@ export class ProjectJobsService {
     return this.enqueue(accountId, { projectId: project.id, chapterId, format: body.format });
   }
 
-  /** CS-12 « Dupliquer »: leadership only (the copy keeps the same group, see project-duplicate.ts). */
+  /** CS-12 « Dupliquer »: any member; the copy is a private solo draft of the structure and the asker's own files
+   *  (project-duplicate.ts), so nobody else's work or membership moves. */
   async requestDuplicate(accountId: string, slug: string): Promise<ProjectJobItem> {
     const project = await this.memberProject(accountId, slug);
-    if (!canManageProject(project as never, accountId)) throw new ForbiddenException('Seuls les responsables du projet peuvent le dupliquer.');
     return this.enqueue(accountId, { projectId: project.id, chapterId: null, format: 'duplicate' });
   }
 

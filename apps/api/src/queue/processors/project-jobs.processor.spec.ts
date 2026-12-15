@@ -22,12 +22,14 @@ function setup(row: Record<string, unknown> | null = ROW()) {
   };
   const media = { createPrivateFile: jest.fn().mockResolvedValue({ mediaId: 'm-1' }) };
   const s3 = { getObjectBuffer: jest.fn(), getObjectStream: jest.fn() };
-  const notifications = { create: jest.fn().mockResolvedValue(null) };
-  return { prisma, media, notifications, proc: new ProjectJobsProcessor(prisma as never, media as never, s3 as never, notifications as never) };
+  return { prisma, media, proc: new ProjectJobsProcessor(prisma as never, media as never, s3 as never) };
 }
 const bull = (attemptsMade: number, attempts = 3) => ({ attemptsMade, opts: { attempts } }) as never;
 
-beforeEach(() => build.mockReset());
+beforeEach(() => {
+  build.mockReset();
+  (duplicateProject as jest.Mock).mockClear();
+});
 
 describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
   it('builds the file, stores it privately for the person who asked, marks the job ready', async () => {
@@ -40,19 +42,12 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     expect(prisma.projectJob.update).toHaveBeenCalledWith({ where: { id: 'job-1' }, data: { status: 'ready', mediaId: 'm-1', readyAt: expect.any(Date), error: null } });
   });
 
-  it('« Dupliquer »: copies the project, points the job at the copy and tells the other members', async () => {
-    (duplicateProject as jest.Mock).mockResolvedValue({ projectId: 'proj-2', slug: 'lame-de-fond-copie', title: 'Lame de fond (copie)', notify: ['acc-theo'] });
-    const { proc, prisma, notifications } = setup(ROW({ format: 'duplicate', chapterId: null }));
+  it('« Dupliquer »: the copy marks its own job ready; nobody is told (a solo draft moves nothing of theirs)', async () => {
+    (duplicateProject as jest.Mock).mockResolvedValue({ projectId: 'proj-2', slug: 'lame-de-fond-copie', title: 'Lame de fond (copie)' });
+    const { proc, prisma } = setup(ROW({ format: 'duplicate', chapterId: null }));
     await proc.process({ jobId: 'job-1' }, bull(0));
-    expect(duplicateProject).toHaveBeenCalledWith(expect.anything(), 'proj-1', 'acc-me', 'job-1'); // marks the job ready in its transaction
+    expect(duplicateProject).toHaveBeenCalledWith(expect.anything(), 'proj-1', 'acc-me', 'job-1');
     expect(prisma.projectJob.update).not.toHaveBeenCalled();
-    expect(notifications.create).toHaveBeenCalledWith({
-      recipientId: 'acc-theo',
-      type: 'project_activity',
-      refId: 'proj-2',
-      sourceUserId: 'acc-me',
-      message: 'Maya Chen a dupliqué le projet : vous êtes membre de « Lame de fond (copie) ».',
-    });
     expect(build).not.toHaveBeenCalled();
   });
 

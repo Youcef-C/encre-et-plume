@@ -6,7 +6,7 @@
 // the « ＋ Nouveau projet » row, and the « Archivés · N » list. Every row keeps ONE visible action
 // (Ouvrir / Restaurer); everything else goes through the row's « ⋯ » menu.
 // CS-12: « Importer » opens ImportProjectDialog (planche images → a new manga project); the ⋯ menu's
-// « Dupliquer » (leadership; a copy with the same group, built by the worker) and « Exporter le projet »
+// « Dupliquer » (any member; a private solo draft: the structure and their own files) and « Exporter le projet »
 // (the sources archive) run as background jobs. Induced deviations: a title search and « Type » /
 // « Statut » filters (the story's search + filters; the redesign draws only « Trier »), auto-applied and
 // kept in the URL. Not in this package: « Retirer de la vitrine » and a project's « Supprimer » in this menu
@@ -203,19 +203,18 @@ function RowMenu({
           // Renommer, Dupliquer, Exporter le projet: one group, as drawn.
           const life: React.ReactNode[] = [];
           if (item.canWrite) life.push(renameItem);
-          if (item.canManage) {
-            life.push(
-              <MenuButton
-                key="duplicate"
-                onClick={() => {
-                  close();
-                  actions.onDuplicate(item);
-                }}
-              >
-                Dupliquer
-              </MenuButton>,
-            );
-          }
+          // Any member: the copy is a private solo draft of the structure and their own files.
+          life.push(
+            <MenuButton
+              key="duplicate"
+              onClick={() => {
+                close();
+                actions.onDuplicate(item);
+              }}
+            >
+              Dupliquer
+            </MenuButton>,
+          );
           life.push(
             <MenuButton
               key="export"

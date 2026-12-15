@@ -233,7 +233,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Publier un chapitre' })).toHaveAttribute('href', '/projet/lame-de-fond/publier');
     expect(within(menu).getByRole('menuitem', { name: 'Renommer' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Archiver' })).toBeInTheDocument();
-    // CS-12: Dupliquer (leadership) and Exporter le projet sit with Renommer, as drawn.
+    // CS-12: Dupliquer and Exporter le projet sit with Renommer, as drawn.
     expect(within(menu).getByRole('menuitem', { name: 'Dupliquer' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Exporter le projet' })).toBeInTheDocument();
     // « Retirer de la vitrine » and the row's « Supprimer » are outside this package (reported).
@@ -254,7 +254,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     await waitFor(() => expect(jobs.downloadFile).toHaveBeenCalledWith('https://s3/sources.zip'));
   });
 
-  it('CS-12 « Dupliquer » (leadership only) queues the copy, then lists it', async () => {
+  it('CS-12 « Dupliquer » queues a private copy (a solo draft), then lists it', async () => {
     serve(response([project()]));
     (api.duplicateProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j2', status: 'pending' });
     vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'lame-de-fond-copie' }));
@@ -269,12 +269,12 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     await waitFor(() => expect(getMine().mock.calls.length).toBeGreaterThan(before)); // the list reloads
   });
 
-  it('a member outside the leadership is not offered « Dupliquer »', async () => {
-    serve(response([project({ canManage: false })]));
+  it('any member is offered « Dupliquer » (the copy holds only their own files), not only the leadership', async () => {
+    serve(response([project({ canManage: false, canWrite: false })]));
     renderClient();
     await screen.findByText('Lame de fond');
     const { menu } = await openMenu('Lame de fond');
-    expect(within(menu).queryByRole('menuitem', { name: 'Dupliquer' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Dupliquer' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Exporter le projet' })).toBeInTheDocument();
   });
 

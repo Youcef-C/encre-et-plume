@@ -22,9 +22,6 @@ const CREDIT_READERS: Record<string, string> = {
   // CS-11: a former co-author keeps the RIGHTS of a credited contribution (CPI L113-3): they see and co-sign the
   // publisher contracts that bind the title. Rights, not Studio access.
   'editeur/contracts.service.ts': 'rights-holder (contract co-signature)',
-  // CS-12 « Dupliquer »: the copy carries every credit as it is (a retired member stays retired AND credited).
-  // A copy, not a gate: who may duplicate is checked on the current group (`canManageProject`).
-  'projects/project-duplicate.ts': 'credit copy',
 };
 
 const GATE = /creators:\s*\{\s*(?:select|some):\s*(?:GROUP_GATE_SELECT|\{\s*accountId)[^\n]*/g;

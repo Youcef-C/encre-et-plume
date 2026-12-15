@@ -1,44 +1,28 @@
-// CS-12 « Dupliquer » — a copy of a project, run by the `project-jobs` worker (the bytes are copied inside the
-// object store, never through the API). The copy is the SAME group's project (CLAUDE.md « a membership change
-// affects the future »): every credit is kept as it is (a retired member stays retired and credited), the
-// shares are the same, and a publication needs the group's rights agreement again (none is copied). The
-// leader who asked owns it; it is private and unpublished. Copied: the œuvre's sheet, the chapters (drafts),
-// the planche cards, each file's CURRENT version (its author kept) and the scenario drafts. Not copied:
-// history (older versions, comments, corrections, relay), money (soutien, goals), publications.
+// CS-12 « Dupliquer » — a PRIVATE SOLO DRAFT for the member who asks, run by the `project-jobs` worker (bytes are
+// copied inside the object store, never through the API). The minimal behaviour compatible with consent
+// (CLAUDE.md « a membership change affects the future », the droit de paternité): nobody else's work, name or
+// membership travels. Copied: the structure (the œuvre's type and genre, the chapters, the planche titles and slots,
+// the double-page tag; stages reset to the start) and ONLY the files and scenario drafts whose current version the
+// asker authored, as theirs. Not copied: other members' files and texts (synopsis, résumés, descriptions), the
+// group (one credit: the asker, 100 %), the thread's members, history, money, publications. Nobody is notified:
+// nothing of theirs moved.
 import { uuidv7 } from '../prisma/uuid.util';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { S3StorageService } from '../media/s3-storage.service';
 import { snapshotSplit } from '../payments/ledger';
-import { createProjectConversation, setProjectConversationMember } from './project-conversation';
+import { createProjectConversation } from './project-conversation';
 import { compactDocument } from './scenario-compaction';
 import { uniqueProjectAndWorkSlug } from './projects.service';
 
-type Creator = { accountId: string; role: string; order: number; groupRole: string; permissions: string[]; sharePct: number; retiredAt: Date | null };
 type Source = {
   id: string;
   slug: string | null;
   title: string;
   kind: string;
   genre: string | null;
-  cover: string | null;
-  altTitle: string | null;
-  rhythm: string | null;
-  warnings: string[];
-  targetChars: number | null;
   workId: string;
-  work: {
-    coverImage: string | null;
-    genre: string;
-    themes: string[];
-    format: string;
-    language: string;
-    audienceRating: string;
-    synopsis: string | null;
-    hashtags: string[];
-    proseExcerpt: string | null;
-    creators: Creator[];
-  };
-  pages: { id: string; chapterId: string; title: string; stage: string; kind: string; fileTags: string[]; position: number; description: string | null; dueDate: Date | null; createdById: string | null; linkedFileIds: string[] }[];
+  work: { genre: string; themes: string[]; format: string; language: string; audienceRating: string; creators: { accountId: string; role: string }[] };
+  pages: { id: string; chapterId: string; title: string; kind: string; fileTags: string[]; position: number; linkedFileIds: string[] }[];
   assets: {
     id: string;
     type: string;
@@ -59,36 +43,43 @@ export interface DuplicateDeps {
   s3: Pick<S3StorageService, 'copyObject' | 'deleteObject'>;
 }
 
-/** @returns the copy, and the other current members to tell. The job row turns `ready` in the copy's own
- *  transaction, so a retry after a crash never makes a second copy. */
+/** @returns the copy. The job row turns `ready` in the copy's own transaction: a retry never makes a second one. */
 export async function duplicateProject(
   deps: DuplicateDeps,
   sourceId: string,
   actorId: string,
   jobId: string,
-): Promise<{ projectId: string; slug: string; title: string; notify: string[] }> {
+): Promise<{ projectId: string; slug: string; title: string }> {
   const { prisma, s3 } = deps;
-  const CHAPTER_COPY = { id: true, number: true, title: true, resume: true, targetPages: true, hasCover: true, coverImage: true, warnings: true, tags: true, endNote: true, stage: true, targetChars: true, prose: true } as const;
-
-  const docs = await prisma.scenarioDocument.findMany({ where: { asset: { projectId: sourceId } }, select: { id: true } });
-  for (const d of docs) await compactDocument(prisma as never, d.id); // fold the live Yjs log in before copying
   const source = (await prisma.project.findUnique({
     where: { id: sourceId },
     include: {
-      work: { include: { creators: { select: { accountId: true, role: true, order: true, groupRole: true, permissions: true, sharePct: true, retiredAt: true } } } },
-      pages: { select: { id: true, chapterId: true, title: true, stage: true, kind: true, fileTags: true, position: true, description: true, dueDate: true, createdById: true, linkedFileIds: true } },
+      // Credits are read only to give the asker their own craft on the copy.
+      work: { select: { genre: true, themes: true, format: true, language: true, audienceRating: true, creators: { where: { accountId: actorId }, select: { accountId: true, role: true } } } },
+      pages: { select: { id: true, chapterId: true, title: true, kind: true, fileTags: true, position: true, linkedFileIds: true } },
       assets: { include: { pageLinks: { select: { pageId: true } }, scenarioDoc: { select: { id: true, ydocState: true, contentJson: true, template: true } } } },
     },
   })) as unknown as Source | null;
   if (!source) throw new Error(`duplicate: project ${sourceId} not found`);
-  const [chapters, heads, media] = await Promise.all([
-    prisma.chapter.findMany({ where: { workId: source.workId }, orderBy: { number: 'asc' }, select: CHAPTER_COPY }),
-    source.assets.length
-      ? prisma.assetVersion.findMany({ where: { OR: source.assets.map((a) => ({ assetId: a.id, version: a.currentVersion })) }, select: { assetId: true, authorId: true, note: true } })
-      : Promise.resolve([]),
-    source.assets.length
-      ? (prisma.media.findMany({ where: { id: { in: source.assets.map((a) => a.mediaId) } } }) as unknown as Promise<MediaRow[]>)
-      : Promise.resolve([] as MediaRow[]),
+
+  // The asker's files: those whose CURRENT version they authored.
+  const heads = source.assets.length
+    ? await prisma.assetVersion.findMany({ where: { OR: source.assets.map((a) => ({ assetId: a.id, version: a.currentVersion })) }, select: { assetId: true, authorId: true } })
+    : [];
+  const mine = new Set(heads.filter((h) => h.authorId === actorId).map((h) => h.assetId));
+  const own = source.assets.filter((a) => mine.has(a.id));
+  for (const a of own) if (a.scenarioDoc) await compactDocument(prisma as never, a.scenarioDoc.id); // fold the live Yjs log in first
+  const docs = own.some((a) => a.scenarioDoc)
+    ? new Map(
+        (await prisma.scenarioDocument.findMany({ where: { id: { in: own.filter((a) => a.scenarioDoc).map((a) => a.scenarioDoc!.id) } }, select: { id: true, ydocState: true } })).map((d) => [
+          d.id,
+          d.ydocState,
+        ]),
+      )
+    : new Map<string, Uint8Array>();
+  const [chapters, media] = await Promise.all([
+    prisma.chapter.findMany({ where: { workId: source.workId }, orderBy: { number: 'asc' }, select: { id: true, number: true, title: true, targetPages: true, hasCover: true, targetChars: true } }),
+    own.length ? (prisma.media.findMany({ where: { id: { in: own.map((a) => a.mediaId) } } }) as unknown as Promise<MediaRow[]>) : Promise.resolve([] as MediaRow[]),
   ]);
 
   const title = `${source.title} (copie)`;
@@ -97,7 +88,6 @@ export async function duplicateProject(
   const projectId = uuidv7();
   const chapterIds = new Map(chapters.map((c) => [c.id, uuidv7()]));
   const pageIds = new Map(source.pages.map((p) => [p.id, uuidv7()]));
-  const headOf = new Map(heads.map((h) => [h.assetId, h]));
   const mediaById = new Map(media.map((m) => [m.id, m]));
 
   // The bytes first (outside the transaction: copies are slow); each copied key is undone if the commit fails.
@@ -105,14 +95,15 @@ export async function duplicateProject(
   const newMedia: Record<string, unknown>[] = [];
   const mediaIdOf = new Map<string, string>();
   try {
-    for (const a of source.assets) {
+    for (const a of own) {
       const m = mediaById.get(a.mediaId);
       if (!m || mediaIdOf.has(m.id)) continue;
       const id = uuidv7();
       const from = `${m.kind}/${m.ownerId}/${m.id}`;
       const to = `${m.kind}/${actorId}/${id}`;
       const rekey = (key: string) => (key.startsWith(from) ? to + key.slice(from.length) : null);
-      const bucketKey = rekey(m.bucketKey)!;
+      const bucketKey = rekey(m.bucketKey);
+      if (!bucketKey) continue;
       await s3.copyObject(m.bucketKey, bucketKey);
       copied.push(bucketKey);
       const variants: Record<string, string> = {};
@@ -130,29 +121,20 @@ export async function duplicateProject(
       newMedia.push({ id, ownerId: actorId, kind, bucketKey, contentType, size, width, height, variants, status: 'ready', visibility: 'private' });
     }
 
-    const assets = source.assets.filter((a) => mediaIdOf.has(a.mediaId));
+    const assets = own.filter((a) => mediaIdOf.has(a.mediaId));
     const assetIds = new Map(assets.map((a) => [a.id, uuidv7()]));
-    const current = source.work.creators.filter((c) => !c.retiredAt && c.accountId !== actorId).map((c) => c.accountId);
+    const role = source.work.creators.find((c) => c.accountId === actorId)?.role ?? 'scenariste';
     await prisma.$transaction(
       async (tx) => {
         const w = source.work;
         await tx.work.create({
-          data: {
-            id: workId, slug, title, coverImage: w.coverImage, genre: w.genre, themes: w.themes, format: w.format, language: w.language,
-            audienceRating: w.audienceRating, synopsis: w.synopsis, hashtags: w.hashtags, proseExcerpt: w.proseExcerpt, publishedAt: null,
-          },
+          data: { id: workId, slug, title, genre: w.genre, themes: w.themes, format: w.format, language: w.language, audienceRating: w.audienceRating, publishedAt: null },
         });
-        await tx.workCreator.createMany({ data: w.creators.map((c) => ({ ...c, workId })) });
+        await tx.workCreator.create({ data: { workId, accountId: actorId, role, order: 0, groupRole: 'leader', sharePct: 100 } });
         await snapshotSplit(tx as never, 'project', workId);
-        await tx.project.create({
-          data: {
-            id: projectId, ownerId: actorId, title, slug, workId, kind: source.kind, genre: source.genre, cover: source.cover, visibility: 'prive',
-            altTitle: source.altTitle, rhythm: source.rhythm, warnings: source.warnings, targetChars: source.targetChars,
-          },
-        });
+        await tx.project.create({ data: { id: projectId, ownerId: actorId, title, slug, workId, kind: source.kind, genre: source.genre, visibility: 'prive' } });
         await createProjectConversation(tx as never, { id: projectId, title, ownerId: actorId });
-        for (const accountId of current) await setProjectConversationMember(tx as never, projectId, accountId, 'add');
-        await tx.chapter.createMany({ data: chapters.map((c) => ({ ...c, id: chapterIds.get(c.id)!, workId, status: 'draft' as const })) });
+        await tx.chapter.createMany({ data: chapters.map((c) => ({ ...c, id: chapterIds.get(c.id)!, workId, status: 'draft' as const, stage: 'plan' })) });
         if (newMedia.length) await tx.media.createMany({ data: newMedia as never });
         if (assets.length) {
           await tx.asset.createMany({
@@ -162,18 +144,15 @@ export async function duplicateProject(
             })),
           });
           await tx.assetVersion.createMany({
-            data: assets.map((a) => ({
-              assetId: assetIds.get(a.id)!, version: 1, mediaId: mediaIdOf.get(a.mediaId)!, size: a.size,
-              authorId: headOf.get(a.id)?.authorId ?? actorId, note: headOf.get(a.id)?.note ?? null,
-            })),
+            data: assets.map((a) => ({ assetId: assetIds.get(a.id)!, version: 1, mediaId: mediaIdOf.get(a.mediaId)!, size: a.size, authorId: actorId })),
           });
         }
         const pages = source.pages.filter((p) => chapterIds.has(p.chapterId));
         if (pages.length) {
           await tx.page.createMany({
             data: pages.map((p) => ({
-              id: pageIds.get(p.id)!, projectId, chapterId: chapterIds.get(p.chapterId)!, title: p.title, stage: p.stage as never, kind: p.kind,
-              fileTags: p.fileTags, position: p.position, description: p.description, dueDate: p.dueDate, createdById: p.createdById,
+              id: pageIds.get(p.id)!, projectId, chapterId: chapterIds.get(p.chapterId)!, title: p.title, stage: 'scenario' as never, kind: p.kind,
+              fileTags: p.fileTags.filter((t) => t === 'double'), position: p.position, createdById: actorId,
               linkedFileIds: p.linkedFileIds.map((id) => assetIds.get(id)).filter((id): id is string => !!id),
             })),
           });
@@ -184,7 +163,7 @@ export async function duplicateProject(
         if (scenarios.length) {
           await tx.scenarioDocument.createMany({
             data: scenarios.map((a) => ({
-              assetId: assetIds.get(a.id)!, ydocState: Buffer.from(a.scenarioDoc!.ydocState), contentJson: a.scenarioDoc!.contentJson as never,
+              assetId: assetIds.get(a.id)!, ydocState: Buffer.from(docs.get(a.scenarioDoc!.id) ?? a.scenarioDoc!.ydocState), contentJson: a.scenarioDoc!.contentJson as never,
               template: a.scenarioDoc!.template, versionedAt: new Date(),
             })),
           });
@@ -193,7 +172,7 @@ export async function duplicateProject(
       },
       { timeout: 60_000 },
     );
-    return { projectId, slug, title, notify: current };
+    return { projectId, slug, title };
   } catch (err) {
     for (const key of copied) await s3.deleteObject(key).catch(() => undefined);
     throw err;
