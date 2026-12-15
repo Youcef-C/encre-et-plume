@@ -79,6 +79,9 @@ export default function ContestFormModal({
   const [articleMode, setArticleMode] = useState<'later' | 'write' | 'link'>('later');
   const [articleId, setArticleId] = useState('');
   const [articles, setArticles] = useState<AdminArticleItem[] | null>(null);
+  const [articlesCursor, setArticlesCursor] = useState<string | null>(null);
+  // After creation, the jury appointments that were refused (named before leaving the dialog).
+  const [created, setCreated] = useState<{ contest: OrganizerContestDto; refused: string[] } | null>(null);
   const [jurors, setJurors] = useState<PeopleSearchItem[]>([]);
   const [jq, setJq] = useState('');
   const [found, setFound] = useState<PeopleSearchItem[]>([]);
@@ -92,8 +95,12 @@ export default function ContestFormModal({
   // « Lier un article existant »: the caller's own articles; an editor relinks only one not yet published (AD-8).
   useEffect(() => {
     if (articleMode !== 'link' || articles) return;
-    api.getAdminArticles({ mine: 'true' }).then((r) => setArticles(r.items), () => setArticles([]));
+    api.getAdminArticles({ mine: 'true' }).then((r) => { setArticles(r.items); setArticlesCursor(r.nextCursor); }, () => setArticles([]));
   }, [articleMode, articles]);
+  const moreArticles = () => {
+    if (!articlesCursor) return;
+    api.getAdminArticles({ mine: 'true', cursor: articlesCursor }).then((r) => { setArticles((cur) => [...(cur ?? []), ...r.items]); setArticlesCursor(r.nextCursor); }, () => setArticlesCursor(null));
+  };
   const linkable = (articles ?? []).filter((a) => staff || a.status === 'draft' || a.status === 'pending_review');
   useEffect(() => {
     const term = jq.trim();
@@ -121,10 +128,11 @@ export default function ContestFormModal({
       const b = contestBackend(staff ? 'admin' : 'editeur');
       const saved = contest ? await b.update(contest.id, brief) : await b.create(brief);
       if (!contest) {
-        // ponytail: appointed one by one once the contest exists (the AD-9 route, its rights and notice); a refusal
-        // leaves that person out, and the contest page's Jury panel shows who was appointed.
-        for (const j of jurors) await api.addContestReviewer(saved.id, j.userId).catch(() => undefined);
-        if (articleMode === 'write') return router.push(`${staff ? '/admin/articles/nouveau' : '/espace-editeur/actualites/nouveau'}?concours=${saved.id}`);
+        // Appointed one by one once the contest exists (the AD-9 route and its rights; they are told when it goes live).
+        const refused: string[] = [];
+        for (const j of jurors) await api.addContestReviewer(saved.id, j.userId).catch(() => refused.push(j.name));
+        if (refused.length) return setCreated({ contest: saved, refused }); // named before leaving; « Continuer » goes on
+        return finish(saved);
       }
       onSaved(saved);
     } catch (e) {
@@ -134,6 +142,13 @@ export default function ContestFormModal({
       setPending(false);
     }
   }
+
+  /** After a creation: the AD-8 editor pre-linked (« Rédiger l'article »), else the new contest. */
+  function finish(saved: OrganizerContestDto) {
+    if (articleMode === 'write') return router.push(`${staff ? '/admin/articles/nouveau' : '/espace-editeur/actualites/nouveau'}?concours=${saved.id}`);
+    onSaved(saved);
+  }
+  const close = () => (created ? finish(created.contest) : onClose());
 
   const field = (fid: string, label: string, input: ReactNode) => (
     <div style={{ flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
@@ -146,21 +161,21 @@ export default function ContestFormModal({
   const input = { padding: '10px 12px' } as const;
 
   return (
-    <div onClick={onClose} style={overlayStyle}>
+    <div onClick={close} style={overlayStyle}>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={contest ? 'Modifier le concours' : 'Lancer un concours'}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => (e.key === 'Escape' ? onClose() : focusTrap(e, dialogRef))}
+        onKeyDown={(e) => (e.key === 'Escape' ? close() : focusTrap(e, dialogRef))}
         style={panelStyle(620)}
       >
         <div style={{ flex: 'none', padding: '12px 15px', borderBottom: '2px solid var(--ink)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <h2 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 20, textTransform: 'uppercase', lineHeight: 1, margin: 0 }}>
             {contest ? 'Modifier le concours' : 'Lancer un concours'}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Fermer" className="ed-tap" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4 }}>
+          <button type="button" onClick={close} aria-label="Fermer" className="ed-tap" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4 }}>
             <XIcon size={14} />
           </button>
         </div>
@@ -198,6 +213,9 @@ export default function ContestFormModal({
                 </OnBrandSelect>
               ))
             ))}
+            {!contest && articleMode === 'link' && articlesCursor && (
+              <button type="button" className="ep-btn-secondary ed-tap" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '8px 12px' }} onClick={moreArticles}>Voir plus d&apos;articles</button>
+            )}
           </fieldset>
           {field(`${id}-desc`, 'Description', <textarea id={`${id}-desc`} className="ep-input" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} style={input} />)}
           {field(`${id}-rules`, 'Règlement et conditions', <textarea id={`${id}-rules`} className="ep-input" rows={3} value={rules} onChange={(e) => setRules(e.target.value)} maxLength={8000} style={input} />)}
@@ -289,10 +307,21 @@ export default function ContestFormModal({
         </div>
         <div style={{ ...footerStyle, padding: '12px 15px', flexWrap: 'wrap' }}>
           {error && <span role="alert" style={{ ...errText, margin: 0, flex: '1 1 100%' }}>{error}</span>}
-          <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>Annuler</button>
-          <button type="button" onClick={save} disabled={!ready || pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
-            {pending ? 'Enregistrement...' : contest ? 'Enregistrer' : 'Créer le brouillon'}
-          </button>
+          {created ? (
+            <>
+              <span role="alert" style={{ ...errText, margin: 0, flex: '1 1 100%' }}>
+                Le concours est créé, mais ces personnes n&apos;ont pas pu rejoindre le jury : {created.refused.join(', ')}. Vous pourrez les désigner depuis la page du concours.
+              </span>
+              <button type="button" onClick={() => finish(created.contest)} className="ep-btn-primary" style={footerBtn}>Continuer</button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>Annuler</button>
+              <button type="button" onClick={save} disabled={!ready || pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
+                {pending ? 'Enregistrement...' : contest ? 'Enregistrer' : 'Créer le brouillon'}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

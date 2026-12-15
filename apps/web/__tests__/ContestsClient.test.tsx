@@ -91,6 +91,48 @@ describe('ContestsClient (PE-6)', () => {
     await vi.waitFor(() => expect(nav.push).toHaveBeenCalledWith('/espace-editeur/concours/c1'));
   });
 
+  it('PE-6: a refused jury appointment is shown, naming who, before the editor leaves the dialog', async () => {
+    const user = userEvent.setup();
+    nav.push.mockClear();
+    vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.createContest).mockResolvedValue(contest());
+    vi.mocked(api.searchPeople).mockResolvedValue({ items: [{ userId: 'u7', name: 'Mina Sato' }, { userId: 'u8', name: 'Léo Martin' }] } as never);
+    vi.mocked(api.addContestReviewer).mockImplementation(async (_c: string, id: string) => {
+      if (id === 'u8') throw { statusCode: 404, message: 'Personne introuvable.' };
+    });
+    render(<ContestsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Lancer un concours' }));
+    await fillBrief(user);
+    await user.type(screen.getByLabelText('Ajouter une personne au jury'), 'Ma');
+    await user.click(await screen.findByRole('button', { name: 'Ajouter Mina Sato au jury' }));
+    await user.type(screen.getByLabelText('Ajouter une personne au jury'), 'Lé');
+    await user.click(await screen.findByRole('button', { name: 'Ajouter Léo Martin au jury' }));
+    await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("Le concours est créé, mais ces personnes n'ont pas pu rejoindre le jury : Léo Martin.");
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Créer le brouillon' })).toBeNull(); // no second contest
+    await user.click(screen.getByRole('button', { name: 'Continuer' }));
+    expect(nav.push).toHaveBeenCalledWith('/espace-editeur/concours/c1');
+  });
+
+  it('PE-6: « Lier un article existant » pages through the caller\'s articles', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
+    const art = (id: string, title: string) => ({ id, title, category: 'concours', status: 'draft', rejected: false, author: { id: 'me', displayName: 'Kana' }, contest: null, publishedAt: null, scheduledAt: null, updatedAt: '' });
+    vi.mocked(api.getAdminArticles)
+      .mockResolvedValueOnce({ items: [art('art1', 'Premier article')], nextCursor: 'art1' } as never)
+      .mockResolvedValueOnce({ items: [art('art2', 'Second article')], nextCursor: null } as never);
+    render(<ContestsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Lancer un concours' }));
+    await user.click(screen.getByRole('combobox', { name: "Article d'annonce" }));
+    await user.click(await screen.findByRole('option', { name: 'Lier un article existant' }));
+    await user.click(await screen.findByRole('button', { name: "Voir plus d'articles" }));
+    expect(api.getAdminArticles).toHaveBeenLastCalledWith({ mine: 'true', cursor: 'art1' });
+    await user.click(await screen.findByRole('combobox', { name: 'Article à lier' }));
+    expect(await screen.findByRole('option', { name: 'Second article' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: "Voir plus d'articles" })).toBeNull();
+  });
+
   it('PE-6: « Rédiger l\'article » opens the AD-8 editor pre-linked to the new contest', async () => {
     const user = userEvent.setup();
     vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
