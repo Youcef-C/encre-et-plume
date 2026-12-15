@@ -161,8 +161,7 @@ export class OversightService {
   /**
    * A report concerns a conversation when its target is one of the participants (a profile report) or one of its
    * messages; a person's list, when its target is that person or a message they sent. Any other target (a work, a
-   * comment...) backs no read of private messages.
-   * ponytail: no `message` report target exists yet (MC-10's « Signaler ce message »); the rule is ready for it.
+   * comment...) backs no read of private messages. A `message` report comes from MC-10's « Signaler ce message ».
    */
   private async concerns(report: { targetType: string; targetId: string }, read: Read): Promise<boolean> {
     if (report.targetType === 'profile') {

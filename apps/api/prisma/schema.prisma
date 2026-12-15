@@ -2079,6 +2079,7 @@ enum ReportTargetType {
   comment
   profile
   review
+  message // MC-10: a private message (staff read it through AD-11 oversight)
 }
 
 enum ReportReason {

@@ -47,6 +47,7 @@ function make() {
     comment: tx.comment,
     review: tx.review,
     workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'u2' }]) },
+    message: { findUnique: jest.fn().mockResolvedValue({ senderId: 'u2' }) },
     work: tx.work,
     illustration: tx.illustration,
     account: tx.account,
@@ -251,6 +252,7 @@ describe('ReportsAdminService', () => {
       ['review', undefined],
       ['work', 'oeuvre'],
       ['illustration', 'illustration'],
+      ['message', undefined], // MC-10: the sender of the reported message
     ])('a %s report: closes the report and bans its author in one transaction, Redis last', async (type, context) => {
       const { svc, prisma, tx, redis, bans } = make();
       asReport(prisma, type);
@@ -286,6 +288,13 @@ describe('ReportsAdminService', () => {
     it('AD-13: warn and suspend need a motif too', async () => {
       const { svc } = make();
       await expect(svc.act('r1', 'u1', { action: 'warn' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('MC-10: a message report is never content-moderated here (no hide or remove)', async () => {
+      const { svc, prisma, tx } = make();
+      asReport(prisma, 'message');
+      await expect(svc.act('r1', 'u1', { action: 'hide', note: 'x' })).rejects.toThrow(BadRequestException);
+      expect(tx.report.updateMany).not.toHaveBeenCalled();
     });
 
     it('a work with several current creators has no single author to ban', async () => {

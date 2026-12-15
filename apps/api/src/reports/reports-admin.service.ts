@@ -55,6 +55,7 @@ export class ReportsAdminService {
     if (type === 'comment') return (await this.prisma.comment.findUnique({ where: { id }, select: { authorId: true } }))?.authorId ?? null;
     if (type === 'review') return (await this.prisma.review.findUnique({ where: { id }, select: { authorId: true } }))?.authorId ?? null;
     if (type === 'illustration') return (await this.prisma.illustration.findUnique({ where: { id }, select: { artistId: true } }))?.artistId ?? null;
+    if (type === 'message') return (await this.prisma.message.findUnique({ where: { id }, select: { senderId: true } }))?.senderId ?? null; // MC-10
     if (type === 'work') {
       const creators = await this.prisma.workCreator.findMany({ where: { workId: id, retiredAt: null }, select: { accountId: true }, take: 2 });
       return creators.length === 1 ? creators[0].accountId : null;

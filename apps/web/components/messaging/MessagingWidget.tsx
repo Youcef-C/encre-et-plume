@@ -39,7 +39,7 @@ import {
   deleteMessage,
 } from '../../lib/api';
 import { isPlainBubbleTarget, jumpToMessage, useLikeToggle } from '../../lib/messageActions';
-import { usePersonalAction } from '../../lib/usePersonalAction';
+import { useReport } from '../../lib/useReport';
 import { isCreatePath, isStudioPath } from '../../lib/studio';
 import { MailIcon, XIcon, ChevronLeftIcon, PlusIcon, GearIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
@@ -291,8 +291,8 @@ function ChatThread({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [jumpMiss, setJumpMiss] = useState(false);
   const toggleLike = useLikeToggle(patchMessage);
-  // PUB-6 « Signaler ce message » is not built yet: the app-wide personal-action stub.
-  const report = usePersonalAction(account);
+  // MC-10 « Signaler ce message »: the PUB-6 report modal on that message (staff read it through AD-11).
+  const report = useReport(account);
 
   // MC-9 delta: DM request lifecycle. A `requested` DM shows the sender its "Demande envoyée" pill
   // (composer stays open — opening messages allowed) and the recipient an Accepter/Refuser bar
@@ -537,7 +537,7 @@ function ChatThread({
                     onDelete={() => setConfirmDeleteId(m.id)}
                     onLike={(next) => void toggleLike(m, next)}
                     onJump={() => m.replyTo && setJumpMiss(!jumpToMessage(scrollRef.current, m.replyTo.id))}
-                    onReport={mine ? undefined : report.trigger}
+                    onReport={mine ? undefined : () => report.open({ type: 'message', id: m.id })}
                     onBlock={dmOther && !mine && !isBlocked ? () => setBlockOpen(true) : undefined}
                   />
                 </MessageBubbleGroup>
@@ -571,11 +571,12 @@ function ChatThread({
         </>
       )}
 
-      {(jumpMiss || report.notice) && (
+      {jumpMiss && (
         <p role="status" style={{ margin: 0, padding: '6px 13px', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
-          {report.notice ? 'Bientôt disponible' : 'Le message d’origine n’est pas chargé.'}
+          Le message d’origine n’est pas chargé.
         </p>
       )}
+      {report.element}
 
       {/* A destroy is never one click: the confirmation is the step between the menu and the loss. */}
       {confirmDeleteId && (

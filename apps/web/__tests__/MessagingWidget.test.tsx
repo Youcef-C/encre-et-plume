@@ -20,7 +20,7 @@ function fire(event: string, payload?: unknown) {
   });
 }
 vi.mock('socket.io-client', () => ({ io: () => mockSocket }));
-// « Signaler ce message » uses the app-wide personal-action stub, which reads the router.
+// MC-10 « Signaler ce message » goes through the PUB-6 report hook (its auth gate reads the router).
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/' }));
 
 // The provider drives F-5 badge refresh through this hook — stub it.
@@ -52,6 +52,7 @@ vi.mock('../lib/api', () => ({
   likeMessage: vi.fn(),
   unlikeMessage: vi.fn(),
   getMessageLikes: vi.fn(),
+  createReport: vi.fn().mockResolvedValue({ reportId: 'r1', status: 'queued' }), // MC-10
 }));
 
 import * as api from '../lib/api';
@@ -780,6 +781,18 @@ describe('MessagingWidget — MC-15 actions', () => {
       'Signaler ce message',
       'Bloquer Léa B.',
     ]);
+  });
+
+  it('MC-10: « Signaler ce message » opens the report modal and reports that message', async () => {
+    await openDm([theirMsg]);
+    await screen.findByText('Partante pour le Seinen ?');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions du message de Léa B.' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Signaler ce message' }));
+    const dialog = await screen.findByRole('dialog', { name: /signaler/i });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Spam' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Envoyer le signalement' }));
+    await waitFor(() => expect(api.createReport).toHaveBeenCalledWith({ targetType: 'message', targetId: 'm-theirs', reason: 'spam' }));
+    expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
   });
 
   it('PUB-5: a shared message renders a preview card linking to the target', async () => {

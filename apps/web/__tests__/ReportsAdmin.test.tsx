@@ -196,6 +196,30 @@ describe('ReportsAdmin (AD-2)', () => {
   });
 });
 
+describe('ReportsAdmin (MC-10 message reports)', () => {
+  const message = { ...DETAIL, id: 'r7', targetType: 'message' as const, targetTitle: null, targetOwnerName: 'Nadia B.', targetId: 'm1', targetPath: '/admin/messages/conv-1' };
+
+  it('lists a message report by its sender, never its text', async () => {
+    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    render(<ReportsAdmin />);
+    expect(await screen.findByRole('button', { name: 'Examiner, Message privé, Spam' })).toBeInTheDocument();
+    expect(screen.getByText('de Nadia B.')).toBeInTheDocument();
+    expect(screen.queryByText(/indisponible/)).not.toBeInTheDocument();
+  });
+
+  it('the panel opens the conversation through AD-11 with this report as the purpose, and offers no content action', async () => {
+    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    api.getAdminReport.mockResolvedValue(message);
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Message/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Examiner le signalement' });
+    expect(await within(dialog).findByRole('link', { name: 'Lire la conversation' })).toHaveAttribute('href', '/admin/messages/conv-1?motif=signalement&signalement=r7');
+    expect(within(dialog).queryByRole('button', { name: 'Masquer le contenu' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Avertir Nadia B.' })).toBeInTheDocument(); // the sender can be sanctioned
+  });
+});
+
 describe('ReportsAdmin (AD-6 ban action)', () => {
   const profile = { ...DETAIL, targetType: 'profile' as const, targetTitle: 'Théo M.', targetId: 'u9', targetPath: '/profil/theo' };
   const panel = async (role: 'admin' | 'maintainer') => {
