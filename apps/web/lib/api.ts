@@ -1388,6 +1388,9 @@ export const verifyCorrection = (id: string): Promise<CorrectionDto> =>
 import type { CorrectionReplyDto, CreateCorrectionReplyRequest } from '@encre-et-plume/shared';
 export const replyToCorrection = (id: string, body: CreateCorrectionReplyRequest): Promise<CorrectionReplyDto> =>
   request<CorrectionReplyDto>(`/corrections/${encodeURIComponent(id)}/replies`, { method: 'POST', body: JSON.stringify(body) });
+import type { CorrectionRepliesResponse } from '@encre-et-plume/shared';
+export const listCorrectionReplies = (id: string, cursor?: string): Promise<CorrectionRepliesResponse> =>
+  request<CorrectionRepliesResponse>(`/corrections/${encodeURIComponent(id)}/replies${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
 // CS-24 — resolve a notification's bare uuid refId to the review screen that shows it (404 when the
 // id is not a correction, which is how the resolver route falls back to /projets).

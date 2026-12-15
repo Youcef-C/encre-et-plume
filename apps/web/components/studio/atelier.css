@@ -419,6 +419,20 @@
   padding: 6px 8px;
 }
 .ep-atelier-thread-field::placeholder { color: var(--muted2); font-weight: 700; font-size: 11px; }
+.ep-atelier-thread-more {
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (pointer: coarse) { .ep-atelier-thread-more { min-height: 44px; } }
 .ep-atelier-tag {
   font-size: 10px;
   font-weight: 700;

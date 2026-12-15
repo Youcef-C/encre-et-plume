@@ -78,6 +78,7 @@ export function CorrectionCard({
   onAssign,
   onDelete,
   onReply,
+  onOlderReplies,
 }: {
   c: CorrectionDto;
   caseNo: number | null;
@@ -95,9 +96,12 @@ export function CorrectionCard({
   onDelete: () => void;
   /** Studio 1D « Répondre » — resolves true once the reply is saved (the field then closes). */
   onReply: (text: string) => Promise<boolean>;
+  /** « Voir les réponses précédentes » — the card carries the latest replies only. */
+  onOlderReplies: () => void;
 }) {
   const isAuthor = c.authorId === meId;
   const replies = c.replies ?? [];
+  const replyCount = Math.max(c.replyCount ?? 0, replies.length);
   // « Répondre » opens the field; with text in it, the same button (or Enter) sends.
   const [draft, setDraft] = useState<string | null>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -142,7 +146,7 @@ export function CorrectionCard({
                 c.resolvedInVersion != null && `v${c.resolvedInVersion}`,
                 // CS-19 — resolved in a version a responsable has not integrated (yet): not addressed.
                 c.addressed === false && c.resolvedInVersion != null && c.resolvedInVersion > c.filedAgainstVersion && 'pas encore intégrée',
-                replies.length > 0 && `${replies.length} réponse${replies.length > 1 ? 's' : ''}`,
+                replyCount > 0 && `${replyCount} réponse${replyCount > 1 ? 's' : ''}`,
               ]}
             />
           </div>
@@ -196,6 +200,11 @@ export function CorrectionCard({
           </div>
           {(replies.length > 0 || draft !== null) && (
             <div className="ep-atelier-thread">
+              {replyCount > replies.length && (
+                <button type="button" className="ep-atelier-thread-more" onClick={onOlderReplies} disabled={busy}>
+                  Voir les réponses précédentes
+                </button>
+              )}
               {replies.length > 0 && (
                 <ul aria-label="Réponses">
                   {replies.map((r) => (

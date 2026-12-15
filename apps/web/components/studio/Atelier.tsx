@@ -381,11 +381,28 @@ export default function Atelier({ pageId }: { pageId: string }) {
     setRowError(null);
     try {
       const r = await api.replyToCorrection(c.id, { text });
-      setAll((list) => list.map((x) => (x.id === c.id ? { ...x, replies: [...(x.replies ?? []), r] } : x)));
+      setAll((list) =>
+        list.map((x) => (x.id === c.id ? { ...x, replies: [...(x.replies ?? []), r], replyCount: (x.replyCount ?? x.replies?.length ?? 0) + 1 } : x)),
+      );
       return true;
     } catch (e) {
       setRowError({ id: c.id, message: errMessage(e, 'Réponse refusée.') });
       return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+  // « Voir les réponses précédentes »: the page before the oldest reply shown goes in front of the thread.
+  const olderReplies = async (c: CorrectionDto) => {
+    const oldest = c.replies?.[0];
+    if (!oldest) return;
+    setBusy({ id: c.id });
+    setRowError(null);
+    try {
+      const { items } = await api.listCorrectionReplies(c.id, oldest.id);
+      setAll((list) => list.map((x) => (x.id === c.id ? { ...x, replies: [...items, ...(x.replies ?? [])] } : x)));
+    } catch (e) {
+      setRowError({ id: c.id, message: errMessage(e, 'Les réponses précédentes n’ont pas pu être lues.') });
     } finally {
       setBusy(null);
     }
@@ -579,6 +596,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
       }}
       onDelete={() => setConfirmDel({ kind: 'correction', id: c.id })}
       onReply={(text) => reply(c, text)}
+      onOlderReplies={() => void olderReplies(c)}
     />
   );
   const renderComment = (n: CommentNote) => (

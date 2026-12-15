@@ -59,9 +59,19 @@ export interface CorrectionDto {
   /** CS-19 — CS-5's « addressed » (resolvedInVersion > filedAgainstVersion) AND that version is integrated: a
    *  fix still waiting for « Fusion », or rejected, addresses nothing. Optional for older fixtures. */
   addressed?: boolean;
-  /** Studio 1D « Répondre »: the thread under the correction, oldest first (the first
-   *  CORRECTION_REPLIES_SHOWN). Optional for older fixtures. */
+    /** Studio 1D « Répondre »: the thread under the correction, its LATEST CORRECTION_REPLIES_SHOWN shown
+   *  oldest first. Optional for older fixtures. */
   replies?: CorrectionReplyDto[];
+  /** Studio 1D — every reply the viewer may read; more than `replies.length` → « Voir les réponses
+   *  précédentes » pages the older ones (GET /corrections/:id/replies?cursor=). */
+  replyCount?: number;
+}
+
+/** GET /corrections/:id/replies?cursor= — a page of older replies, oldest first; `nextCursor` = the
+ *  oldest reply of this page when older ones remain, else null. */
+export interface CorrectionRepliesResponse {
+  items: CorrectionReplyDto[];
+  nextCursor: string | null;
 }
 
 export interface CorrectionReplyDto {
@@ -78,8 +88,7 @@ export interface CreateCorrectionReplyRequest {
   text: string;
 }
 export const CORRECTION_REPLY_MAX = 2000;
-/** ponytail: a correction's thread is a few lines, so only its first 50 replies are read; page the thread
- *  if one ever grows past that. */
+/** The replies a correction read carries (its latest), and the page size of the older ones. */
 export const CORRECTION_REPLIES_SHOWN = 50;
 
 export type CreateCorrectionRequest =

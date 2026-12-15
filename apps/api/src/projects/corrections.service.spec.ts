@@ -466,22 +466,76 @@ describe('CorrectionsService', () => {
       id: 'rep-1', correctionId: 'corr-1', authorId: 'acc-yuki', text: 'Je redécoupe la bulle en deux.',
       createdAt: new Date('2026-12-15T09:00:00Z'), author: { displayName: 'Yuki', avatar: null }, ...o,
     });
+    let blocks: { hiddenAuthorIds: jest.Mock; isBlockedPair: jest.Mock };
     beforeEach(() => {
-      prisma.correctionReply = { create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(REPLY({ ...data }))) };
+      prisma.correctionReply = {
+        create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(REPLY({ ...data }))),
+        findMany: jest.fn().mockResolvedValue([]),
+      };
       prisma.correction.findUnique.mockResolvedValue(CORRECTION({ assigneeId: 'acc-noa' }));
+      blocks = { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()), isBlockedPair: jest.fn().mockResolvedValue(false) };
+      service = new CorrectionsService(prisma, pages as any, notifications as any, media as any, s3 as any, gateway as any, blocks as any);
     });
 
-    it('every correction read carries its replies, oldest first, bounded, with their authors', async () => {
-      prisma.correction.findMany.mockResolvedValue([CORRECTION({ replies: [REPLY()] })]);
+    it('every correction read carries its LATEST replies (shown oldest first) and the reply count', async () => {
+      // The read takes the newest first; the card shows them in reading order.
+      prisma.correction.findMany.mockResolvedValue([
+        CORRECTION({ replies: [REPLY({ id: 'rep-2', text: 'Parfait.' }), REPLY()], _count: { replies: 57 } }),
+      ]);
       const res = await service.list('acc-me', 'page-1', {});
-      expect(prisma.correction.findMany.mock.calls[0][0].include.replies).toEqual({
-        orderBy: { createdAt: 'asc' },
+      const include = prisma.correction.findMany.mock.calls[0][0].include;
+      expect(include.replies).toEqual({
+        where: {},
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 50,
         include: { author: { select: { displayName: true, avatar: true } } },
       });
-      expect(res.items[0]!.replies).toEqual([
-        { id: 'rep-1', authorId: 'acc-yuki', authorName: 'Yuki', authorAvatar: null, text: 'Je redécoupe la bulle en deux.', createdAt: '2026-12-15T09:00:00.000Z' },
-      ]);
+      expect(include._count).toEqual({ select: { replies: { where: {} } } });
+      expect(res.items[0]!.replies!.map((r) => r.id)).toEqual(['rep-1', 'rep-2']);
+      expect(res.items[0]!.replies![0]).toEqual({ id: 'rep-1', authorId: 'acc-yuki', authorName: 'Yuki', authorAvatar: null, text: 'Je redécoupe la bulle en deux.', createdAt: '2026-12-15T09:00:00.000Z' });
+      expect(res.items[0]!.replyCount).toBe(57);
+    });
+
+    it('MC-10: a viewer never reads the replies (nor counts them) of an author hidden from them', async () => {
+      blocks.hiddenAuthorIds.mockResolvedValue(new Set(['acc-blocked']));
+      await service.list('acc-me', 'page-1', {});
+      expect(blocks.hiddenAuthorIds).toHaveBeenCalledWith('acc-me');
+      const include = prisma.correction.findMany.mock.calls[0][0].include;
+      expect(include.replies.where).toEqual({ authorId: { notIn: ['acc-blocked'] } });
+      expect(include._count).toEqual({ select: { replies: { where: { authorId: { notIn: ['acc-blocked'] } } } } });
+    });
+
+    it('GET /corrections/:id/replies pages older replies behind a cursor (member-gated, hidden authors out)', async () => {
+      blocks.hiddenAuthorIds.mockResolvedValue(new Set(['acc-blocked']));
+      // 51 rows back (newest first) = one more page exists.
+      const rows = Array.from({ length: 51 }, (_, i) => REPLY({ id: `00000000-0000-7000-8000-${String(100 - i).padStart(12, '0')}`, text: `r${100 - i}` }));
+      prisma.correctionReply.findMany.mockResolvedValue(rows);
+      const cursor = '00000000-0000-7000-8000-000000000101';
+      const res = await service.listReplies('acc-me', 'corr-1', cursor);
+      expect(pages.loadMemberPage).toHaveBeenCalledWith('acc-me', 'page-1');
+      expect(prisma.correctionReply.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { correctionId: 'corr-1', authorId: { notIn: ['acc-blocked'] } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        cursor: { id: cursor },
+        skip: 1,
+        take: 51,
+      }));
+      expect(res.items).toHaveLength(50);
+      expect(res.items[0]!.text).toBe('r51'); // oldest of the page first
+      expect(res.items[49]!.text).toBe('r100');
+      expect(res.nextCursor).toBe(res.items[0]!.id);
+
+      prisma.correctionReply.findMany.mockResolvedValue(rows.slice(0, 3));
+      expect((await service.listReplies('acc-me', 'corr-1')).nextCursor).toBeNull();
+      await expect(service.listReplies('acc-me', 'corr-1', 'pas-un-uuid')).rejects.toBeInstanceOf(BadRequestException);
+      pages.loadMemberPage.mockRejectedValue(new ForbiddenException());
+      await expect(service.listReplies('stranger', 'corr-1')).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('MC-10: a reply never notifies someone in a block with the replier', async () => {
+      blocks.isBlockedPair.mockImplementation((a: string, b: string) => Promise.resolve(a === 'acc-yuki' && b === 'acc-noa'));
+      await service.reply('acc-yuki', 'corr-1', { text: 'Oui' });
+      expect(notifications.create.mock.calls.map((c: any[]) => c[0].recipientId)).toEqual(['acc-me']);
     });
 
     it('a member replies (trimmed); the filer and the assignee are told, never the replier', async () => {

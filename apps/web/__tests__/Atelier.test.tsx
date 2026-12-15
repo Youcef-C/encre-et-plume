@@ -29,6 +29,7 @@ vi.mock('../lib/api', () => ({
   updateCorrection: vi.fn(),
   verifyCorrection: vi.fn(),
   replyToCorrection: vi.fn(),
+  listCorrectionReplies: vi.fn(),
   deleteCorrection: vi.fn(),
   validateReview: vi.fn(),
   addCaseComment: vi.fn(),
@@ -333,12 +334,32 @@ describe('Atelier — « Répondre » (Studio 1D)', () => {
     expect(screen.getByRole('button', { name: 'Répondre' })).toBeInTheDocument();
   });
 
+  it('past the latest replies, « Voir les réponses précédentes » pages the older ones in front', async () => {
+    const user = userEvent.setup();
+    mocked.getReview.mockResolvedValue(payload([correction({ replies: [{ ...REPLY, id: 'r60', text: 'La dernière.' }], replyCount: 3 })]));
+    mocked.listCorrectionReplies.mockResolvedValue({
+      items: [{ ...REPLY, id: 'r1', text: 'La première.' }, { ...REPLY, id: 'r2', text: 'La deuxième.' }],
+      nextCursor: null,
+    });
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Voir les réponses précédentes' }));
+    expect(api.listCorrectionReplies).toHaveBeenCalledWith('corr-1', 'r60');
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Réponses' })).getAllByRole('listitem')).toHaveLength(3));
+    expect(within(screen.getByRole('list', { name: 'Réponses' })).getAllByRole('listitem').map((i) => i.textContent)).toEqual([
+      expect.stringContaining('La première.'),
+      expect.stringContaining('La deuxième.'),
+      expect.stringContaining('La dernière.'),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Voir les réponses précédentes' })).toBeNull(); // all 3 shown
+  });
+
   it('a resolved correction counts its replies', async () => {
-    const closed = correction({ status: 'corrige', resolvedById: 'me', resolvedByName: 'Maya Chen', replies: [REPLY] });
+    const closed = correction({ status: 'corrige', resolvedById: 'me', resolvedByName: 'Maya Chen', replies: [REPLY], replyCount: 4 });
     mocked.getReview.mockResolvedValue(payload([closed]));
     render(<Atelier pageId="p7" />);
     await ready();
-    expect(screen.getByText(/^Résolu par Maya/).closest('.ep-atelier-resolved')).toHaveTextContent('1 réponse');
+    expect(screen.getByText(/^Résolu par Maya/).closest('.ep-atelier-resolved')).toHaveTextContent('4 réponses'); // the count, not the page
     expect(screen.queryByRole('button', { name: 'Répondre' })).toBeNull();
   });
 });

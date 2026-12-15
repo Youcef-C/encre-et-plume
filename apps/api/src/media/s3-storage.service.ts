@@ -120,6 +120,12 @@ export class S3StorageService {
    * expiring on the first 5-minute boundary at least `ttl` seconds from now. Reads repeated within the
    * window (a Studio workspace reload after every edit) then hit the browser's HTTP cache instead of
    * re-downloading every private image. A URL lives between `ttl` and `ttl` + 5 minutes.
+   *
+   * Clock assumption: every API instance's clock is NTP-synced with the others and with storage. The
+   * signature is dated up to 5 minutes in the PAST, which SigV4 (S3, MinIO) accepts: it checks the expiry
+   * and only rejects a date too far in the future (~15 min skew). Two instances whose clocks straddle a
+   * window boundary sign different URLs (a cache miss, never an error); a host running fast by more than
+   * the allowed skew would sign URLs storage refuses, as every other presign here would too.
    */
   async presignGetStable(key: string, ttl: number, now = Date.now()): Promise<string> {
     const start = Math.floor(now / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS;

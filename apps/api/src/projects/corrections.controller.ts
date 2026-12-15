@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   CorrectionDto,
+  CorrectionRepliesResponse,
   CorrectionReplyDto,
   CorrectionListResponse,
   CorrectionLocationResponse,
@@ -78,6 +79,12 @@ export class CorrectionsController {
   @Patch(':id')
   updateStatus(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: UpdateCorrectionDto): Promise<CorrectionDto> {
     return this.corrections.updateStatus(req.accountId, id, dto);
+  }
+
+  /** Studio 1D — the older replies of a correction's thread, a page at a time (member-gated). */
+  @Get(':id/replies')
+  replies(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Query('cursor') cursor?: string): Promise<CorrectionRepliesResponse> {
+    return this.corrections.listReplies(req.accountId, id, cursor || undefined);
   }
 
   /** Studio 1D « Répondre » — any project member adds to the thread under a correction. */
