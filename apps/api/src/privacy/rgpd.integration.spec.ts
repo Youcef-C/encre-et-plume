@@ -689,13 +689,16 @@ describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on,
 
   afterAll(async () => {
     if (!dbAvailable || !g.work) return;
-    await prisma.groupEvent.deleteMany({ where: { workId: { in: [g.work, g.work2] } } });
-    await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: { in: [g.work, g.work2] } } });
-    await prisma.conversation.deleteMany({ where: { projectId: { in: [g.project, g.project2] } } });
-    await prisma.project.deleteMany({ where: { id: { in: [g.project, g.project2] } } });
-    await prisma.workCreator.deleteMany({ where: { workId: { in: [g.work, g.work2] } } });
-    await prisma.work.deleteMany({ where: { id: { in: [g.work, g.work2] } } });
-    await prisma.account.deleteMany({ where: { id: { in: [g.owner, g.lead, g.m1, g.m2] } } });
+    const works = [g.work, g.work2, g.work3].filter(Boolean);
+    const projects = [g.project, g.project2, g.project3].filter(Boolean);
+    await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
+    await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: { in: works } } });
+    await prisma.conversation.deleteMany({ where: { projectId: { in: projects } } });
+    await prisma.project.deleteMany({ where: { id: { in: projects } } });
+    await prisma.workCreator.deleteMany({ where: { workId: { in: works } } });
+    await prisma.work.deleteMany({ where: { id: { in: works } } });
+    await prisma.userActionLog.deleteMany({ where: { actorId: { in: (g.r ?? '').split(',').filter(Boolean) } } });
+    await prisma.account.deleteMany({ where: { id: { in: [g.owner, g.lead, g.m1, g.m2, ...(g.r ?? '').split(',').filter(Boolean)] } } });
   });
 
   it('ownership goes to the earliest live co-leader (recorded); GET members works for the others; a revoke keeps the shares at 100', async () => {
@@ -751,6 +754,34 @@ describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on,
     const shares = await prisma.workCreator.findMany({ where: { workId: work.id, retiredAt: null }, select: { accountId: true, sharePct: true } });
     expect(shares.reduce((s, r) => s + r.sharePct, 0)).toBe(100);
     expect(shares.find((r) => r.accountId === g.m1)?.sharePct).toBe(50 + Math.round((30 * 50) / 70)); // 71: pro rata of 50 / 20
+  });
+
+  it('MR-7 carry: two members of such a project leave AT ONCE: the credits are locked (Project, Work, then WorkCreator), the shares stay at 100', async () => {
+    if (!dbAvailable) return;
+    const t = randomUUID().slice(0, 8);
+    const mk = (n: string) => prisma.account.create({ data: { displayName: `Race ${n} ${t}`, email: `race-${n}-${t}@example.test`, passwordHash: 'x', profileSlug: `race-${n}-${t}` } });
+    const [a, b, c] = await Promise.all([mk('a'), mk('b'), mk('c')]);
+    g.r = [a.id, b.id, c.id].join(',');
+    const work = await prisma.work.create({ data: { slug: `own3-${t}`, title: 'Atelier en course', genre: 'Seinen', publishedAt: new Date() } });
+    const project = await prisma.project.create({ data: { ownerId: g.owner, title: 'Atelier en course', workId: work.id, slug: `own3-${t}` } });
+    Object.assign(g, { work3: work.id, project3: project.id });
+    await prisma.workCreator.createMany({
+      data: [
+        { workId: work.id, accountId: g.owner, role: 'scenariste', groupRole: 'member', sharePct: 0, retiredAt: new Date() },
+        { workId: work.id, accountId: a.id, role: 'dessinateur', groupRole: 'leader', sharePct: 40, order: 1 },
+        { workId: work.id, accountId: b.id, role: 'dessinateur', groupRole: 'member', sharePct: 30, order: 2 },
+        { workId: work.id, accountId: c.id, role: 'dessinateur', groupRole: 'member', sharePct: 30, order: 3 },
+      ],
+    });
+    const [rb, rc] = await Promise.all([b, c].map((x) => prisma.workCreator.findFirstOrThrow({ where: { workId: work.id, accountId: x.id } })));
+    // Both leave in the same instant (leaving is each one's own call): each one's share goes to whoever is left.
+    const results = await Promise.allSettled([members().revokeMember(b.id, rb.id), members().revokeMember(c.id, rc.id)]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    const live = await prisma.workCreator.findMany({ where: { workId: work.id, retiredAt: null }, select: { accountId: true, sharePct: true } });
+    expect(live).toEqual([{ accountId: a.id, sharePct: 100 }]);
+    // Each departure versioned the split it left behind, and the last one is the live split.
+    const latest = await prisma.revenueSplit.findFirstOrThrow({ where: { scope: 'project', scopeId: work.id }, orderBy: { version: 'desc' } });
+    expect(latest.shares).toEqual([{ accountId: a.id, pct: 100 }]);
   });
 });
 

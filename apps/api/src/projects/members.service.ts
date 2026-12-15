@@ -371,6 +371,16 @@ export class MembersService {
     // the owner's row (new members always join at 0 %).
     const ownerRow = project.work?.creators.find((c) => c.accountId === project.ownerId);
     await this.prisma.$transaction(async (tx) => {
+      // The group's live credits are read and redistributed below: lock them FIRST, in the order every writer uses
+      // (Project, then Work, then WorkCreator: the erasure, CS-11), so two departures at once never both read the
+      // shares before the other's write (a lost update drifts from 100 %). NO KEY UPDATE on the parents: a concurrent
+      // insert of a child row (an event, a new member) only takes KEY SHARE there and is never blocked by it.
+      // Transaction-scoped row locks: PgBouncer-safe.
+      await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${project.id}::uuid FOR NO KEY UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Work" WHERE id = ${project.workId}::uuid FOR NO KEY UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "WorkCreator" WHERE "workId" = ${project.workId}::uuid AND "retiredAt" IS NULL ORDER BY id FOR UPDATE`;
+      // The share it leaves is the one it holds NOW (another change may have moved it since the read above).
+      const share = (await tx.workCreator.findUnique({ where: { id: memberId }, select: { sharePct: true } }))?.sharePct ?? row.sharePct;
       // MR-1 « attributed when EARNED »: pin the split in force before the change, version the new one after.
       await snapshotSplit(tx, 'project', project.workId);
       // RETIRE, never delete (CLAUDE.md): the credit (role, order) stays on the work; access, toggles and
@@ -386,19 +396,19 @@ export class MembersService {
       // MC-9's /conversations/:id/messages authorizes on the participant row alone, so a row left
       // behind is read+write access to the team thread for an account that is no longer a member.
       await setProjectConversationMember(tx as never, project.id, row.accountId, 'remove');
-      if (ownerRow && row.sharePct > 0) {
-        // N2: atomic increment — a precomputed `ownerRow.sharePct + row.sharePct` read from the
+      if (ownerRow && share > 0) {
+        // N2: atomic increment — a precomputed `ownerRow.sharePct + share` read from the
         // pre-transaction snapshot loses one transfer when two revokes race (sum ≠ 100).
-        await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: row.sharePct } } });
-      } else if (row.sharePct > 0) {
+        await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: share } } });
+      } else if (share > 0) {
         // F-14 fallback: the owner holds no live row (erased before its project passed on): the share goes to the
-        // remaining live members pro rata, as an erasure does, read inside this transaction.
+        // remaining live members pro rata, as an erasure does, read inside this transaction under the locks above.
         const others = await tx.workCreator.findMany({
           where: { workId: project.workId, retiredAt: null },
           select: { id: true, accountId: true, sharePct: true },
           orderBy: { accountId: 'asc' },
         });
-        const next = redistributeShare(row.sharePct, others.map((o) => ({ accountId: o.accountId, pct: o.sharePct })));
+        const next = redistributeShare(share, others.map((o) => ({ accountId: o.accountId, pct: o.sharePct })));
         for (const [i, o] of others.entries()) {
           if (next[i].pct !== o.sharePct) await tx.workCreator.update({ where: { id: o.id }, data: { sharePct: next[i].pct } });
         }
@@ -411,7 +421,7 @@ export class MembersService {
           actorId: accountId,
           subjectId: row.accountId,
           kind: leaving ? 'left' : 'removed',
-          before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: row.sharePct },
+          before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: share },
         },
       });
       // CS-11: they stay a rights-holder (former co-author), but a departure can complete the agreement (a version that

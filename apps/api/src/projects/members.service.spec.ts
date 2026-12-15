@@ -563,8 +563,22 @@ describe('MembersService', () => {
       });
     });
 
+    it('locks Project, then Work, then the live credits, before any read or write of the shares (MR-7 carry)', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      await service.revokeMember('acc-me', 'wc-yuki');
+      const sql = prisma.$queryRaw.mock.calls.map((c: [TemplateStringsArray]) => c[0].join('?'));
+      expect(sql.slice(0, 3)).toEqual([
+        'SELECT id FROM "Project" WHERE id = ?::uuid FOR NO KEY UPDATE',
+        'SELECT id FROM "Work" WHERE id = ?::uuid FOR NO KEY UPDATE',
+        'SELECT id FROM "WorkCreator" WHERE "workId" = ?::uuid AND "retiredAt" IS NULL ORDER BY id FOR UPDATE',
+      ]);
+      expect(prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(prisma.workCreator.updateMany.mock.invocationCallOrder[0]);
+    });
+
     it('records the removal in the group history — what they held, by whom', async () => {
       setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      // The share it leaves is re-read under the locks (MR-7 carry): what it holds at that moment.
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 40 });
       await service.revokeMember('acc-me', 'wc-yuki');
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({
         data: {
