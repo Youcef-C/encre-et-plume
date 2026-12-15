@@ -28,7 +28,12 @@ export type EmailTemplateKey =
   | 'payment_failed' // MR-4: a renewal the bank refused (the first failure, then each relance)
   | 'payout_sent' // MR-6: a payout transferred
   | 'payout_failed' // MR-6: a payout refused (by the provider for good, or by the bank)
-  | 'report_decided'; // PUB-6 × AD-2: the staff decision on a report the person submitted
+  | 'report_decided' // PUB-6 × AD-2: the staff decision on a report the person submitted
+  | 'new_chapter' // PUB-1/PUB-4: a new chapter of a work the person follows
+  | 'application_received' // MC-5: someone applied to the person's call
+  | 'invitation_received' // MC-3: someone proposes to collaborate
+  | 'application_answered' // MC-6/MC-7: the call owner accepted or did not retain the person's application
+  | 'support_received'; // MR-1/MR-3: a new supporter or a donation
 
 /**
  * A mandatory e-mail (account, money, moderation) is always sent. An opt-out one names the F-15 preference
@@ -65,6 +70,12 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   payout_failed: { key: 'payout_failed', group: 'argent', mandatory: true }, // MR-6
   // F-16 Modération: the answer to the person's own report (safety: they asked for it), never opted out of.
   report_decided: { key: 'report_decided', group: 'moderation', mandatory: true }, // PUB-6 × AD-2
+  // F-16 Engagement: opt-out, each under the F-15 category its unsubscribe link turns off.
+  new_chapter: { key: 'new_chapter', group: 'engagement', mandatory: false, pref: 'releases' },
+  application_received: { key: 'application_received', group: 'engagement', mandatory: false, pref: 'applications' },
+  invitation_received: { key: 'invitation_received', group: 'engagement', mandatory: false, pref: 'applications' },
+  application_answered: { key: 'application_answered', group: 'engagement', mandatory: false, pref: 'applications' },
+  support_received: { key: 'support_received', group: 'engagement', mandatory: false, pref: 'reactions' },
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -196,6 +207,46 @@ export interface ReportDecidedEmailData {
   outcome: 'actioned' | 'dismissed';
 }
 
+/** PUB-1/PUB-4: `chapter` is « Chapitre 12 » or « Chapitre 12 : Titre »; `url` the reader at that chapter. */
+export interface NewChapterEmailData {
+  displayName: string;
+  workTitle: string;
+  chapter: string;
+  url: string;
+}
+
+/** MC-5: `url` is « Candidatures reçues ». */
+export interface ApplicationReceivedEmailData {
+  displayName: string;
+  applicantName: string;
+  callTitle: string;
+  url: string;
+}
+
+/** MC-3: `projectTitle` when the invitation is to a project; `url` is « Invitations ». */
+export interface InvitationReceivedEmailData {
+  displayName: string;
+  senderName: string;
+  projectTitle?: string;
+  url: string;
+}
+
+/** MC-6/MC-7: `url` is « Mes candidatures ». */
+export interface ApplicationAnsweredEmailData {
+  displayName: string;
+  callTitle: string;
+  decision: 'accepted' | 'rejected';
+  url: string;
+}
+
+/** MR-1/MR-3: `notice` is the in-app sentence (who, how much or which tier, which page). */
+export interface SupportReceivedEmailData {
+  displayName: string;
+  kind: 'donation' | 'subscription';
+  notice: string;
+  url: string;
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -225,4 +276,9 @@ export type EmailDataByTemplate = {
   payout_sent: PayoutSentEmailData; // MR-6
   payout_failed: PayoutFailedEmailData; // MR-6
   report_decided: ReportDecidedEmailData; // PUB-6 × AD-2
+  new_chapter: NewChapterEmailData; // PUB-1/PUB-4
+  application_received: ApplicationReceivedEmailData; // MC-5
+  invitation_received: InvitationReceivedEmailData; // MC-3
+  application_answered: ApplicationAnsweredEmailData; // MC-6/MC-7
+  support_received: SupportReceivedEmailData; // MR-1/MR-3
 };

@@ -345,6 +345,92 @@ export function renderReportDecidedEmail(params: Record<string, string>): { subj
   };
 }
 
+// ── Engagement (opt-out: EmailProcessor adds the unsubscribe link of each one's category) ─────────────────
+
+/** PUB-1/PUB-4: a new chapter of a work the person follows. */
+export function renderNewChapterEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Nouveau chapitre : ${params['workTitle'] ?? ''} | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `« ${params['workTitle'] ?? ''} » vient de publier : ${params['chapter'] ?? ''}.`,
+      ``,
+      `Lire maintenant : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MC-5: someone applied to the person's call. */
+export function renderApplicationReceivedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Nouvelle candidature : ${params['callTitle'] ?? ''} | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `${params['applicantName'] ?? ''} a candidaté à votre appel « ${params['callTitle'] ?? ''} ».`,
+      ``,
+      `Découvrir sa candidature et y répondre : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MC-3: someone proposes to collaborate (on a project, or in general). */
+export function renderInvitationReceivedEmail(params: Record<string, string>): { subject: string; text: string } {
+  const on = params['projectTitle'] ? ` sur « ${params['projectTitle']} »` : '';
+  return {
+    subject: `${params['senderName'] ?? ''} vous propose de collaborer | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `${params['senderName'] ?? ''} vous propose de collaborer${on}.`,
+      ``,
+      `Voir la proposition et y répondre : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MC-6/MC-7: the call owner's answer to the person's application. */
+export function renderApplicationAnsweredEmail(params: Record<string, string>): { subject: string; text: string } {
+  const accepted = params['decision'] === 'accepted';
+  return {
+    subject: accepted ? `Votre candidature est acceptée | Encre & Plume` : `Réponse à votre candidature | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      accepted
+        ? `Bonne nouvelle : votre candidature à « ${params['callTitle'] ?? ''} » est acceptée. Vous êtes maintenant en contact avec la personne qui a publié l'appel.`
+        : `Votre candidature à « ${params['callTitle'] ?? ''} » n'a pas été retenue. D'autres appels vous attendent sur Encre & Plume.`,
+      ``,
+      `Vos candidatures : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MR-1/MR-3: a new supporter or a donation (the in-app sentence). */
+export function renderSupportReceivedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: params['kind'] === 'donation' ? `Vous avez reçu un don | Encre & Plume` : `Vous avez un nouveau soutien | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `${params['notice'] ?? ''}.`,
+      ``,
+      `Le détail est dans vos revenus : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -439,6 +525,21 @@ export function renderEmail(
       break;
     case 'report_decided': // PUB-6 × AD-2
       raw = renderReportDecidedEmail(params);
+      break;
+    case 'new_chapter': // PUB-1/PUB-4
+      raw = renderNewChapterEmail(params);
+      break;
+    case 'application_received': // MC-5
+      raw = renderApplicationReceivedEmail(params);
+      break;
+    case 'invitation_received': // MC-3
+      raw = renderInvitationReceivedEmail(params);
+      break;
+    case 'application_answered': // MC-6/MC-7
+      raw = renderApplicationAnsweredEmail(params);
+      break;
+    case 'support_received': // MR-1/MR-3
+      raw = renderSupportReceivedEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

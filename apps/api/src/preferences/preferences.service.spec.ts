@@ -178,9 +178,17 @@ describe('NotificationPreferencesService', () => {
       expect(prisma.notificationPreference.findUnique).not.toHaveBeenCalled();
     });
 
+    it('F-16: the types that now have an e-mail follow the same category in the app', async () => {
+      prisma.notificationPreference.findUnique.mockResolvedValue({ enabled: false });
+      for (const [type, pref] of [['release', 'releases'], ['invitation', 'applications'], ['application_accepted', 'applications'], ['application_rejected', 'applications'], ['support', 'reactions'], ['donation', 'reactions']] as const) {
+        await expect(service.isInAppAllowed(ACCOUNT_ID, type)).resolves.toBe(false);
+        expect(prisma.notificationPreference.findUnique).toHaveBeenLastCalledWith({ where: { accountId_type_channel: { accountId: ACCOUNT_ID, type: pref, channel: 'in_app' } } });
+      }
+    });
+
     it('returns true for unmapped NotifTypes (no toggle exists)', async () => {
-      // 'invitation' has no mapping in NOTIF_TYPE_TO_PREF
-      const allowed = await service.isInAppAllowed(ACCOUNT_ID, 'invitation');
+      // 'comment' has no mapping in NOTIF_TYPE_TO_PREF
+      const allowed = await service.isInAppAllowed(ACCOUNT_ID, 'comment');
       expect(allowed).toBe(true);
       expect(prisma.notificationPreference.findUnique).not.toHaveBeenCalled();
     });

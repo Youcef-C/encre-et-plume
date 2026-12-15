@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type {
@@ -26,6 +27,10 @@ import { setProjectConversationMember } from '../projects/project-conversation';
 import type { CreateInvitationDto } from './dto/create-invitation.dto';
 import type { RespondInvitationDto } from './dto/respond-invitation.dto';
 import { QueueService } from '../queue/queue.service';
+import { EmailService } from '../email/email.service';
+import { webOrigin } from '../payments/payment-provider';
+
+const logger = new Logger('InvitationsService');
 
 // Account fields needed to build an InvitationUserRef + gate the recipient.
 const USER_SELECT = {
@@ -109,6 +114,8 @@ export class InvitationsService {
     private readonly connections: ConnectionsService,
     private readonly blocks: BlocksService,
     private readonly queue: QueueService,
+    // F-16: the recipient's e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   /**
@@ -193,6 +200,15 @@ export class InvitationsService {
       refId: row.id,
       sourceUserId: fromUserId,
     });
+    // F-16 (opt-out « Demandes & candidatures »): a request to collaborate. Best-effort: the invitation is committed.
+    await this.email
+      ?.sendToAccount(
+        'invitation_received',
+        row.toUserId,
+        { senderName: row.fromUser.displayName, projectTitle: row.project?.title, url: `${webOrigin()}/invitations` },
+        { idempotencyKey: `invitation-received-${row.id}` },
+      )
+      .catch((e: Error) => logger.error(`invitation ${row.id} e-mail failed: ${e.message}`));
 
     return { toUser, status: 'sent', invitation: toInvitationDto(row) };
   }

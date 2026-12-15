@@ -6,6 +6,7 @@ import type { NotifType } from './notification.js';
 export type NotificationPrefType =
   | 'messages'
   | 'applications'
+  | 'releases'     // F-16: new chapters of what the person follows
   | 'reactions'
   | 'account'      // mandatory (Compte & sécurité)
   | 'moderation';  // mandatory (Modération)
@@ -26,6 +27,7 @@ export interface NotificationTypeMeta {
 export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
   { type: 'messages',     group: 'Messages',                defaultInApp: true, defaultEmail: true, mandatory: false },
   { type: 'applications', group: 'Demandes & candidatures', defaultInApp: true, defaultEmail: true, mandatory: false },
+  { type: 'releases',     group: 'Nouveaux chapitres',      defaultInApp: true, defaultEmail: true, mandatory: false },
   { type: 'reactions',    group: 'Soutiens & réactions',    defaultInApp: true, defaultEmail: true, mandatory: false },
   { type: 'account',      group: 'Compte & sécurité',       defaultInApp: true, defaultEmail: true, mandatory: true  },
   { type: 'moderation',   group: 'Modération',              defaultInApp: true, defaultEmail: true, mandatory: true  },
@@ -47,7 +49,13 @@ export const NOTIF_TYPE_TO_PREF: Partial<Record<NotifType, NotificationPrefType>
   report:      'moderation',
   moderation:  'moderation', // AD-4: mandatory, a revoke is never silent
   system:      'account',
-  // ponytail: invitation/project_activity/release/comment have no emitter today — register when they land.
+  // F-16: the types that have an e-mail follow the same category in the app.
+  release:              'releases',
+  invitation:           'applications',
+  application_accepted: 'applications',
+  application_rejected: 'applications',
+  support:              'reactions',
+  donation:             'reactions',
 };
 
 // ── DTOs ─────────────────────────────────────────────────────────────────────

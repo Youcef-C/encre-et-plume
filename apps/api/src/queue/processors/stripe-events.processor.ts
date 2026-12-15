@@ -73,7 +73,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       await this.notifyBankFailure(notice, eventId);
     } else if (notice?.kind === 'payment_failed') {
       await this.mailPaymentFailed(notice, eventId);
-    } else if (notice) await this.notifyOwner(notice);
+    } else if (notice) await this.notifyOwner(notice, eventId);
   }
 
   /** F-16 (mandatory, money): the supporter whose renewal the bank refused; each provider retry that fails is a relance. Best-effort, after commit. */
@@ -130,31 +130,33 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     }
   }
 
-  private async notifyOwner(a: Extract<Notice, { kind: 'subscription' | 'donation' }>): Promise<void> {
+  private async notifyOwner(a: Extract<Notice, { kind: 'subscription' | 'donation' }>, eventId: string): Promise<void> {
     try {
       const target = await resolveSupportScope(this.prisma, a.scope, a.scopeId);
       if (!target?.ownerId) return;
       const onWork = a.scope === 'project';
+      // Whole euros for a donation (the donation DTO allows nothing else).
+      const message =
+        a.kind === 'donation'
+          ? onWork
+            ? `${a.donorName} a fait un don de ${a.amountCents / 100} € à « ${target.title} »`
+            : `${a.donorName} vous a fait un don de ${a.amountCents / 100} €`
+          : onWork
+            ? `${a.supporterName} soutient « ${target.title} » (palier ${a.tierName})`
+            : `${a.supporterName} vous soutient (palier ${a.tierName})`;
+      // F-16 (opt-out « Soutiens & réactions »): the same sentence by e-mail; a donation keyed by itself, a first activation by its event.
+      await this.email
+        ?.sendToAccount(
+          'support_received',
+          target.ownerId,
+          { kind: a.kind, notice: message, url: `${webOrigin()}${a.kind === 'donation' ? '/revenus/dons' : '/revenus'}` },
+          { idempotencyKey: `support-received-${a.kind === 'donation' ? a.donationId : eventId}` },
+        )
+        .catch((e: Error) => this.logger.error(`support e-mail failed for ${a.scope} ${a.scopeId}: ${e.message}`));
       await this.notifications.create(
         a.kind === 'donation'
-          ? {
-              recipientId: target.ownerId,
-              type: 'donation',
-              refId: a.donationId,
-              sourceUserId: a.donorId,
-              // Whole euros (the donation DTO allows nothing else).
-              message: onWork
-                ? `${a.donorName} a fait un don de ${a.amountCents / 100} € à « ${target.title} »`
-                : `${a.donorName} vous a fait un don de ${a.amountCents / 100} €`,
-            }
-          : {
-              recipientId: target.ownerId,
-              type: 'support',
-              sourceUserId: a.supporterId,
-              message: onWork
-                ? `${a.supporterName} soutient « ${target.title} » (palier ${a.tierName})`
-                : `${a.supporterName} vous soutient (palier ${a.tierName})`,
-            },
+          ? { recipientId: target.ownerId, type: 'donation', refId: a.donationId, sourceUserId: a.donorId, message }
+          : { recipientId: target.ownerId, type: 'support', sourceUserId: a.supporterId, message },
       );
     } catch (e) {
       // Ids only: names and amounts stay out of the logs (RGPD).

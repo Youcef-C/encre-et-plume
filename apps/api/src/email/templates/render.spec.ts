@@ -262,3 +262,57 @@ describe('renderEmail — Modération: report_decided (PUB-6 × AD-2), mandatory
     expect(text).not.toMatch(/[—·]/);
   });
 });
+
+describe('renderEmail — Engagement (opt-out via F-15)', () => {
+  const unsub = 'https://web.test/desabonnement?token=t';
+  const plain = (subject: string, text: string) => expect(`${subject}${text}`).not.toMatch(/[—·]/);
+
+  it('new_chapter: the work, the chapter, the link to read it, and the unsubscribe link (html footer and text)', () => {
+    const { subject, text, html } = renderEmail('new_chapter', { displayName: 'Léa', workTitle: 'Lames de Brume', chapter: 'Chapitre 12 : La passe du nord', url: 'https://web.test/lecteur/lames-de-brume?chapitre=12', unsubscribeUrl: unsub });
+    expect(subject).toBe('Nouveau chapitre : Lames de Brume | Encre & Plume');
+    expect(text).toContain('« Lames de Brume » vient de publier : Chapitre 12 : La passe du nord.');
+    expect(text).toContain('https://web.test/lecteur/lames-de-brume?chapitre=12');
+    expect(html).toContain('Se désabonner');
+    expect(html).toContain(unsub);
+    expect(text).toContain(`Se désabonner de ces e-mails : ${unsub}`);
+    plain(subject, text);
+  });
+
+  it('application_received: who applied to which call, where to answer', () => {
+    const { subject, text } = renderEmail('application_received', { displayName: 'Aya', applicantName: 'Camille Roux', callTitle: 'Polar nocturne', url: 'https://web.test/candidatures-recues' });
+    expect(subject).toBe('Nouvelle candidature : Polar nocturne | Encre & Plume');
+    expect(text).toContain('Camille Roux a candidaté à votre appel « Polar nocturne ».');
+    expect(text).toContain('https://web.test/candidatures-recues');
+    plain(subject, text);
+  });
+
+  it('invitation_received: who proposes to collaborate, on which project when there is one', () => {
+    const withProject = renderEmail('invitation_received', { displayName: 'Aya', senderName: 'Théo', projectTitle: 'Néon Sutra', url: 'https://web.test/invitations' });
+    expect(withProject.subject).toBe('Théo vous propose de collaborer | Encre & Plume');
+    expect(withProject.text).toContain('Théo vous propose de collaborer sur « Néon Sutra ».');
+    const without = renderEmail('invitation_received', { displayName: 'Aya', senderName: 'Théo', url: 'https://web.test/invitations' });
+    expect(without.text).toContain('Théo vous propose de collaborer.');
+    plain(withProject.subject, `${withProject.text}${without.text}`);
+  });
+
+  it('application_answered: accepted or not retained, the call, where to see it', () => {
+    const yes = renderEmail('application_answered', { displayName: 'Léa', callTitle: 'Polar nocturne', decision: 'accepted', url: 'https://web.test/mes-candidatures' });
+    expect(yes.subject).toBe('Votre candidature est acceptée | Encre & Plume');
+    expect(yes.text).toContain('Bonne nouvelle : votre candidature à « Polar nocturne » est acceptée.');
+    const no = renderEmail('application_answered', { displayName: 'Léa', callTitle: 'Polar nocturne', decision: 'rejected', url: 'https://web.test/mes-candidatures' });
+    expect(no.subject).toBe("Réponse à votre candidature | Encre & Plume");
+    expect(no.text).toContain("Votre candidature à « Polar nocturne » n'a pas été retenue.");
+    expect(no.text).toContain('https://web.test/mes-candidatures');
+    plain(`${yes.subject}${no.subject}`, `${yes.text}${no.text}`);
+  });
+
+  it('support_received: a donation or a new supporter, the in-app sentence, where to see it', () => {
+    const don = renderEmail('support_received', { displayName: 'Aya', kind: 'donation', notice: 'Théo a fait un don de 5 € à « Néon Sutra »', url: 'https://web.test/revenus/dons' });
+    expect(don.subject).toBe('Vous avez reçu un don | Encre & Plume');
+    expect(don.text).toContain('Théo a fait un don de 5 € à « Néon Sutra ».');
+    const sub = renderEmail('support_received', { displayName: 'Aya', kind: 'subscription', notice: 'Théo vous soutient (palier Mécène)', url: 'https://web.test/revenus' });
+    expect(sub.subject).toBe('Vous avez un nouveau soutien | Encre & Plume');
+    expect(sub.text).toContain('Théo vous soutient (palier Mécène).');
+    plain(`${don.subject}${sub.subject}`, `${don.text}${sub.text}`);
+  });
+});

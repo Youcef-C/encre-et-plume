@@ -2,7 +2,7 @@
  * F-15 — Notification & e-mail preferences — Playwright e2e suite
  *
  * Covers:
- *   FE-1  /parametres renders 5-category matrix with French group labels
+ *   FE-1  /parametres renders the category matrix (F-16 added « Nouveaux chapitres ») with French group labels
  *   FE-2  Mandatory rows ("Compte & sécurité", "Modération") show "Toujours envoyé", no switch
  *   FE-3  Toggle non-mandatory in-app switch → "Préférences enregistrées." toast; reload → persists
  *   FE-4  /desabonnement?token=… → success: "Vous ne recevrez plus ces e-mails." + link to /parametres
@@ -174,9 +174,9 @@ async function signUpVerifyAndLoginApi(
   return { accountId: me.id };
 }
 
-// ── F15-E2E-1: Matrix renders with 5 categories, mandatory rows locked ────────
+// ── F15-E2E-1: Matrix renders every category, mandatory rows locked ───────────
 
-test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Toujours envoyé"', async ({ page }) => {
+test('F15-E2E-1: /parametres renders the category matrix; mandatory rows show "Toujours envoyé"', async ({ page }) => {
   const email = freshEmail();
   await signUpVerifyAndLogin(page, email, 'F15 Matrix');
 
@@ -189,14 +189,15 @@ test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Tou
   const section = page.locator('details#notifications');
   await expect(section).toBeVisible({ timeout: 8_000 });
 
-  // 5 rows (role="group", named by the category) = 5 NOTIFICATION_TYPES
+  // One row (role="group", named by the category) per NOTIFICATION_TYPES entry
   const groups = section.getByRole('group');
-  await expect(groups).toHaveCount(5, { timeout: 8_000 });
+  await expect(groups).toHaveCount(6, { timeout: 8_000 });
 
-  // All 5 French category labels present
+  // Every French category label present
   const expectedLabels = [
     'Messages',
     'Demandes & candidatures',
+    'Nouveaux chapitres', // F-16
     'Soutiens & réactions',
     'Compte & sécurité',
     'Modération',
@@ -213,7 +214,7 @@ test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Tou
   }
 
   // Non-mandatory rows: 2 switches each (Site = « Dans l'app » + E-mail)
-  for (const nonMandatory of ['Messages', 'Demandes & candidatures', 'Soutiens & réactions']) {
+  for (const nonMandatory of ['Messages', 'Demandes & candidatures', 'Nouveaux chapitres', 'Soutiens & réactions']) {
     const fieldset = section.getByRole('group', { name: nonMandatory });
     await expect(fieldset.getByRole('switch')).toHaveCount(2);
   }

@@ -70,3 +70,51 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
     expect(notifications.create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('NotificationsFanoutProcessor release (PUB-1/PUB-4 × F-16): the in-app notice and the e-mail, once each', () => {
+  const setup = (chapter: unknown = { number: 12, title: 'La passe du nord', work: { title: 'Lames de Brume', slug: 'lames-de-brume' } }) => {
+    const order: string[] = [];
+    const prisma = { chapter: { findUnique: jest.fn().mockResolvedValue(chapter) } };
+    const notifications = { create: jest.fn(async () => void order.push('in-app')) };
+    const email = { sendToAccount: jest.fn(async () => void order.push('email')) };
+    return { prisma, notifications, email, order, p: new NotificationsFanoutProcessor(notifications as never, prisma as never, {} as never, email as never) };
+  };
+  const job = { recipientId: 'acc-fan', type: 'release' as const, refId: 'ch-12' };
+
+  it('e-mails new_chapter (the work, the chapter, the reader link), keyed per chapter and person, then writes the in-app row', async () => {
+    const { p, email, notifications, order } = setup();
+    await p.process(job, { name: 'release' } as never);
+    expect(email.sendToAccount).toHaveBeenCalledWith(
+      'new_chapter',
+      'acc-fan',
+      { workTitle: 'Lames de Brume', chapter: 'Chapitre 12 : La passe du nord', url: 'http://localhost:3000/lecteur/lames-de-brume?chapitre=12' },
+      { idempotencyKey: 'new-chapter-ch-12-acc-fan' },
+    );
+    expect(notifications.create).toHaveBeenCalledWith({ recipientId: 'acc-fan', type: 'release', refId: 'ch-12', sourceUserId: undefined, message: undefined });
+    // The idempotent e-mail first: a retry after a failure never writes a second in-app row before it.
+    expect(order).toEqual(['email', 'in-app']);
+  });
+
+  it('a chapter without a title is « Chapitre N »; a chapter that is gone sends no e-mail but keeps the in-app notice', async () => {
+    const untitled = setup({ number: 3, title: null, work: { title: 'Néon Sutra', slug: 'neon-sutra' } });
+    await untitled.p.process(job, { name: 'release' } as never);
+    expect(untitled.email.sendToAccount).toHaveBeenCalledWith('new_chapter', 'acc-fan', expect.objectContaining({ chapter: 'Chapitre 3' }), expect.anything());
+    const gone = setup(null);
+    await gone.p.process(job, { name: 'release' } as never);
+    expect(gone.email.sendToAccount).not.toHaveBeenCalled();
+    expect(gone.notifications.create).toHaveBeenCalled();
+  });
+
+  it('a failed e-mail enqueue fails the job before the in-app write (the retry does both, the e-mail key dedups)', async () => {
+    const { p, email, notifications } = setup();
+    email.sendToAccount.mockRejectedValueOnce(new Error('redis down'));
+    await expect(p.process(job, { name: 'release' } as never)).rejects.toThrow('redis down');
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('another job type sends no e-mail', async () => {
+    const { p, email } = setup();
+    await p.process({ recipientId: 'acc-fan', type: 'project_activity', refId: 'x', message: 'm' }, { name: 'project-activity' } as never);
+    expect(email.sendToAccount).not.toHaveBeenCalled();
+  });
+});

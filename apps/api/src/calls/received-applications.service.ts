@@ -1,9 +1,13 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { ApplicationDto, CreatorRole, ReceivedApplicationsResponse, ReceivedCallGroup, SeatCounts } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { ACCOUNT_REF_SELECT, CallsService, toApplicationDto } from './calls.service';
+import { EmailService } from '../email/email.service';
+import { webOrigin } from '../payments/payment-provider';
+
+const logger = new Logger('ReceivedApplicationsService');
 
 // application.findMany({ include }) row for list() — the ApplicationDto source plus the minimal call.
 interface ReceivedRow {
@@ -31,6 +35,8 @@ export class ReceivedApplicationsService {
     private readonly notifications: NotificationsService,
     private readonly connections: ConnectionsService,
     private readonly calls: CallsService,
+    // F-16: the applicant's e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   async list(ownerId: string): Promise<ReceivedApplicationsResponse> {
@@ -113,6 +119,15 @@ export class ReceivedApplicationsService {
       refId: applicationId,
       sourceUserId: ownerId,
     });
+    // F-16 (opt-out « Demandes & candidatures »). Best-effort: the decision is committed.
+    await this.email
+      ?.sendToAccount(
+        'application_answered',
+        app.applicantId,
+        { callTitle: app.call.title, decision: status, url: `${webOrigin()}/mes-candidatures` },
+        { idempotencyKey: `application-answered-${applicationId}` },
+      )
+      .catch((e: Error) => logger.error(`application ${applicationId} answer e-mail failed: ${e.message}`));
 
     return toApplicationDto({ ...app, status });
   }

@@ -63,6 +63,7 @@ describe('InvitationsService', () => {
   let connections: { ensureConnected: jest.Mock };
   let blocks: { isBlockedPair: jest.Mock };
   let queue: { enqueue: jest.Mock };
+  let email: { sendToAccount: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -109,13 +110,43 @@ describe('InvitationsService', () => {
     connections = { ensureConnected: jest.fn().mockResolvedValue(undefined) };
     blocks = { isBlockedPair: jest.fn().mockResolvedValue(false) };
     queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
     service = new InvitationsService(
       prisma as unknown as PrismaService,
       notifications as unknown as NotificationsService,
       connections as unknown as ConnectionsService,
       blocks as unknown as BlocksService,
       queue as never,
+      email as never,
     );
+  });
+
+  describe('F-16: a collaboration request is e-mailed to its recipient (Demandes & candidatures)', () => {
+    it('invitation_received: who proposes, the project when there is one, keyed by the invitation', async () => {
+      await service.create('acc-from', { toUser: 'acc-to' });
+      expect(email.sendToAccount).toHaveBeenCalledWith(
+        'invitation_received',
+        'acc-to',
+        { senderName: 'Name acc-from', projectTitle: undefined, url: 'http://localhost:3000/invitations' },
+        { idempotencyKey: 'invitation-received-inv-1' },
+      );
+      prisma.invitation.create.mockResolvedValueOnce(INV({ id: 'inv-2', project: { id: 'proj-1', title: 'Néon Sutra' } }));
+      await service.create('acc-from', { toUser: 'acc-to', projectId: 'proj-1' });
+      expect(email.sendToAccount).toHaveBeenLastCalledWith('invitation_received', 'acc-to', expect.objectContaining({ projectTitle: 'Néon Sutra' }), { idempotencyKey: 'invitation-received-inv-2' });
+    });
+
+    it('nothing for a duplicate or an unavailable recipient; an e-mail failure never fails the sending', async () => {
+      prisma.invitation.findFirst.mockResolvedValueOnce(INV());
+      await service.create('acc-from', { toUser: 'acc-to' });
+      expect(email.sendToAccount).not.toHaveBeenCalled();
+      email.sendToAccount.mockRejectedValue(new Error('redis down'));
+      await expect(service.create('acc-from', { toUser: 'acc-to' })).resolves.toMatchObject({ results: [{ status: 'sent' }] });
+    });
+
+    it('the answer to an invitation is in-app only (no e-mail)', async () => {
+      await service.respond('acc-to', 'inv-1', { status: 'accepted' } as never);
+      expect(email.sendToAccount).not.toHaveBeenCalled();
+    });
   });
 
   describe('create — envelope + fan-out', () => {

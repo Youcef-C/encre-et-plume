@@ -484,6 +484,37 @@ describe('StripeEventsProcessor', () => {
       );
     });
   });
+  describe('F-16: the scope owner is e-mailed a new supporter or a donation (Soutiens & réactions), the in-app sentence', () => {
+    const runWith = (prisma: unknown, eventId: string, email: { sendToAccount: jest.Mock }) =>
+      new StripeEventsProcessor(prisma as never, notifications as never, { enqueue: jest.fn() } as never, {} as never, {} as never, email as never).process({ eventId }, {} as Job);
+
+    it('a paid donation: support_received (donation) to the owner, keyed by the donation', async () => {
+      const { prisma } = makeDb(donationPaid());
+      const email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
+      await runWith(prisma, 'evt_d1', email);
+      expect(email.sendToAccount).toHaveBeenCalledWith(
+        'support_received',
+        'acc-a',
+        { kind: 'donation', notice: 'Théo Lambert a fait un don de 20 € à « Lames de Brume »', url: 'http://localhost:3000/revenus/dons' },
+        { idempotencyKey: 'support-received-don-1' },
+      );
+    });
+
+    it('a first activation: support_received (subscription), keyed by the event; an e-mail failure keeps the in-app notice', async () => {
+      const { prisma } = makeDb(invoicePaid());
+      const email = { sendToAccount: jest.fn().mockRejectedValue(new Error('redis down')) };
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await runWith(prisma, 'evt_1', email);
+      expect(email.sendToAccount).toHaveBeenCalledWith(
+        'support_received',
+        'acc-a',
+        { kind: 'subscription', notice: 'Théo Lambert soutient « Lames de Brume » (palier Mécène)', url: 'http://localhost:3000/revenus' },
+        { idempotencyKey: 'support-received-evt_1' },
+      );
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ type: 'support', recipientId: 'acc-a' }));
+    });
+  });
+
   describe('MR-4 lifecycle (renewal, payment failure, end), idempotent in the event transaction', () => {
     const PAID_THROUGH = new Date(1_767_600_000 * 1000);
 
