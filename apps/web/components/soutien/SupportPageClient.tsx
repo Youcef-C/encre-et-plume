@@ -121,6 +121,8 @@ export default function SupportPageClient({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, active, pollsLeft]);
+  // A hook: called on every render, before the early return below.
+  const gate = useAuthGate(account);
 
   if (state === 'error') {
     return (
@@ -145,7 +147,6 @@ export default function SupportPageClient({
   const held = !!mine && mine.status !== 'pending';
   const canSubscribe = !!page && !page.canEdit && !held;
 
-  const gate = useAuthGate(account);
   function subscribe() {
     gate(() => setConfirming(true));
   }
