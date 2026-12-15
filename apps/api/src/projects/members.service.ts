@@ -17,6 +17,7 @@ import type {
 import type { GroupActivityItem, GroupEventKind, RightsClauses, RightsOwnershipModel } from '@encre-et-plume/shared';
 import { RIGHTS_CLAUSES } from '@encre-et-plume/shared';
 import {
+  DEFAULT_MEMBER_PERMISSIONS,
   GROUP_ACTIVITY_LIMIT,
   GROUP_PERMISSIONS,
   GROUP_ROLE_LABELS,
@@ -150,6 +151,95 @@ export function groupDeciders(project: ProjectWithGroupRoles): string[] {
   return [...new Set(ids)].filter((id) => canManageProject(project, id));
 }
 
+/**
+ * Grants membership inside the caller's transaction: a WorkCreator row on the project's Work, the project's
+ * Discussion thread (CS-8 R2-1b: both or neither) and a `joined` entry in the group history. Idempotent: false when
+ * already a current member. A former member's RETIRED row (never deleted: the credit stays) is reactivated as a fresh
+ * plain member, the credited craft kept. The ONE place membership is granted (direct invitation, join request).
+ */
+export async function joinTeam(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+  workId: string,
+  accountId: string,
+  creatorRoles: string[] | null | undefined,
+  invitationId: string,
+): Promise<boolean> {
+  const existing = await tx.workCreator.findFirst({ where: { workId, accountId } });
+  if (existing && !existing.retiredAt) return false;
+  let role: string;
+  if (existing) {
+    role = existing.role;
+    await tx.workCreator.update({
+      where: { id: existing.id },
+      data: { retiredAt: null, groupRole: 'member', permissions: [...DEFAULT_MEMBER_PERMISSIONS], sharePct: 0 },
+    });
+  } else {
+    const order = await tx.workCreator.count({ where: { workId } });
+    role = creatorRoles?.find((r) => r === 'scenariste' || r === 'dessinateur') ?? 'scenariste';
+    await tx.workCreator.create({ data: { workId, accountId, role, order } });
+  }
+  await setProjectConversationMember(tx as never, projectId, accountId, 'add');
+  // The invitation id lets « Activité du groupe » drop the line it would otherwise derive from the invitation.
+  await tx.groupEvent.create({ data: { projectId, workId, actorId: accountId, subjectId: accountId, kind: 'joined', after: { invitationId, role } } });
+  return true;
+}
+
+/** A join request that ended without anyone answering last: accepted (every current leader had), or expired. */
+export type JoinOutcome = { invitationId: string; fromUserId: string; workId: string; projectTitle: string; status: 'accepted' | 'declined' | 'expired'; joined: boolean };
+
+/**
+ * Settles the project's pending join requests inside the caller's transaction (group lock held). A request is
+ * accepted once EVERY CURRENT decider accepted it, so it is re-evaluated whenever the set of deciders shrinks (a
+ * leader leaving, stepping down or demoted, an erasure), not only when someone answers: otherwise a request every
+ * remaining leader had accepted would wait forever on someone who is gone. Past its date, it expires.
+ */
+export async function settleJoinRequests(tx: Prisma.TransactionClient, projectId: string): Promise<JoinOutcome[]> {
+  const project = await tx.project.findUnique({
+    where: { id: projectId },
+    select: { id: true, title: true, ownerId: true, workId: true, deletedAt: true, archivedAt: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true, groupRole: true } } } } },
+  });
+  if (!project || project.deletedAt || project.archivedAt) return [];
+  const pending = await tx.invitation.findMany({
+    where: { kind: 'join', projectId, status: 'pending' },
+    select: { id: true, fromUserId: true, expiresAt: true, decisions: { select: { accountId: true, decision: true } }, fromUser: { select: { profile: { select: { creatorRoles: true } } } } },
+  });
+  const deciders = groupDeciders(project);
+  const now = new Date();
+  const out: JoinOutcome[] = [];
+  for (const inv of pending) {
+    const base = { invitationId: inv.id, fromUserId: inv.fromUserId, workId: project.workId, projectTitle: project.title };
+    if (inv.expiresAt && inv.expiresAt <= now) {
+      await tx.invitation.update({ where: { id: inv.id }, data: { status: 'expired', respondedAt: now } });
+      out.push({ ...base, status: 'expired', joined: false });
+      continue;
+    }
+    const accepted = new Set(inv.decisions.filter((d) => d.decision === 'accepted').map((d) => d.accountId));
+    if (deciders.length === 0 || !deciders.every((d) => accepted.has(d))) continue;
+    await tx.invitation.update({ where: { id: inv.id }, data: { status: 'accepted', respondedAt: now } });
+    const joined = await joinTeam(tx, project.id, project.workId, inv.fromUserId, inv.fromUser.profile?.creatorRoles, inv.id);
+    out.push({ ...base, status: 'accepted', joined });
+  }
+  return out;
+}
+
+/** The asker's notice for a join request's outcome. */
+export const joinOutcomeMessage = (o: JoinOutcome) =>
+  o.status === 'expired'
+    ? `Votre demande pour rejoindre « ${o.projectTitle} » a expiré sans réponse.`
+    : `Votre demande pour rejoindre « ${o.projectTitle} » a été ${o.status === 'accepted' ? 'acceptée' : 'refusée'}.`;
+
+/**
+ * CS-11: a newcomer to a group that has a rights agreement must accept it before the next publication. The notice to
+ * send them (linked to the agreement, refId → « Droits & licence »), or null when the group has none.
+ */
+export async function rightsConsentNotice(db: Pick<Prisma.TransactionClient, 'rightsAgreement'>, workId: string): Promise<{ refId: string; message: string } | null> {
+  const agreement = await db.rightsAgreement.findFirst({ where: { workId }, orderBy: { version: 'desc' }, select: { id: true, work: { select: { title: true } } } });
+  return agreement
+    ? { refId: agreement.id, message: `Le groupe de « ${agreement.work.title} » a un accord de droits & licence : votre accord est demandé avant la prochaine publication.` }
+    : null;
+}
+
 type CreatorRow = {
   id: string;
   accountId: string;
@@ -220,7 +310,7 @@ export class MembersService {
   }
 
   private async respond(project: GroupProject, accountId: string): Promise<GroupMembersResponse> {
-    const [activity, proposals] = await Promise.all([this.loadActivity(project.id, project.workId), this.loadProposals(project, accountId)]);
+    const [activity, proposals] = await Promise.all([this.loadActivity(project), this.loadProposals(project, accountId)]);
     return toResponse(project, accountId, activity, proposals);
   }
 
@@ -237,9 +327,9 @@ export class MembersService {
       const own = (said.get(accountId) as ProposalAnswer | undefined) ?? null;
       const before = (p.before ?? []) as unknown as Share[];
       const after = (p.shares ?? []) as unknown as Share[];
-      // Who is asked: the members the split reduces · the leaders other than the subject and the proposer (the
-      // subject's own consent also suffices, and is the only way when there is nobody else).
-      const asked = p.kind === 'split' ? reducedBy(before, after) : groupDeciders(project).filter((a) => a !== p.subjectId && a !== p.proposerId);
+      // Who is asked (the subject's own consent also suffices for a leadership change, and is the only way when there
+      // is nobody else).
+      const asked = proposalAsked(p, project);
       const answers = p.kind === 'split' ? asked : [...asked, ...(p.subjectId ? [p.subjectId] : [])];
       return {
         id: p.id,
@@ -255,6 +345,7 @@ export class MembersService {
         awaiting: asked.filter((a) => !said.has(a)).map(name),
         viewerAnswer: own,
         viewerCanAnswer: !own && answers.includes(accountId),
+        viewerIsProposer: p.proposerId === accountId,
       };
     });
   }
@@ -264,15 +355,18 @@ export class MembersService {
    * append-only group history (`GroupEvent`: removals, departures, role / leadership / share changes).
    * Capped, newest first.
    */
-  private async loadActivity(projectId: string, workId: string): Promise<GroupActivityItem[]> {
-    const [rows, events] = await Promise.all([this.loadInvitationRows(projectId), this.loadGroupEvents(workId)]);
+  private async loadActivity(project: GroupProject): Promise<GroupActivityItem[]> {
+    const [rows, events] = await Promise.all([this.loadInvitationRows(project.id), this.loadGroupEvents(project.workId)]);
+    // A join now writes its own `joined` event (joinTeam); the invitation-derived line is only for older joins.
+    const recorded = new Set(events.filter((e) => e.kind === 'joined').map((e) => (e.after as { invitationId?: string } | null)?.invitationId));
     const items: GroupActivityItem[] = [];
     for (const r of rows) {
+      const joinedHere = r.status === 'accepted' && !recorded.has(r.id);
       if (!r.toUser) {
         // MC-3 Mode B: a join request, then the leaders' outcome; the person asking is the actor throughout.
         const creatorRole = joiningCraft(r.fromUser.profile?.creatorRoles);
         items.push({ kind: 'join_requested', at: r.createdAt.toISOString(), actorName: r.fromUser.displayName, targetName: null, creatorRole });
-        if (r.respondedAt && (r.status === 'accepted' || r.status === 'declined')) {
+        if (r.respondedAt && (joinedHere || r.status === 'declined')) {
           const kind = r.status === 'accepted' ? 'joined' : 'join_declined';
           items.push({ kind, at: r.respondedAt.toISOString(), actorName: r.fromUser.displayName, targetName: null, creatorRole });
         }
@@ -280,7 +374,7 @@ export class MembersService {
       }
       const creatorRole = joiningCraft(r.toUser.profile?.creatorRoles);
       items.push({ kind: 'invited', at: r.createdAt.toISOString(), actorName: r.fromUser.displayName, targetName: r.toUser.displayName, creatorRole });
-      if (r.respondedAt && (r.status === 'accepted' || r.status === 'declined')) {
+      if (r.respondedAt && (joinedHere || r.status === 'declined')) {
         const kind = r.status === 'accepted' ? 'joined' : 'declined';
         items.push({ kind, at: r.respondedAt.toISOString(), actorName: r.toUser.displayName, targetName: null, creatorRole });
       }
@@ -293,7 +387,22 @@ export class MembersService {
       for (const x of [...(a.before ?? []), ...(a.shares ?? [])]) ids.add(x.accountId);
     }
     const name = await this.names([...ids]);
-    for (const e of events) items.push(toActivityItem(e, name));
+    // « 3 accords sur 4 » (redesign 7 · GROUPE) on each proposal that still waits.
+    const proposalIds = events.filter((e) => e.kind === 'proposal_made').map((e) => (e.after as { proposalId?: string } | null)?.proposalId).filter((id): id is string => !!id);
+    const waiting = proposalIds.length
+      ? await this.prisma.groupProposal.findMany({
+          where: { id: { in: proposalIds }, status: 'pending', expiresAt: { gt: new Date() } },
+          include: { consents: { select: { accountId: true, decision: true } } },
+        })
+      : [];
+    const progress = new Map(
+      waiting.map((p) => {
+        const asked = proposalAsked(p, project);
+        const yes = new Set(p.consents.filter((c) => c.decision === 'accept').map((c) => c.accountId));
+        return [p.id, { accepted: asked.filter((a) => yes.has(a)).length, needed: asked.length }] as const;
+      }),
+    );
+    for (const e of events) items.push(toActivityItem(e, name, progress));
     return items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, GROUP_ACTIVITY_LIMIT);
   }
 
@@ -322,6 +431,7 @@ export class MembersService {
       orderBy: { createdAt: 'desc' },
       take: GROUP_ACTIVITY_LIMIT,
       select: {
+        id: true,
         status: true,
         createdAt: true,
         respondedAt: true,
@@ -329,6 +439,7 @@ export class MembersService {
         toUser: { select: { displayName: true, profile: { select: { creatorRoles: true } } } },
       },
     })) as {
+      id: string;
       status: string;
       createdAt: Date;
       respondedAt: Date | null;
@@ -433,14 +544,18 @@ export class MembersService {
           await tx.workCreator.update({ where: { id: memberId }, data });
           if (events.length > 0) await tx.groupEvent.createMany({ data: events });
         }
+        const out: Notice[] = [];
         // Their status moved (stepping down, a promotion): a pending demotion / removal about them is moot.
         if (data.groupRole !== undefined && data.groupRole !== row.groupRole) {
           await tx.groupProposal.updateMany({
             where: { workId: project.workId, status: 'pending', kind: { not: 'split' }, subjectId: row.accountId },
             data: { status: 'cancelled', decidedAt: new Date() },
           });
+          // One decider fewer (stepping down): a join request every remaining leader accepted is settled.
+          if (LEAD.has(row.groupRole) && !LEAD.has(data.groupRole)) out.push(...(await settleWithNotices(tx, project.id)));
         }
-        return demoteTo ? this.proposeLeadership(tx, project, accountId, row.accountId, 'demote', demoteTo) : [];
+        if (demoteTo) out.push(...(await this.proposeLeadership(tx, project, accountId, row.accountId, 'demote', demoteTo)));
+        return out;
       });
     }
     await this.send(notices, accountId);
@@ -537,8 +652,10 @@ export class MembersService {
     // only grants more than they accepted no longer waits on them): keep the withdrawn clauses and held releases in
     // step. The group lock already holds the Work, so this adds no wait.
     await syncRightsOptOuts(tx, project.workId);
+    // A leader gone: a join request every remaining leader accepted no longer waits on them.
+    const settled = LEAD.has(row.groupRole) ? await settleWithNotices(tx, project.id) : [];
     // F-5 — leaving is their own move: no notice.
-    return leaving ? [] : [{ recipientId: row.accountId, refId: project.id, message: `Vous ne faites plus partie du groupe « ${project.title} »` }];
+    return [...(leaving ? [] : [{ recipientId: row.accountId, refId: project.id, message: `Vous ne faites plus partie du groupe « ${project.title} »` }]), ...settled];
   }
 
   // ── PATCH /projects/:slug/revenue-split ───────────────────────────────────
@@ -751,7 +868,11 @@ export class MembersService {
       },
     });
     const status = GROUP_ROLE_LABELS[p.toGroupRole as GroupRole].toLowerCase();
-    return [{ recipientId: row.accountId, refId: project.id, message: `Vous êtes désormais ${status} dans le groupe « ${project.title} ».` }, ...toProposer];
+    return [
+      { recipientId: row.accountId, refId: project.id, message: `Vous êtes désormais ${status} dans le groupe « ${project.title} ».` },
+      ...toProposer,
+      ...(LEAD.has(p.toGroupRole!) ? [] : await settleWithNotices(tx, project.id)), // one decider fewer
+    ];
   }
 
   // ── POST /projects/:slug/proposals/:id/consent ────────────────────────────
@@ -789,6 +910,24 @@ export class MembersService {
     // Committed: the proposal is cancelled, the answer kept. Tell the caller why nothing moved.
     if ('stale' in result) throw new ConflictException('Le groupe a changé depuis cette proposition : elle est annulée.');
     await this.send(result.notices, accountId);
+    return this.refresh(project, accountId);
+  }
+
+  // ── POST /projects/:slug/proposals/:id/withdraw ───────────────────────────
+  /** The proposer withdraws their pending proposal: closed, nothing applied, and the group history says so. */
+  async withdrawProposal(accountId: string, slug: string, proposalId: string): Promise<GroupMembersResponse> {
+    const project = await this.loadBySlug(accountId, slug);
+    await this.prisma.$transaction(async (tx) => {
+      await lockGroup(tx, project.id, project.workId);
+      const p = await tx.groupProposal.findFirst({ where: { id: proposalId, workId: project.workId } });
+      if (!p) throw new NotFoundException('Proposition introuvable.');
+      if (p.proposerId !== accountId) throw new ForbiddenException('Seule la personne qui a fait la proposition peut la retirer.');
+      if (p.status !== 'pending' || (p.expiresAt && p.expiresAt <= new Date())) throw new ConflictException("Cette proposition n'est plus en attente.");
+      await tx.groupProposal.update({ where: { id: p.id }, data: { status: 'withdrawn', decidedAt: new Date() } });
+      await tx.groupEvent.create({
+        data: { projectId: project.id, workId: project.workId, actorId: accountId, subjectId: p.subjectId, kind: 'proposal_withdrawn', after: { proposalId: p.id, kind: p.kind } },
+      });
+    });
     return this.refresh(project, accountId);
   }
 
@@ -865,7 +1004,7 @@ export class MembersService {
   private async send(notices: Notice[], sourceUserId: string): Promise<void> {
     for (const n of notices) {
       try {
-        await this.notifications.create({ recipientId: n.recipientId, type: 'project_activity', refId: n.refId, sourceUserId, message: n.message });
+        await this.notifications.create({ recipientId: n.recipientId, type: n.type ?? 'project_activity', refId: n.refId, sourceUserId, message: n.message });
       } catch (e) {
         this.logger.error(`CS-10 notification failed for ${n.recipientId}: ${(e as Error).message}`);
       }
@@ -930,7 +1069,7 @@ export class MembersService {
 
 type Share = { accountId: string; pct: number };
 /** A notification to send after commit. */
-type Notice = { recipientId: string; refId: string; message: string };
+type Notice = { recipientId: string; refId: string; message: string; type?: 'invitation' | 'project_activity' };
 type ProposalCore = {
   id: string;
   kind: string;
@@ -1000,6 +1139,24 @@ async function assertQuota(tx: Prisma.TransactionClient, workId: string, propose
   if (made >= PROPOSALS_PER_WINDOW) throw new HttpException('Trop de propositions sur ce projet ces derniers jours. Réessayez plus tard.', 429);
 }
 
+/** Settles the project's join requests (group lock held) and words what it decided for the askers. */
+async function settleWithNotices(tx: Prisma.TransactionClient, projectId: string): Promise<Notice[]> {
+  const out: Notice[] = [];
+  for (const o of await settleJoinRequests(tx, projectId)) {
+    out.push({ recipientId: o.fromUserId, refId: o.invitationId, type: 'invitation', message: joinOutcomeMessage(o) });
+    const rights = o.joined ? await rightsConsentNotice(tx, o.workId) : null;
+    if (rights) out.push({ recipientId: o.fromUserId, refId: rights.refId, message: rights.message });
+  }
+  return out;
+}
+
+/** Who a pending proposal asks: the members a split reduces · the leaders besides the subject and the proposer. */
+function proposalAsked(p: { kind: string; before: unknown; shares: unknown; subjectId: string | null; proposerId: string | null }, project: ProjectWithGroupRoles): string[] {
+  return p.kind === 'split'
+    ? reducedBy((p.before ?? []) as Share[], (p.shares ?? []) as Share[])
+    : groupDeciders(project).filter((a) => a !== p.subjectId && a !== p.proposerId);
+}
+
 /** A current member's name from the loaded group. */
 function nameIn(project: GroupProject, accountId: string): string {
   return project.work?.creators.find((c) => c.accountId === accountId)?.account.displayName ?? 'Quelqu’un';
@@ -1021,7 +1178,11 @@ type GroupEventRow = {
 const sameSet = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join();
 
 /** A GroupEvent row → its « Activité du groupe » line data. A deleted account (SetNull) reads as someone. */
-function toActivityItem(e: GroupEventRow, name: (id: string) => string): GroupActivityItem {
+function toActivityItem(
+  e: GroupEventRow,
+  name: (id: string) => string,
+  progress: Map<string, { accepted: number; needed: number }> = new Map(),
+): GroupActivityItem {
   const before = (e.before ?? {}) as { sharePct?: number };
   const after = (e.after ?? {}) as {
     role?: string;
@@ -1034,9 +1195,11 @@ function toActivityItem(e: GroupEventRow, name: (id: string) => string): GroupAc
     decision?: ProposalAnswer;
     before?: Share[];
     shares?: Share[];
+    proposalId?: string;
   };
-  // CS-11: new terms concern the whole group, never one target. CS-10: a proposed split neither.
-  const own = e.subjectId === e.actorId || e.kind === 'rights_changed' || (e.kind === 'proposal_made' && after.kind === 'split');
+  // CS-11: new terms concern the whole group, never one target. CS-10: a split proposal neither.
+  const own = e.subjectId === e.actorId || e.kind === 'rights_changed' || ((e.kind === 'proposal_made' || e.kind === 'proposal_withdrawn') && after.kind === 'split');
+  const waits = after.proposalId ? progress.get(after.proposalId) : undefined;
   return {
     kind: e.kind as GroupEventKind,
     at: e.createdAt.toISOString(),
@@ -1056,9 +1219,11 @@ function toActivityItem(e: GroupEventRow, name: (id: string) => string): GroupAc
           kind: after.kind,
           ...(after.kind === 'split' && { changes: shareChanges(after.before ?? [], after.shares ?? [], name) }),
           ...(after.toGroupRole && { toGroupRole: after.toGroupRole }),
+          ...(waits && { progress: waits }),
         },
       }),
     ...(e.kind === 'proposal_answered' && after.kind && { proposal: { kind: after.kind, decision: after.decision } }),
+    ...(e.kind === 'proposal_withdrawn' && after.kind && { proposal: { kind: after.kind } }),
   };
 }
 

@@ -17,16 +17,24 @@ import type {
   InvitationStatus,
   InvitationUserRef,
 } from '@encre-et-plume/shared';
-import { DEFAULT_MEMBER_PERMISSIONS, JOIN_REQUESTS_PER_DAY, JOIN_REQUESTS_PER_PROJECT } from '@encre-et-plume/shared';
+import { JOIN_REQUEST_TTL_DAYS, JOIN_REQUESTS_PER_DAY, JOIN_REQUESTS_PER_PROJECT } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { toProjectSummary } from '../projects/projects.service';
-import { canManageProject, groupDeciders, lockGroup } from '../projects/members.service';
+import {
+  canManageProject,
+  groupDeciders,
+  joinOutcomeMessage,
+  joinTeam,
+  lockGroup,
+  rightsConsentNotice,
+  settleJoinRequests,
+  type JoinOutcome,
+} from '../projects/members.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
-import { setProjectConversationMember } from '../projects/project-conversation';
 import type { CreateInvitationDto } from './dto/create-invitation.dto';
 import type { RespondInvitationDto } from './dto/respond-invitation.dto';
 import { QueueService } from '../queue/queue.service';
@@ -75,6 +83,7 @@ type ProjectRow = {
   ownerId: string;
   workId: string;
   deletedAt: Date | null;
+  archivedAt: Date | null;
   work: { creators: { accountId: string; groupRole: string }[] } | null;
 } | null;
 
@@ -85,6 +94,7 @@ type InvitationRow = {
   status: string;
   createdAt: Date;
   respondedAt: Date | null;
+  expiresAt: Date | null;
   fromUserId: string;
   toUserId: string | null;
   projectId: string | null;
@@ -104,6 +114,10 @@ function toUserRef(u: UserRow): InvitationUserRef {
   };
 }
 
+/** A join request past its date reads as expired, even before a writer closed it. */
+const isExpired = (row: Pick<InvitationRow, 'kind' | 'status' | 'expiresAt'>) =>
+  row.kind === 'join' && row.status === 'pending' && !!row.expiresAt && row.expiresAt <= new Date();
+
 function toInvitationDto(row: InvitationRow, viewerId: string): InvitationDto {
   const dto: InvitationDto = {
     id: row.id,
@@ -112,11 +126,11 @@ function toInvitationDto(row: InvitationRow, viewerId: string): InvitationDto {
     to: row.toUser ? toUserRef(row.toUser) : null,
     project: row.project ? toProjectSummary(row.project) : null,
     message: row.message,
-    status: row.status as InvitationStatus,
+    status: (isExpired(row) ? 'expired' : row.status) as InvitationStatus,
     createdAt: row.createdAt.toISOString(),
     respondedAt: row.respondedAt?.toISOString() ?? null,
   };
-  if (row.kind !== 'join' || !row.project) return dto;
+  if (row.kind !== 'join' || !row.project || dto.status !== 'pending') return dto;
   // « N accords sur M »: the CURRENT deciders (a leader who stepped down no longer counts, nor does their answer).
   const deciders = new Set(groupDeciders(row.project));
   const own = row.decisions.find((d) => d.accountId === viewerId)?.decision;
@@ -128,34 +142,6 @@ function toInvitationDto(row: InvitationRow, viewerId: string): InvitationDto {
       viewerAnswer: own === 'accepted' || own === 'declined' ? own : null,
     },
   };
-}
-
-/**
- * Grants membership inside the caller's transaction: a WorkCreator row on the project's Work plus the project's
- * Discussion thread (CS-8 R2-1b: both or neither). Idempotent: false when already a current member. A former member's
- * RETIRED row (never deleted: the credit stays) is reactivated as a fresh plain member, the credited craft kept.
- */
-async function joinTeam(
-  tx: Prisma.TransactionClient,
-  projectId: string,
-  workId: string,
-  accountId: string,
-  creatorRoles: string[] | null | undefined,
-): Promise<boolean> {
-  const existing = await tx.workCreator.findFirst({ where: { workId, accountId } });
-  if (existing && !existing.retiredAt) return false;
-  if (existing) {
-    await tx.workCreator.update({
-      where: { id: existing.id },
-      data: { retiredAt: null, groupRole: 'member', permissions: [...DEFAULT_MEMBER_PERMISSIONS], sharePct: 0 },
-    });
-  } else {
-    const order = await tx.workCreator.count({ where: { workId } });
-    const role = creatorRoles?.find((r) => r === 'scenariste' || r === 'dessinateur') ?? 'scenariste';
-    await tx.workCreator.create({ data: { workId, accountId, role, order } });
-  }
-  await setProjectConversationMember(tx as never, projectId, accountId, 'add');
-  return true;
 }
 
 /**
@@ -293,6 +279,11 @@ export class InvitationsService {
       throw new ForbiddenException('Complétez votre profil de création pour rejoindre un projet.');
     }
     const duplicate = new ConflictException('Une demande est déjà en attente pour ce projet.');
+    // Their own request past its date no longer holds the place: closed as expired, they may ask again.
+    await this.prisma.invitation.updateMany({
+      where: { kind: 'join', fromUserId, projectId: project.id, status: 'pending', expiresAt: { lte: new Date() } },
+      data: { status: 'expired', respondedAt: new Date() },
+    });
     if (await this.prisma.invitation.findFirst({ where: { kind: 'join', fromUserId, projectId: project.id, status: 'pending' }, select: { id: true } })) {
       throw duplicate;
     }
@@ -309,7 +300,7 @@ export class InvitationsService {
     let row: InvitationRow;
     try {
       row = (await this.prisma.invitation.create({
-        data: { kind: 'join', fromUserId, projectId: project.id, message: message ?? '' },
+        data: { kind: 'join', fromUserId, projectId: project.id, message: message ?? '', expiresAt: new Date(now + JOIN_REQUEST_TTL_DAYS * DAY_MS) },
         include: INVITATION_INCLUDE,
       })) as InvitationRow;
     } catch (e) {
@@ -399,7 +390,7 @@ export class InvitationsService {
     if (dto.status === 'accepted') {
       await this.connections.ensureConnected(inv.fromUserId, accountId);
       if (inv.projectId) {
-        await this.addProjectMembership(inv.projectId, accountId, inv.toUser?.profile?.creatorRoles);
+        await this.addProjectMembership(inv.projectId, accountId, inv.toUser?.profile?.creatorRoles, inv.id);
       }
     }
 
@@ -419,44 +410,39 @@ export class InvitationsService {
   }
 
   /**
-   * One leader's answer to a join request. It is accepted once EVERY current decider (owner, leaders, co-leaders)
-   * accepted, and closed by any one declining (CS-10 « leadership decisions require every leader's consent »).
-   * Under the group lock (Project → Work), so the last two leaders answering at once grant the membership once: the
-   * second waits, then reads the first one's answer.
+   * One leader's answer to a join request, under the group lock (Project → Work), so the last two leaders answering at
+   * once grant the membership once. Declining closes it. Accepting records the answer, then settleJoinRequests
+   * accepts every request that EVERY CURRENT decider accepted (the same rule a departure re-runs) and closes the
+   * expired ones. A decider who already answered gets the request's state back, never a 409; an expired request takes
+   * no answer; an archived project takes none either.
    */
   private async decideJoin(accountId: string, inv: InvitationRow, status: 'accepted' | 'declined'): Promise<InvitationDto> {
     const project = inv.project;
     if (!project || project.deletedAt) throw new NotFoundException('Invitation introuvable.');
-    const outcome = await this.prisma.$transaction(async (tx) => {
+    const outcomes = await this.prisma.$transaction(async (tx): Promise<JoinOutcome[]> => {
       await lockGroup(tx, project.id, project.workId);
       const row = (await tx.invitation.findUnique({ where: { id: inv.id }, include: INVITATION_INCLUDE })) as InvitationRow | null;
-      if (!row?.project) throw new NotFoundException('Invitation introuvable.');
-      const deciders = new Set(groupDeciders(row.project));
-      if (!deciders.has(accountId)) throw new ForbiddenException('Seule la direction du groupe peut répondre à cette demande.');
-      if (row.status !== 'pending') throw new ConflictException('Cette demande a déjà reçu une réponse.');
-      if (row.decisions.some((d) => d.accountId === accountId)) throw new ConflictException('Vous avez déjà répondu à cette demande.');
-      await tx.invitationDecision.create({ data: { invitationId: row.id, accountId, decision: status } });
-      const accepted = new Set(row.decisions.filter((d) => d.decision === 'accepted').map((d) => d.accountId));
-      if (status === 'accepted') accepted.add(accountId);
-      const closed = status === 'declined' ? 'declined' : [...deciders].every((d) => accepted.has(d)) ? 'accepted' : null;
-      if (!closed) return null;
-      await tx.invitation.update({ where: { id: row.id }, data: { status: closed, respondedAt: new Date() } });
-      if (closed === 'accepted') await joinTeam(tx, project.id, project.workId, row.fromUserId, row.fromUser.profile?.creatorRoles);
-      return closed;
+      if (!row?.project || row.project.deletedAt) throw new NotFoundException('Invitation introuvable.');
+      if (!new Set(groupDeciders(row.project)).has(accountId)) throw new ForbiddenException('Seule la direction du groupe peut répondre à cette demande.');
+      const answered = row.decisions.some((d) => d.accountId === accountId);
+      if (!answered && row.status !== 'pending') throw new ConflictException('Cette demande a déjà reçu une réponse.');
+      if (row.project.archivedAt) throw new ConflictException('Ce projet est archivé : la demande ne peut plus aboutir.');
+      if (!answered && row.status === 'pending' && !isExpired(row)) {
+        await tx.invitationDecision.create({ data: { invitationId: row.id, accountId, decision: status } });
+        if (status === 'declined') {
+          await tx.invitation.update({ where: { id: row.id }, data: { status: 'declined', respondedAt: new Date() } });
+          return [{ invitationId: row.id, fromUserId: row.fromUserId, workId: project.workId, projectTitle: row.project.title, status: 'declined', joined: false }];
+        }
+      }
+      return settleJoinRequests(tx, project.id);
     });
 
-    if (outcome) {
-      if (outcome === 'accepted') await this.askRightsConsent(project.workId, inv.fromUserId);
+    for (const o of outcomes) {
+      if (o.joined) await this.askRightsConsent(o.workId, o.fromUserId); // never twice: only when it brought them in
       try {
-        await this.notifications.create({
-          recipientId: inv.fromUserId,
-          type: 'invitation',
-          refId: inv.id,
-          sourceUserId: accountId,
-          message: `Votre demande pour rejoindre « ${project.title} » a été ${outcome === 'accepted' ? 'acceptée' : 'refusée'}.`,
-        });
+        await this.notifications.create({ recipientId: o.fromUserId, type: 'invitation', refId: o.invitationId, sourceUserId: accountId, message: joinOutcomeMessage(o) });
       } catch (e) {
-        this.logger.error(`Join request ${inv.id}: outcome notification failed: ${(e as Error).message}`);
+        this.logger.error(`Join request ${o.invitationId}: outcome notification failed: ${(e as Error).message}`);
       }
     }
     const fresh = (await this.prisma.invitation.findUnique({ where: { id: inv.id }, include: INVITATION_INCLUDE })) as InvitationRow;
@@ -475,10 +461,11 @@ export class InvitationsService {
     projectId: string,
     accountId: string,
     creatorRoles: string[] | null | undefined,
+    invitationId: string,
   ): Promise<void> {
     const project = await this.prisma.project.findUnique({ where: { id: projectId, deletedAt: null }, select: { workId: true } });
     if (!project) return; // the project is gone — nothing to join (`workId` is NOT NULL)
-    const joined = await this.prisma.$transaction((tx) => joinTeam(tx, projectId, project.workId, accountId, creatorRoles));
+    const joined = await this.prisma.$transaction((tx) => joinTeam(tx, projectId, project.workId, accountId, creatorRoles, invitationId));
     if (joined) await this.askRightsConsent(project.workId, accountId);
   }
 
@@ -489,22 +476,13 @@ export class InvitationsService {
    */
   private async askRightsConsent(workId: string, accountId: string): Promise<void> {
     try {
-      const agreement = await this.prisma.rightsAgreement.findFirst({
-        where: { workId },
-        orderBy: { version: 'desc' },
-        select: { id: true, work: { select: { title: true } } },
-      });
-      if (!agreement) return;
+      const notice = await rightsConsentNotice(this.prisma, workId);
+      if (!notice) return;
       await this.queue.enqueue(
         'notifications-fanout',
         'rights-consent',
-        {
-          recipientId: accountId,
-          type: 'project_activity',
-          refId: agreement.id,
-          message: `Le groupe de « ${agreement.work.title} » a un accord de droits & licence : votre accord est demandé avant la prochaine publication.`,
-        },
-        { idempotencyKey: `rights-join-${agreement.id}-${accountId}` },
+        { recipientId: accountId, type: 'project_activity', refId: notice.refId, message: notice.message },
+        { idempotencyKey: `rights-join-${notice.refId}-${accountId}` },
       );
     } catch {
       // the join stands; the Publier checklist and the section still show the pending consent

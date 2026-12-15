@@ -2,7 +2,7 @@
 import type { CreatorRole } from './onboarding.js';
 import type { ProjectSummary } from './projects.js';
 
-export type InvitationStatus = 'pending' | 'accepted' | 'declined';
+export type InvitationStatus = 'pending' | 'accepted' | 'declined' | 'expired'; // expired: a join request nobody settled in time
 /** 'direct' = Mode A (named recipients) · 'join' = Mode B, « Rejoindre ce projet »: the whole team is told and
  *  every leader (owner, leaders, co-leaders) decides; one declining closes it (CS-10). */
 export type InvitationKind = 'direct' | 'join';
@@ -14,6 +14,8 @@ export const INVITATION_MAX_RECIPIENTS = 20;
 /** Mode B rate limits: join requests per person per day, and per person and project over 30 days. */
 export const JOIN_REQUESTS_PER_DAY = 10;
 export const JOIN_REQUESTS_PER_PROJECT = 3;
+/** A pending join request expires after this many days, like a CS-10 proposal. */
+export const JOIN_REQUEST_TTL_DAYS = 10;
 
 export interface CreateInvitationRequest {
   kind?: InvitationKind; // default 'direct'; 'join' takes `workId` and no recipient (POST answers an InvitationDto)
@@ -56,7 +58,7 @@ export interface InvitationDto {
   createdAt: string; // ISO
   respondedAt: string | null;
   /** join only: the leaders' answers so far (every one of them must accept). */
-  decision?: { needed: number; accepted: number; viewerAnswer: Exclude<InvitationStatus, 'pending'> | null };
+  decision?: { needed: number; accepted: number; viewerAnswer: 'accepted' | 'declined' | null };
 }
 
 export interface InvitationsResponse {
@@ -69,5 +71,5 @@ export interface InvitationsResponse {
 export type InvitationDirection = 'sent' | 'received';
 
 export interface RespondInvitationRequest {
-  status: Exclude<InvitationStatus, 'pending'>; // 'accepted' | 'declined'
+  status: 'accepted' | 'declined';
 }

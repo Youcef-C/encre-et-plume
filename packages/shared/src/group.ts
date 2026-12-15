@@ -63,7 +63,9 @@ export type GroupEventKind =
   | 'rights_changed' // CS-11: new terms (a new version), every consent reset
   | 'rights_consented' // CS-11: a member accepted the version in force
   | 'proposal_made' // CS-10: a split / demotion / removal that waits for consent
-  | 'proposal_answered'; // CS-10: someone accepted or refused it
+  | 'proposal_answered' // CS-10: someone accepted or refused it
+  | 'proposal_withdrawn' // CS-10: the proposer withdrew it
+  | 'joined'; // a person joined (an accepted invitation or join request)
 
 /** Studio 5B « Activité du groupe » — invitations (sent / accepted / declined) merged with the
  *  group history (removals, departures, role / leadership / share changes). */
@@ -80,7 +82,14 @@ export interface GroupActivityItem {
   share?: { from: number; to: number }; // share_changed, in %
   rightsVersion?: number; // rights_changed / rights_consented: the agreement version
   /** proposal_made / proposal_answered (CS-10): what was proposed, and the answer given. */
-  proposal?: { kind: GroupProposalKind; changes?: ShareChangeDto[]; toGroupRole?: GroupRole; decision?: ProposalAnswer };
+  proposal?: {
+    kind: GroupProposalKind;
+    changes?: ShareChangeDto[];
+    toGroupRole?: GroupRole;
+    decision?: ProposalAnswer;
+    /** proposal_made, while it waits: « 3 accords sur 4 » (redesign 7 · GROUPE). */
+    progress?: { accepted: number; needed: number };
+  };
   /** rights_changed: what moved, before → after (from the GroupEvent). */
   rightsChange?: {
     ownership?: { from: RightsOwnershipModel | null; to: RightsOwnershipModel };
@@ -116,7 +125,7 @@ export interface UpdateRevenueSplitRequest {
 
 // ── CS-10 « Protection contre les changements abusifs »: proposals that wait for consent ──────────────────────
 export type GroupProposalKind = 'split' | 'demote' | 'revoke';
-export type GroupProposalStatus = 'pending' | 'applied' | 'refused' | 'expired' | 'cancelled';
+export type GroupProposalStatus = 'pending' | 'applied' | 'refused' | 'expired' | 'cancelled' | 'withdrawn';
 export type ProposalAnswer = 'accept' | 'refuse';
 /** A pending proposal expires after this many days. */
 export const PROPOSAL_TTL_DAYS = 10;
@@ -147,6 +156,7 @@ export interface GroupProposalDto {
   awaiting: string[]; // who still has to answer (names)
   viewerAnswer: ProposalAnswer | null;
   viewerCanAnswer: boolean;
+  viewerIsProposer: boolean; // may withdraw it
 }
 
 export interface GroupProposalConsentRequest {

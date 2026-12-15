@@ -43,8 +43,10 @@ const tagStyle: React.CSSProperties = {
 
 function StatusTag({ status }: { status: InvitationStatus }) {
   if (status === 'accepted') return <span style={{ ...tagStyle, color: '#fff', background: 'var(--green)' }}>Acceptée</span>;
-  if (status === 'declined') {
-    return <span style={{ ...tagStyle, color: 'var(--muted2)', border: '1px solid var(--muted2)' }}>Refusée</span>;
+  if (status === 'declined' || status === 'expired') {
+    return (
+      <span style={{ ...tagStyle, color: 'var(--muted2)', border: '1px solid var(--muted2)' }}>{status === 'expired' ? 'Expirée' : 'Refusée'}</span>
+    );
   }
   return <span style={{ ...tagStyle, color: 'var(--red-text)', border: '1px solid var(--red)' }}>En attente</span>;
 }
@@ -98,7 +100,7 @@ function InvitationRow({
   }
 
   return (
-    <li className="ep-inv-card" style={item.status === 'declined' ? { background: 'var(--surface2)' } : undefined}>
+    <li className="ep-inv-card" style={item.status === 'declined' || item.status === 'expired' ? { background: 'var(--surface2)' } : undefined}>
       <Link href={`/${person.slug}`} aria-label={`Voir le profil de ${person.name}`} style={{ flexShrink: 0, display: 'block' }}>
         <span aria-hidden="true" style={{ display: 'block', ...dotAvatar(52, person.avatarUrl) }} />
       </Link>

@@ -380,6 +380,7 @@ enum InvitationStatus {
   pending
   accepted
   declined
+  expired // MC-3 Mode B: a join request past its `expiresAt`
 }
 
 // CS-1 seam: minimal project shell so MC-3's picker + ownership validation work.
@@ -456,6 +457,7 @@ model Invitation {
   status      InvitationStatus     @default(pending)
   createdAt   DateTime             @default(now())
   respondedAt DateTime?
+  expiresAt   DateTime? // `join` only: a pending request past it is closed as expired (10 days, like a proposal)
   decisions   InvitationDecision[] // `join`: one row per leader who answered
 
   @@index([fromUserId, status])
@@ -1865,8 +1867,8 @@ model RelayEvent {
 // ── Group history — the append-only record of every consequential membership change ──
 // CLAUDE.md « nothing consequential is unilateral or silent »: a removal, a departure, a role /
 // leadership / revenue-share change lands here IN THE SAME TRANSACTION as the change, and the whole
-// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. Joins are not copied
-// here: the accepted Invitation (status + respondedAt) already records them.
+// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. A join (`joined`, since
+// MC-3 Mode B) too; older joins are read from the accepted Invitation (status + respondedAt).
 model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
@@ -1913,7 +1915,7 @@ model GroupProposal {
   shares         Json? // split: the proposed split, same shape
   baseVersion    Int? // split: the RevenueSplit version in force when proposed
   appliedVersion Int? // split: the version it became
-  status         String                 @default("pending") // pending | applied | refused | expired | cancelled
+  status         String                 @default("pending") // pending | applied | refused | expired | cancelled | withdrawn
   createdAt      DateTime               @default(now())
   expiresAt      DateTime? // null = applied at once (it needed nobody's consent)
   decidedAt      DateTime?

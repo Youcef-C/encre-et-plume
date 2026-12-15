@@ -139,11 +139,13 @@ export function PendingProposal({
   p,
   busy,
   onAnswer,
+  onWithdraw,
 }: {
   id?: string;
   p: GroupProposalDto;
   busy: boolean;
   onAnswer: (action: ProposalAnswer) => void;
+  onWithdraw: () => void;
 }) {
   const days = Math.max(1, Math.round((new Date(p.expiresAt).getTime() - Date.now()) / DAY));
   const subject = p.subjectName ?? 'quelqu’un';
@@ -188,6 +190,11 @@ export function PendingProposal({
       {p.viewerAnswer && (
         <div style={{ fontSize: 12, fontWeight: 700 }}>{p.viewerAnswer === 'accept' ? 'Vous avez approuvé.' : 'Vous avez refusé.'}</div>
       )}
+      {p.viewerIsProposer && (
+        <button type="button" className="ep-btn-compact ep-btn-compact--secondary ep-groupe-act" disabled={busy} onClick={onWithdraw}>
+          Retirer la proposition
+        </button>
+      )}
       <Parts
         items={[p.kind === 'split' || p.needed > 0 ? accordsLabel(p.accepted, p.needed) : `l’accord de ${subject} est demandé`, `expire dans ${days} j`]}
         style={{ fontSize: 11 }}
@@ -220,6 +227,7 @@ const CLOSED_TEXT: Record<SplitHistoryEntry['closed'][number]['status'], string>
   refused: 'refusée',
   expired: 'expirée sans réponse',
   cancelled: 'annulée, le groupe a changé entre-temps',
+  withdrawn: 'retirée',
 };
 
 /** CS-10 « Historique des parts » (redesign 5D aside): the append-only split versions every member reads. */

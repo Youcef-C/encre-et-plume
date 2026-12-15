@@ -14,7 +14,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { ApiError, GroupMemberDto, GroupMembersResponse, ProposalAnswer } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { answerGroupProposal, getGroupMembers, updateRevenueSplit } from '../../lib/api';
+import { answerGroupProposal, getGroupMembers, updateRevenueSplit, withdrawGroupProposal } from '../../lib/api';
 import ContextMenu, { MenuHead, MenuRow, type MenuPoint } from '../studio/ContextMenu';
 import { useStudioProject } from '../studio/StudioProject';
 import { MemberAvatar, PendingProposal, SplitHistory, roleLines } from '../studio/groupe-shared';
@@ -60,7 +60,7 @@ const RIGHTS: { group: string; rows: { label: string; sub?: string; cells: Cell[
     rows: [
       { label: 'Inviter ou retirer un membre', cells: LEAD_ONLY },
       // Écriture edits the sheet; visibility is a leadership decision (projects.service updateInfo).
-      { label: 'Modifier la fiche publique', sub: 'Visibilité : direction du groupe seulement', cells: ['A', 'C', 'C', 'C', '-'] },
+      { label: 'Modifier la fiche publique', sub: 'Visibilité et demandes de collaboration : direction du groupe seulement', cells: ['A', 'C', 'C', 'C', '-'] },
       { label: 'Modifier le partage des revenus', sub: 'Toute modification demande l’accord de la personne concernée', cells: LEAD_ONLY },
     ],
   },
@@ -207,12 +207,12 @@ export default function GroupePermissionsClient() {
     }
   };
 
-  const answer = async (proposalId: string, action: ProposalAnswer) => {
+  const answer = async (proposalId: string, action: ProposalAnswer | 'withdraw') => {
     setAnswering(true);
     setError(null);
     setNotice(null);
     try {
-      setGroup(await answerGroupProposal(slug, proposalId, action));
+      setGroup(await (action === 'withdraw' ? withdrawGroupProposal(slug, proposalId) : answerGroupProposal(slug, proposalId, action)));
       setHistoryKey((k) => k + 1);
     } catch (err) {
       setError((err as ApiError)?.message ?? 'Une erreur est survenue. Veuillez réessayer.');
@@ -434,7 +434,14 @@ export default function GroupePermissionsClient() {
 
         <aside className="ep-groupe-aside" style={{ '--groupe-aside': '274px' } as React.CSSProperties}>
           {pendingSplits.map((p) => (
-            <PendingProposal key={p.id} id="modification-en-attente" p={p} busy={answering} onAnswer={(a) => void answer(p.id, a)} />
+            <PendingProposal
+              key={p.id}
+              id="modification-en-attente"
+              p={p}
+              busy={answering}
+              onAnswer={(a) => void answer(p.id, a)}
+              onWithdraw={() => void answer(p.id, 'withdraw')}
+            />
           ))}
           <SplitHistory slug={slug} reloadKey={historyKey} />
         </aside>

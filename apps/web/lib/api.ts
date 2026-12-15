@@ -1462,6 +1462,10 @@ export const answerGroupProposal = (slug: string, proposalId: string, action: Pr
     body: JSON.stringify({ action }),
   });
 
+// CS-10: the proposer withdraws their pending proposal.
+export const withdrawGroupProposal = (slug: string, proposalId: string): Promise<GroupMembersResponse> =>
+  request<GroupMembersResponse>(`/projects/${encodeURIComponent(slug)}/proposals/${encodeURIComponent(proposalId)}/withdraw`, { method: 'POST' });
+
 // CS-10 « Historique des parts »: the append-only split versions, newest first.
 export const getSplitHistory = (slug: string, before?: number): Promise<SplitHistoryResponse> =>
   request<SplitHistoryResponse>(`/projects/${encodeURIComponent(slug)}/revenue-split/history${before ? `?before=${before}` : ''}`);

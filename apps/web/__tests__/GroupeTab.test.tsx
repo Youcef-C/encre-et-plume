@@ -422,6 +422,7 @@ describe('5B — CS-10 proposals', () => {
     awaiting: ['Léa Bonnet'],
     viewerAnswer: null,
     viewerCanAnswer: true,
+    viewerIsProposer: false,
     ...o,
   });
 
@@ -460,6 +461,8 @@ describe('5B — CS-10 proposals', () => {
           ev({ targetName: 'Yuki Moreau', proposal: { kind: 'demote', toGroupRole: 'member' } }, 7),
           ev({ targetName: 'Yuki Moreau', proposal: { kind: 'revoke' } }, 6),
           ev({ proposal: { kind: 'split', changes: [{ name: 'Yuki Moreau', from: 18, to: 22 }, { name: 'Camille Roux', from: 30, to: 26 }] } }, 5),
+          ev({ proposal: { kind: 'split', changes: [{ name: 'Léa Bonnet', from: 0, to: 10 }], progress: { accepted: 1, needed: 2 } } }, 4),
+          ev({ kind: 'proposal_withdrawn', proposal: { kind: 'split' } }, 3),
         ],
       }),
     );
@@ -472,6 +475,8 @@ describe('5B — CS-10 proposals', () => {
       'Camille propose de passer Yuki en membre',
       'Camille propose de retirer Yuki du projet',
       'Camille propose Yuki à 22 %, Camille à 26 %',
+      'Camille propose Léa à 10 % 1 accord sur 2',
+      'Camille a retiré sa proposition',
     ]);
   });
 });

@@ -16,6 +16,7 @@ import { createPayout, enqueuePayout } from '../../payments/payouts';
 import { EmailService } from '../../email/email.service';
 import { voidContractsOfErasedTalent, voidNotice } from '../../editeur/contract-void';
 import { syncRightsOptOuts } from '../../projects/rights';
+import { joinOutcomeMessage, lockGroup, rightsConsentNotice, settleJoinRequests } from '../../projects/members.service';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -144,6 +145,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 
     let voided: { id: string; editorId: string; title: string | null }[] = [];
+    let leftWorks: string[] = []; // MC-3: works it left as a member, whose join requests are settled after commit
     await this.prisma.$transaction(async (tx) => {
       const p = tx as typeof this.prisma;
       // A single lock wait is bounded well inside the 60 s (transaction-scoped: PgBouncer-safe). Tripped: the
@@ -316,6 +318,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         select: { id: true, workId: true, groupRole: true, permissions: true, sharePct: true },
       });
       for (const row of retiring) await retireErasedMember(p, accountId, row);
+      leftWorks = retiring.map((r) => r.workId);
       // Project (CS-10, ruling fix round 1) → a project it OWNS whose work keeps live members passes to the earliest
       //   joined live co-leader, else the earliest joined live member, who becomes its leader; the group history
       //   records it. The erased person acted (its own erasure): not a unilateral demotion. A project with no live
@@ -416,12 +419,42 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       }
     }
 
+    // MC-3 × CS-10: one decider fewer on each work it left: settled after commit, before afterCommit for the same reason.
+    await this.settleJoins(leftWorks);
+
     // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
     // job, whose retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
     await this.afterCommit(accountId);
 
     // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
+  }
+
+  /**
+   * MC-3 Mode B: a join request every remaining leader had accepted would otherwise wait forever on the erased one.
+   * Each project in its own short transaction under the group lock (Project, then Work), never inside the erasure's,
+   * which holds the Work first. Best-effort: a pending request still expires.
+   */
+  private async settleJoins(workIds: string[]): Promise<void> {
+    if (workIds.length === 0) return;
+    const projects = await this.prisma.project.findMany({ where: { workId: { in: workIds }, deletedAt: null }, select: { id: true, workId: true } });
+    for (const project of projects) {
+      try {
+        const outcomes = await this.prisma.$transaction(async (tx) => {
+          await lockGroup(tx, project.id, project.workId);
+          return settleJoinRequests(tx, project.id);
+        });
+        for (const o of outcomes) {
+          await this.queues.enqueue('notifications-fanout', 'join-outcome', { recipientId: o.fromUserId, type: 'invitation', refId: o.invitationId, message: joinOutcomeMessage(o) }, { idempotencyKey: `join-outcome-${o.invitationId}` });
+          const rights = o.joined ? await rightsConsentNotice(this.prisma, o.workId) : null;
+          if (rights) {
+            await this.queues.enqueue('notifications-fanout', 'rights-consent', { recipientId: o.fromUserId, type: 'project_activity', refId: rights.refId, message: rights.message }, { idempotencyKey: `rights-join-${rights.refId}-${o.fromUserId}` });
+          }
+        }
+      } catch {
+        this.logger.warn(`join requests of project ${project.id} not settled after the erasure`);
+      }
+    }
   }
 
   /**
@@ -558,4 +591,10 @@ async function retireErasedMember(
   // CS-11, as on any departure (members.service revoke): it can complete the rights agreement; keep the withdrawn
   // clauses and held releases in step. Work is already locked here (FOR UPDATE), so its NO KEY UPDATE adds no wait.
   await syncRightsOptOuts(tx, row.workId);
+  // CS-10, as on any departure (members.service retire): a pending split no longer matches the split in force, and a
+  // demotion / removal about this person is moot. An UPDATE of non-key columns, under the Work lock already held.
+  await tx.groupProposal.updateMany({
+    where: { workId: row.workId, status: 'pending', OR: [{ kind: 'split' }, { subjectId: accountId }] },
+    data: { status: 'cancelled', decidedAt: new Date() },
+  });
 }

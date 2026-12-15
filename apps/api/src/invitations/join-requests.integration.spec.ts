@@ -17,6 +17,7 @@ import { ConflictException, ForbiddenException, HttpException, NotFoundException
 import { JOIN_REQUESTS_PER_PROJECT } from '@encre-et-plume/shared';
 import { InvitationsService } from './invitations.service';
 import { BlocksService } from '../blocks/blocks.service';
+import { MembersService } from '../projects/members.service';
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -29,6 +30,9 @@ const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
 const connections = { ensureConnected: jest.fn().mockResolvedValue(undefined) };
 const service = () =>
   new InvitationsService(prisma as never, notifications as never, connections as never, new BlocksService(prisma as never), queue as never);
+const members = () => new MembersService(prisma as never, notifications as never);
+const memberId = async (workId: string, accountId: string) => (await prisma.workCreator.findFirstOrThrow({ where: { workId, accountId }, select: { id: true } })).id;
+const told = (accountId: string, re: RegExp) => notifications.create.mock.calls.filter((c) => c[0].recipientId === accountId && re.test(c[0].message ?? '')).length;
 
 async function account(k: string, roles: string[] = ['dessinateur']) {
   const a = await prisma.account.create({
@@ -74,6 +78,10 @@ beforeAll(async () => {
 afterAll(async () => {
   if (dbAvailable) {
     await prisma.invitation.deleteMany({ where: { OR: [{ fromUserId: { in: accountIds } }, { toUserId: { in: accountIds } }] } });
+    await prisma.groupProposal.deleteMany({ where: { workId: { in: workIds } } });
+    await prisma.groupEvent.deleteMany({ where: { workId: { in: workIds } } });
+    await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: { in: workIds } } });
+    await prisma.rightsAgreement.deleteMany({ where: { workId: { in: workIds } } });
     await prisma.userBlock.deleteMany({ where: { blockerId: { in: accountIds } } });
     await prisma.conversationParticipant.deleteMany({ where: { accountId: { in: accountIds } } });
     await prisma.conversation.deleteMany({ where: { projectId: { in: projectIds } } });
@@ -118,7 +126,9 @@ it('needs EVERY leader: one acceptance waits, the last one grants the membership
   const half = await service().respond(lead, inv.id, { status: 'accepted' });
   expect(half).toMatchObject({ status: 'pending', decision: { needed: 2, accepted: 1, viewerAnswer: 'accepted' } });
   expect(await isMember(workId, asker)).toBe(false);
-  await expect(service().respond(lead, inv.id, { status: 'accepted' })).rejects.toBeInstanceOf(ConflictException); // once each
+  // Answering again records nothing and reads the request's state (never a 409 for the one who already answered).
+  expect(await service().respond(lead, inv.id, { status: 'accepted' })).toMatchObject({ status: 'pending', decision: { accepted: 1, viewerAnswer: 'accepted' } });
+  expect(await prisma.invitationDecision.count({ where: { invitationId: inv.id } })).toBe(1);
 
   const done = await service().respond(co, inv.id, { status: 'accepted' });
   expect(done.status).toBe('accepted');
@@ -135,7 +145,7 @@ it('one leader declining closes it: no membership, the asker is told', async () 
   await service().respond(lead, inv.id, { status: 'accepted' });
   expect((await service().respond(co, inv.id, { status: 'declined' })).status).toBe('declined');
   expect(await isMember(workId, asker)).toBe(false);
-  await expect(service().respond(lead, inv.id, { status: 'accepted' })).rejects.toBeInstanceOf(ConflictException);
+  expect((await service().respond(lead, inv.id, { status: 'accepted' })).status).toBe('declined'); // the state, not a 409
   expect(notifications.create.mock.calls.some((c) => c[0].recipientId === asker && /refusée/.test(c[0].message))).toBe(true);
 });
 
@@ -205,3 +215,94 @@ it('an unknown or unpublished work answers the same 404', async () => {
   await expect(join(asker, workId)).rejects.toBeInstanceOf(NotFoundException);
   await expect(join(asker, randomUUID())).rejects.toBeInstanceOf(NotFoundException);
 });
+
+// ── Fix round 1: a request never stays stuck pending ──────────────────────────────────────────────────────────
+
+it('a leader leaving after the others accepted settles it: every CURRENT leader accepted, the asker joins once', async () => {
+  if (!dbAvailable) return;
+  const [lead, co, asker] = [await account('lv-lead'), await account('lv-co'), await account('lv-asker')];
+  const { workId } = await project('leave', lead, [[co, 'coleader']]);
+  const inv = await join(asker, workId);
+  await service().respond(lead, inv.id, { status: 'accepted' });
+
+  await members().revokeMember(co, await memberId(workId, co)); // the co-leader leaves without answering
+  expect((await prisma.invitation.findUniqueOrThrow({ where: { id: inv.id } })).status).toBe('accepted');
+  expect(await isMember(workId, asker)).toBe(true);
+  expect(told(asker, /acceptée/)).toBe(1);
+  // The join is in the group's own history, once.
+  expect(await prisma.groupEvent.count({ where: { workId, kind: 'joined', subjectId: asker } })).toBe(1);
+  const joins = (await members().getMembers(lead, `mc3j-${tag}-leave`)).activity.filter((a) => a.kind === 'joined');
+  expect(joins).toHaveLength(1);
+});
+
+it('a leader stepping down, or demoted by an applied proposal, settles it too', async () => {
+  if (!dbAvailable) return;
+  const [lead, co, co2, asker, asker2] = [await account('sd-lead'), await account('sd-co'), await account('sd-co2'), await account('sd-asker'), await account('sd-asker2')];
+  const { workId } = await project('stepdown', lead, [[co, 'coleader'], [co2, 'coleader']]);
+  const slug = `mc3j-${tag}-stepdown`;
+  const first = await join(asker, workId);
+  const second = await join(asker2, workId);
+  for (const id of [first.id, second.id]) {
+    await service().respond(lead, id, { status: 'accepted' });
+    await service().respond(co, id, { status: 'accepted' });
+  }
+  // co2 steps down: both requests now have every current leader's acceptance.
+  await members().updateMember(co2, await memberId(workId, co2), { groupRole: 'member' });
+  expect(await isMember(workId, asker)).toBe(true);
+  expect(await isMember(workId, asker2)).toBe(true);
+
+  // An applied demotion: co is demoted with their own consent while a third request waits on them.
+  const asker3 = await account('sd-asker3');
+  const third = await join(asker3, workId);
+  await service().respond(lead, third.id, { status: 'accepted' });
+  const demotion = (await members().updateMember(lead, await memberId(workId, co), { groupRole: 'member' })).proposals[0]!;
+  await members().answerProposal(co, slug, demotion.id, 'accept');
+  expect((await prisma.invitation.findUniqueOrThrow({ where: { id: third.id } })).status).toBe('accepted');
+  expect(await isMember(workId, asker3)).toBe(true);
+});
+
+it('expires like a proposal: an expired request reads as expired, takes no answer, and can be asked again', async () => {
+  if (!dbAvailable) return;
+  const [lead, asker] = [await account('ex-lead'), await account('ex-asker')];
+  const { workId } = await project('expiry', lead);
+  const inv = await join(asker, workId);
+  expect((await prisma.invitation.findUniqueOrThrow({ where: { id: inv.id } })).expiresAt).not.toBeNull();
+  await prisma.invitation.update({ where: { id: inv.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+
+  expect((await service().list(lead, 'received', 1, 20)).items.find((i) => i.id === inv.id)?.status).toBe('expired');
+  expect((await service().respond(lead, inv.id, { status: 'accepted' })).status).toBe('expired');
+  expect(await isMember(workId, asker)).toBe(false);
+  expect(await prisma.invitationDecision.count({ where: { invitationId: inv.id } })).toBe(0);
+  const again = await join(asker, workId);
+  expect(again.status).toBe('pending');
+});
+
+it('an archived project takes no answer; a direct invitation also writes the joined event', async () => {
+  if (!dbAvailable) return;
+  const [lead, asker, guest] = [await account('ar-lead'), await account('ar-asker'), await account('ar-guest')];
+  const { workId, projectId } = await project('archive', lead);
+  const inv = await join(asker, workId);
+  await prisma.project.update({ where: { id: projectId }, data: { archivedAt: new Date() } });
+  await expect(service().respond(lead, inv.id, { status: 'accepted' })).rejects.toBeInstanceOf(ConflictException);
+  expect(await isMember(workId, asker)).toBe(false);
+  await prisma.project.update({ where: { id: projectId }, data: { archivedAt: null } });
+
+  const sent = await service().create(lead, { kind: 'direct', toUsers: [guest], projectId });
+  await service().respond(guest, sent.results[0]!.invitation!.id, { status: 'accepted' });
+  expect(await prisma.groupEvent.count({ where: { workId, kind: 'joined', subjectId: guest } })).toBe(1);
+});
+
+it('asks for rights consent only when the request actually brought someone in', async () => {
+  if (!dbAvailable) return;
+  const [lead, asker] = [await account('rc-lead'), await account('rc-asker')];
+  const { workId, projectId } = await project('rights', lead);
+  await prisma.rightsAgreement.create({ data: { workId, version: 1, ownershipModel: 'equal', clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, createdById: lead } });
+  const inv = await join(asker, workId);
+  // Meanwhile the asker came in through a direct invitation (one rights request).
+  const sent = await service().create(lead, { kind: 'direct', toUsers: [asker], projectId });
+  await service().respond(asker, sent.results[0]!.invitation!.id, { status: 'accepted' });
+  queue.enqueue.mockClear();
+  await service().respond(lead, inv.id, { status: 'accepted' });
+  expect(queue.enqueue.mock.calls.filter((c) => c[1] === 'rights-consent')).toHaveLength(0);
+});
+

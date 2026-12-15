@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountSummary, GroupMemberDto, GroupMembersResponse, GroupProposalDto, SplitHistoryResponse } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
@@ -19,6 +19,7 @@ vi.mock('../lib/api', () => ({
   getGroupMembers: vi.fn(),
   updateRevenueSplit: vi.fn(),
   answerGroupProposal: vi.fn(),
+  withdrawGroupProposal: vi.fn(),
   getSplitHistory: vi.fn(),
   getRights: vi.fn(() => new Promise(() => {})), // CS-11 section: its own spec (DroitsLicence.test.tsx)
 }));
@@ -100,6 +101,7 @@ const pendingSplit = (o: Partial<GroupProposalDto> = {}): GroupProposalDto => ({
   awaiting: ['Yuki Moreau'],
   viewerAnswer: null,
   viewerCanAnswer: false,
+  viewerIsProposer: false,
   ...o,
 });
 
@@ -129,6 +131,8 @@ describe('5D — rights matrix', () => {
     ]);
     expect(cells('Valider une planche')[0]).toBe('Fondation : Sous condition');
     expect(cells('Inviter ou retirer un membre').slice(1).every((c) => c?.endsWith('Interdit'))).toBe(true);
+    // The fiche's leadership-only parts: visibility and the « Demandes de collaboration » toggle (MC-3).
+    expect(screen.getByText('Visibilité et demandes de collaboration : direction du groupe seulement')).toBeInTheDocument();
     // No row for a right the server does not gate.
     expect(screen.queryByText('Poser les bulles')).toBeNull();
     expect(screen.queryByText('Publier un chapitre')).toBeNull();
@@ -257,6 +261,16 @@ describe('5D — « Modification en attente » and « Historique des parts » (C
     expect(api.answerGroupProposal).toHaveBeenCalledWith('lames-de-brume', 'prop-1', 'accept');
     expect(await screen.findByText('70 %')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Modification en attente' })).toBeNull();
+  });
+
+  it('the proposer withdraws their own proposal', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ proposals: [pendingSplit({ viewerIsProposer: true })] }));
+    vi.mocked(api.withdrawGroupProposal).mockResolvedValue(group());
+    renderPage();
+    const pending = await screen.findByRole('region', { name: 'Modification en attente' });
+    await userEvent.click(within(pending).getByRole('button', { name: 'Retirer la proposition' }));
+    expect(api.withdrawGroupProposal).toHaveBeenCalledWith('lames-de-brume', 'prop-1');
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Modification en attente' })).toBeNull());
   });
 
   it('Refuser sends the refusal', async () => {

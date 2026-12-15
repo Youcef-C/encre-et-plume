@@ -282,3 +282,24 @@ it('a consent request notification opens the project for a member, the same 404 
   expect(await members().proposalLocation(m, id)).toEqual({ projectSlug: slug, kind: 'split' });
   await expect(members().proposalLocation(x, id)).rejects.toThrow('Proposition introuvable.');
 });
+
+it('the proposer withdraws a pending proposal: closed, nothing applied, in the history; nobody else may', async () => {
+  if (!dbAvailable) return;
+  const [lead, m] = [await account('w-lead'), await account('w-m')];
+  const { slug, workId } = await group('withdraw', [[lead, 'leader', 50], [m, 'member', 50]]);
+  const res = await propose(lead, slug, workId, { [lead]: 60, [m]: 40 });
+  expect(res.proposals[0]).toMatchObject({ viewerIsProposer: true, viewerCanAnswer: false });
+  const id = res.proposals[0]!.id;
+  // The activity line counts the answers while it waits (redesign 7 · GROUPE « 3 accords sur 4 »).
+  const made = res.activity.find((a) => a.kind === 'proposal_made');
+  expect(made?.proposal?.progress).toEqual({ accepted: 0, needed: 1 });
+
+  await expect(members().withdrawProposal(m, slug, id)).rejects.toBeInstanceOf(ForbiddenException);
+  const after = await members().withdrawProposal(lead, slug, id);
+  expect(after.proposals).toEqual([]);
+  expect((await prisma.groupProposal.findUniqueOrThrow({ where: { id } })).status).toBe('withdrawn');
+  expect(await shares(workId)).toEqual({ [lead]: 50, [m]: 50 });
+  expect(after.activity.some((a) => a.kind === 'proposal_withdrawn')).toBe(true);
+  await expect(members().answerProposal(m, slug, id, 'accept')).rejects.toBeInstanceOf(ConflictException);
+  expect((await members().splitHistory(lead, slug)).items[0]!.closed).toEqual([expect.objectContaining({ status: 'withdrawn' })]);
+});

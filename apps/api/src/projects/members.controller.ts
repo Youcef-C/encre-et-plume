@@ -49,6 +49,13 @@ export class GroupMembersController {
   ): Promise<GroupMembersResponse> {
     return this.members.answerProposal(req.accountId, slug, id, dto.action);
   }
+
+  /** The proposer withdraws their pending proposal. */
+  @Post(':slug/proposals/:id/withdraw')
+  @HttpCode(200)
+  withdraw(@Req() req: AuthRequest, @Param('slug') slug: string, @Param('id', ParseUUIDPipe) id: string): Promise<GroupMembersResponse> {
+    return this.members.withdrawProposal(req.accountId, slug, id);
+  }
 }
 
 /** CS-10: where a consent request notification opens (its refId is the proposal). Members only, else 404. */

@@ -102,6 +102,7 @@ function makePrisma() {
     // fix round 1
     application: makeTxModel('application'),
     applicationAsset: makeTxModel('applicationAsset'),
+    groupProposal: makeTxModel('groupProposal'), // CS-10: its pending proposals go with it
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
   // MR-4 seam: the row lock is a raw SELECT … FOR UPDATE, then the « last live member » re-check.
@@ -141,9 +142,9 @@ function makePrisma() {
     payout: { findMany: jest.fn().mockResolvedValue([]) },
     work: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
-    $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
-      await cb(tx);
-    }),
+    // MC-3 × CS-10: after commit, the join requests of the projects it left are settled.
+    project: { findMany: jest.fn().mockResolvedValue([]) },
+    $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => cb(tx)),
     _tx: tx,
     _txCalls: txCalls,
   };
@@ -753,6 +754,16 @@ describe('AccountErasureProcessor', () => {
       ],
     });
     expect(syncRightsOptOuts).toHaveBeenCalledWith(prisma._tx, 'w-shared'); // CS-11: a departure, as on a revoke
+    // CS-10 (MR-6): its pending splits no longer match the split in force, and a proposal about it is moot.
+    expect(callsOn('groupProposal')).toEqual([
+      {
+        model: 'groupProposal',
+        op: 'updateMany',
+        args: { where: { workId: 'w-shared', status: 'pending', OR: [{ kind: 'split' }, { subjectId: ACCOUNT_ID }] }, data: { status: 'cancelled', decidedAt: expect.any(Date) } },
+      },
+    ]);
+    // MC-3: one decider fewer: the project's join requests are settled after commit, under the group lock.
+    expect(prisma.project.findMany).toHaveBeenCalledWith({ where: { workId: { in: ['w-shared'] }, deletedAt: null }, select: { id: true, workId: true } });
     const order = prisma._txCalls.map((c) => `${c.model}.${c.op}`);
     expect(order.indexOf('$queryRaw.raw')).toBeLessThan(order.indexOf('workCreator.update'));
     // The group events are mirrored into the action log by a trigger: nulled AFTER them, so none keeps its id.

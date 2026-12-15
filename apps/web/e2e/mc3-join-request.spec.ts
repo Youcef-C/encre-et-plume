@@ -54,6 +54,20 @@ test.describe('MC-3 Mode B — join a project, decided by every leader', () => {
     expect(again.status()).toBe(409);
   });
 
+  test('MC3J-E1b: responsive — at 375 px the pending request fits, and Accepter / Refuser are ≥44 px tap targets', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await login(page, LEAD);
+    await page.goto('/invitations');
+    const card = requestCard(page);
+    await expect(card).toBeVisible({ timeout: 10_000 });
+    for (const name of ['Accepter', 'Refuser']) {
+      const box = await card.getByRole('button', { name }).boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+    }
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  });
+
   test('MC3J-E2: the first leader accepts — it waits for the other one', async ({ page }) => {
     await login(page, LEAD);
     await page.goto('/invitations');
@@ -103,14 +117,6 @@ test.describe('MC-3 Mode B — join a project, decided by every leader', () => {
     // Leave the fixture open for the next run (the seed sets it again anyway).
     await toggle.check();
     await expect(toggle).toBeChecked();
-  });
-
-  test('MC3J-E5: responsive — the request card fits at 375 px with ≥44 px actions', async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 });
-    await login(page, LEAD);
-    await page.goto('/invitations');
-    await expect(requestCard(page)).toBeVisible({ timeout: 10_000 });
-    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 });
 

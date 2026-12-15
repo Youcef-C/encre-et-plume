@@ -57,6 +57,7 @@ describe('InvitationsService', () => {
     conversation: { findUnique: jest.Mock };
     conversationParticipant: { createMany: jest.Mock };
     rightsAgreement: { findFirst: jest.Mock };
+    groupEvent: { create: jest.Mock };
     $transaction: jest.Mock;
   };
   let notifications: { create: jest.Mock };
@@ -103,6 +104,7 @@ describe('InvitationsService', () => {
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       conversationParticipant: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
       rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) }, // CS-11: no agreement by default
+      groupEvent: { create: jest.fn().mockResolvedValue({}) }, // the join lands in the group history
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
@@ -400,6 +402,10 @@ describe('InvitationsService', () => {
       });
       expect(prisma.workCreator.create).toHaveBeenCalledWith({
         data: { workId: 'work-1', accountId: 'acc-to', role: 'scenariste', order: 2 },
+      });
+      // …and the group history records the join, in the same transaction, keyed by the invitation.
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({
+        data: { projectId: 'proj-1', workId: 'work-1', actorId: 'acc-to', subjectId: 'acc-to', kind: 'joined', after: { invitationId: 'inv-1', role: 'scenariste' } },
       });
     });
 

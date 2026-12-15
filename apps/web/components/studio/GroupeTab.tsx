@@ -21,7 +21,7 @@ import type {
 } from '@encre-et-plume/shared';
 import { GROUP_ROLE_LABELS, RIGHTS_CLAUSE_LABEL, RIGHTS_OWNERSHIP_LABEL } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { answerGroupProposal, getGroupMembers, getPresence, getRelay, revokeGroupMember, updateGroupMember } from '../../lib/api';
+import { answerGroupProposal, getGroupMembers, getPresence, getRelay, revokeGroupMember, updateGroupMember, withdrawGroupProposal } from '../../lib/api';
 import Parts from '../Parts';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import InviteModal from '../collab/InviteModal';
@@ -32,6 +32,7 @@ import { useStudioProject } from './StudioProject';
 import {
   MemberAvatar,
   PendingProposal,
+  accordsLabel,
   ROLE_CHOICES,
   canLine,
   craftLabel,
@@ -131,10 +132,23 @@ function activityText(a: GroupActivityItem): React.ReactNode {
     // CS-10: a change that waits for consent, and each answer.
     case 'proposal_made': {
       const p = a.proposal;
-      if (p?.kind === 'split') return `${actor} propose ${(p.changes ?? []).map((c) => `${firstName(c.name)} à ${c.to ?? 0} %`).join(', ')}`;
-      if (p?.kind === 'revoke') return `${actor} propose de retirer ${target ?? 'quelqu’un'} du projet`;
-      return `${actor} propose de passer ${target ?? 'quelqu’un'} en ${p?.toGroupRole ? GROUP_ROLE_LABELS[p.toGroupRole].toLowerCase() : 'membre'}`;
+      const text =
+        p?.kind === 'split'
+          ? `${actor} propose ${(p.changes ?? []).map((c) => `${firstName(c.name)} à ${c.to ?? 0} %`).join(', ')}`
+          : p?.kind === 'revoke'
+            ? `${actor} propose de retirer ${target ?? 'quelqu’un'} du projet`
+            : `${actor} propose de passer ${target ?? 'quelqu’un'} en ${p?.toGroupRole ? GROUP_ROLE_LABELS[p.toGroupRole].toLowerCase() : 'membre'}`;
+      // While it waits: « 3 accords sur 4 » (redesign 7 · GROUPE).
+      return p?.progress && p.progress.needed > 0 ? (
+        <>
+          {text} <span style={{ color: 'var(--muted2)' }}>{accordsLabel(p.progress.accepted, p.progress.needed)}</span>
+        </>
+      ) : (
+        text
+      );
     }
+    case 'proposal_withdrawn':
+      return `${actor} a retiré sa proposition`;
     case 'proposal_answered':
       return `${actor} a ${a.proposal?.decision === 'refuse' ? 'refusé' : 'approuvé'} la proposition${target ? ` ${ofName(target)}` : ''}`;
   }
@@ -483,6 +497,7 @@ export default function GroupeTab() {
               p={p}
               busy={busyId === p.id}
               onAnswer={(action) => void mutate(p.id, () => answerGroupProposal(slug, p.id, action))}
+              onWithdraw={() => void mutate(p.id, () => withdrawGroupProposal(slug, p.id))}
             />
           ))}
 

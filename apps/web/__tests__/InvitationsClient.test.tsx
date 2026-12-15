@@ -212,6 +212,13 @@ describe('InvitationsClient', () => {
     expect(within(screen.getByRole('listitem')).getByText('En attente')).toBeInTheDocument();
   });
 
+  it('an expired join request reads « Expirée », with no answer to give', async () => {
+    vi.mocked(api.listInvitations).mockResolvedValue(resp([{ ...joinReq, status: 'expired', decision: undefined }]));
+    render(<InvitationsClient />);
+    expect(await screen.findByText('Expirée')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accepter' })).not.toBeInTheDocument();
+  });
+
   it('a sent join request names the project, never a recipient', async () => {
     vi.mocked(api.listInvitations).mockResolvedValue(resp([{ ...joinReq, from: { userId: 'me', name: 'Moi', slug: 'moi', avatarUrl: null, role: 'dessinateur' } }]));
     render(<InvitationsClient />);
