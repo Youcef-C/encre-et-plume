@@ -15,7 +15,7 @@ each line records the decision to apply when the related work is picked up.
 | 8 | Can a creator withdraw from a contest that staff added them to (AD-9)? | Yes. |
 | 9 | Deleted co-authors are left out of rights consent and contract signing (CS-11): right? | Depends on the contract. Co-authors, even deleted, are still part owners of the project since they worked on it. |
 | 10 | Any edit to the agreement's « Précisions » text, even a typo fix, waits for former co-authors (CS-11): acceptable? | Yes, keep it: any change to « Précisions » needs everyone's consent again, former co-authors included. |
-| 11 | Money owed to a deleted account that can't be paid out stays recorded as owed: right? | It stays owed for a period of time, then goes to the platform's own account. |
+| 11 | Money owed to a deleted account that can't be paid out stays recorded as owed: right? | It stays owed for a period of time, then goes to the platform's own account. Period: 6 months (owner, 2026-12-15). |
 | 12 | 10 € payout minimum, VAT charged on the commission only? | Yes. |
 | 13 | A payment by a deleted payer during checkout is refunded automatically? | Yes. |
 | 14 | CS-10 rule 5, a cooldown on permission changes, isn't built: should it be? | Depends on the cooldown; rate limiting may be enough. |
