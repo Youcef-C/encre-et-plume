@@ -32,7 +32,7 @@ let zip: JSZip;
 
 const archive = { createPrivateArchive: jest.fn().mockResolvedValue({ mediaId: null }) };
 const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
-const provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined) };
+const provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined), expireCheckout: jest.fn().mockResolvedValue(undefined) };
 
 beforeAll(async () => {
   try {
@@ -111,6 +111,34 @@ beforeAll(async () => {
   const otherEarning = await prisma.earning.create({ data: { kind: 'donation', scope: 'profile', scopeId: other.id, amountCents: 500, earnedAt: new Date(), providerRef: `rgpd_don_${tag}`, splitId: splitOther.id, donationId: donation.id } });
   Object.assign(ids, { tier: tier.id, sub: sub.id, donation: donation.id, split: split.id, splitOther: splitOther.id, earning: earning.id, otherEarning: otherEarning.id });
 
+  // MR-4 seam: what others pay to MY page, to a work I am the last live member of (W3: the staff account
+  // left it), and to W2 (the other person is still a live member there: it keeps earning); my open checkouts.
+  const work3 = await prisma.work.create({ data: { slug: `rgpd-w3-${tag}`, title: 'Carnet seul', genre: 'Seinen', publishedAt: new Date() } });
+  await prisma.workCreator.createMany({
+    data: [
+      { workId: work3.id, accountId: me.id, role: 'dessinateur', sharePct: 100 },
+      { workId: work3.id, accountId: staff.id, role: 'scenariste', order: 1, retiredAt: new Date() },
+    ],
+  });
+  const [tierPage, tierW3, tierW2] = await Promise.all([
+    prisma.supportTier.create({ data: { scope: 'profile', scopeId: me.id, name: 'Soutien', priceCents: 300 } }),
+    prisma.supportTier.create({ data: { scope: 'project', scopeId: work3.id, name: 'Lecture', priceCents: 600 } }),
+    prisma.supportTier.create({ data: { scope: 'project', scopeId: work2.id, name: 'Lecture', priceCents: 400 } }),
+  ]);
+  const othersSub = (scope: string, scopeId: string, tierId: string, ref: string) =>
+    prisma.subscription.create({ data: { supporterId: other.id, scope, scopeId, tierId, status: 'active', startedAt: new Date(), currentPeriodEnd: periodEnd, providerRef: `${ref}_${tag}` } });
+  const [subPage, subW3, subW2] = await Promise.all([
+    othersSub('profile', me.id, tierPage.id, 'sub_rgpd_page'),
+    othersSub('project', work3.id, tierW3.id, 'sub_rgpd_w3'),
+    othersSub('project', work2.id, tierW2.id, 'sub_rgpd_w2'),
+  ]);
+  const myOpenSub = await prisma.subscription.create({ data: { supporterId: me.id, scope: 'profile', scopeId: other.id, tierId: tier.id, status: 'pending', checkoutRef: `cs_rgpd_sub_${tag}` } });
+  const myOpenDon = await prisma.donation.create({ data: { donorId: me.id, scope: 'profile', scopeId: other.id, amountCents: 300, status: 'pending', checkoutRef: `cs_rgpd_don_${tag}` } });
+  Object.assign(ids, {
+    work3: work3.id, tierPage: tierPage.id, tierW3: tierW3.id, tierW2: tierW2.id,
+    subPage: subPage.id, subW3: subW3.id, subW2: subW2.id, myOpenSub: myOpenSub.id, myOpenDon: myOpenDon.id,
+  });
+
   // PE-4: the other person (editor) proposed a contract to me.
   const contract = await prisma.contractProposal.create({ data: { editorId: other.id, talentId: me.id, houseName: 'Maison Kaze', scope: 'Ciel de cendre, tome 1', contractType: 'edition', amountCents: 300000, royaltyBps: 850, message: 'Ravis de vous lire', status: 'proposed' } });
   await prisma.contractEvent.create({ data: { contractId: contract.id, status: 'proposed', actorId: other.id } });
@@ -137,15 +165,15 @@ beforeAll(async () => {
 afterAll(async () => {
   if (dbAvailable && ids.me) {
     const accounts = [ids.me, ids.other, ids.staff];
-    const works = [ids.work, ids.work2];
+    const works = [ids.work, ids.work2, ids.work3];
     await prisma.notification.deleteMany({ where: { OR: [{ recipientId: { in: accounts } }, { id: ids.notif }] } });
     await prisma.contractEvent.deleteMany({ where: { contractId: ids.contract } });
     await prisma.contractProposal.deleteMany({ where: { id: ids.contract } });
     await prisma.earning.deleteMany({ where: { id: { in: [ids.earning, ids.otherEarning] } } });
     await prisma.revenueSplit.deleteMany({ where: { id: { in: [ids.split, ids.splitOther] } } });
-    await prisma.donation.deleteMany({ where: { id: ids.donation } });
-    await prisma.subscription.deleteMany({ where: { id: ids.sub } });
-    await prisma.supportTier.deleteMany({ where: { id: ids.tier } });
+    await prisma.donation.deleteMany({ where: { id: { in: [ids.donation, ids.myOpenDon] } } });
+    await prisma.subscription.deleteMany({ where: { id: { in: [ids.sub, ids.subPage, ids.subW3, ids.subW2, ids.myOpenSub] } } });
+    await prisma.supportTier.deleteMany({ where: { id: { in: [ids.tier, ids.tierPage, ids.tierW3, ids.tierW2] } } });
     await prisma.contest.deleteMany({ where: { id: { in: [ids.k1, ids.k2] } } }); // entries, votes cascade
     await prisma.shortlistEntry.deleteMany({ where: { OR: [{ editorId: { in: accounts } }, { talentId: { in: accounts } }] } });
     await prisma.releaseFollow.deleteMany({ where: { accountId: { in: accounts } } });
@@ -218,8 +246,15 @@ describe('F-14 follow-up: the export covers the new personal data (real Postgres
 
   it('money: subscriptions and donations made (amounts, dates, message), earnings received with its own share only', async () => {
     if (!dbAvailable) return;
-    expect(await read('subscriptions.json')).toEqual([expect.objectContaining({ id: ids.sub, status: 'active', tier: { name: 'Mécène', priceCents: 500 } })]);
-    expect(await read('donations.json')).toEqual([expect.objectContaining({ id: ids.donation, amountCents: 500, message: 'Bravo Léa, signé Yuki', status: 'paid' })]);
+    // Its own (made), the open checkout included; never what others pay to its page.
+    expect(await read('subscriptions.json')).toEqual([
+      expect.objectContaining({ id: ids.myOpenSub, status: 'pending' }),
+      expect.objectContaining({ id: ids.sub, status: 'active', tier: { name: 'Mécène', priceCents: 500 } }),
+    ]);
+    expect(await read('donations.json')).toEqual([
+      expect.objectContaining({ id: ids.myOpenDon, amountCents: 300, status: 'pending' }),
+      expect.objectContaining({ id: ids.donation, amountCents: 500, message: 'Bravo Léa, signé Yuki', status: 'paid' }),
+    ]);
     const earnings = await read('earnings.json');
     expect(earnings).toEqual([expect.objectContaining({ id: ids.earning, amountCents: 1000, splitVersion: 1, sharePct: 100 })]);
     expect(JSON.stringify(earnings)).not.toContain(ids.otherEarning);
@@ -316,13 +351,35 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
 
   it('MR-4 seam: my live subscription is cancelled at the provider NOW, through a queued, idempotent job', async () => {
     if (!dbAvailable) return;
-    expect(queue.enqueue).toHaveBeenCalledTimes(1);
     expect(queue.enqueue).toHaveBeenCalledWith('account-erasure', 'subscription-cancel', { providerRef: `sub_rgpd_${tag}` }, expect.objectContaining({ idempotencyKey: `erasure-cancel-${ids.sub}` }));
-    const [queueName, name, data] = queue.enqueue.mock.calls[0];
+    const [queueName, name, data] = queue.enqueue.mock.calls.find((c) => c[2].providerRef === `sub_rgpd_${tag}`)!;
     expect(queueName).toBe('account-erasure');
     const eraser = new AccountErasureProcessor(prisma as never, {} as never, queue as never, provider as never);
     await eraser.process(data as never, { name } as never);
     expect(provider.cancelSubscription).toHaveBeenCalledWith(`sub_rgpd_${tag}`, { atPeriodEnd: false });
+  });
+
+  it('MR-4 seam: what others pay to my page and to the work I was the last live member of stops too; a work with a live member keeps earning', async () => {
+    if (!dbAvailable) return;
+    const cancels = queue.enqueue.mock.calls.filter((c) => c[1] === 'subscription-cancel').map((c) => c[2].providerRef).sort();
+    expect(cancels).toEqual([`sub_rgpd_${tag}`, `sub_rgpd_page_${tag}`, `sub_rgpd_w3_${tag}`].sort());
+    for (const id of [ids.subPage, ids.subW3]) {
+      expect(await prisma.subscription.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'cancelled', cancelledAt: expect.any(Date), currentPeriodEnd: new Date(ids.periodEnd) });
+    }
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.subW2 } })).toMatchObject({ status: 'active', cancelledAt: null });
+  });
+
+  it('MR-4 seam: my open checkouts (a subscription, a donation) are expired through the same queue', async () => {
+    if (!dbAvailable) return;
+    expect(queue.enqueue.mock.calls.filter((c) => c[1] === 'checkout-expire').map((c) => [c[2], c[3].idempotencyKey])).toEqual(
+      expect.arrayContaining([
+        [{ sessionId: `cs_rgpd_sub_${tag}`, subscriptionId: ids.myOpenSub }, `erasure-expire-${ids.myOpenSub}`],
+        [{ sessionId: `cs_rgpd_don_${tag}` }, `erasure-expire-${ids.myOpenDon}`],
+      ]),
+    );
+    const eraser = new AccountErasureProcessor(prisma as never, {} as never, queue as never, provider as never);
+    await eraser.process({ sessionId: `cs_rgpd_don_${tag}` } as never, { name: 'checkout-expire' } as never);
+    expect(provider.expireCheckout).toHaveBeenCalledWith(`cs_rgpd_don_${tag}`);
   });
 
   it('a notification that baked my name keeps its slot but loses the name', async () => {

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import type { Job } from 'bullmq';
 import * as bcrypt from 'bcryptjs';
@@ -12,12 +12,20 @@ import { PAYMENT_PROVIDER, type PaymentProvider } from '../../payments/payment-p
 
 const BCRYPT_ROUNDS = 10;
 
-/** MR-4 seam: one live subscription of an erased account, cancelled at the provider (same queue, by job name). */
+/** MR-4 seam: a live subscription the erasure stops, cancelled at the provider (same queue, by job name). */
 export const SUBSCRIPTION_CANCEL_JOB = 'subscription-cancel';
 interface SubscriptionCancelJob {
   providerRef: string;
 }
+/** …and an open checkout of the erased account, expired (a subscription's names its row: it may get paid meanwhile). */
+export const CHECKOUT_EXPIRE_JOB = 'checkout-expire';
+interface CheckoutExpireJob {
+  sessionId: string;
+  subscriptionId?: string;
+}
 const LIVE = ['active', 'past_due'];
+// ponytail: ~4 h of exponential retries, then the dead-letter queue (kept for inspection).
+const RETRY = { attempts: 10, backoffMs: 30_000 };
 
 @Injectable()
 export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> {
@@ -33,12 +41,13 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
   ) {}
 
-  async process(data: AccountErasureJob | SubscriptionCancelJob, job: Job): Promise<void> {
+  async process(data: AccountErasureJob | SubscriptionCancelJob | CheckoutExpireJob, job: Job): Promise<void> {
     if (job?.name === SUBSCRIPTION_CANCEL_JOB) {
-      // Now, not at the period end: nobody is left to use the access. A failure (the provider is down)
-      // rejects, so the queue retries it; idempotent at the provider.
+      // Now, not at the period end: nobody is left to use the access, or to earn. A failure (the provider is
+      // down) rejects, so the queue retries it; idempotent at the provider.
       return this.provider.cancelSubscription((data as SubscriptionCancelJob).providerRef, { atPeriodEnd: false });
     }
+    if (job?.name === CHECKOUT_EXPIRE_JOB) return this.expireCheckout(data as CheckoutExpireJob);
     const { accountId } = data as AccountErasureJob;
 
     const account = await this.prisma.account.findUnique({ where: { id: accountId } });
@@ -60,22 +69,33 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       this.logger.warn(`S3 cleanup failed for ${accountId}: ${(err as Error).message}`),
     );
 
-    // ── MR-4 seam: the subscriptions it pays stop at the provider ──────────
-    // Queued, never called inline: the job retries while the provider is down (the erasure is not held by
-    // it), and it is queued BEFORE the tombstone, so a retried erasure (which skips a tombstone) cannot
-    // lose it. The idempotency key makes a re-queue a no-op.
-    const live = await this.prisma.subscription.findMany({
-      where: { supporterId: accountId, status: { in: LIVE }, providerRef: { not: null } },
-      select: { id: true, providerRef: true },
+    // ── MR-4 seam: nothing keeps charging once the account is gone ────────
+    // What stops: the subscriptions it pays, those others pay to its own page, and those on the works it
+    // was the LAST live member of (live: not retired, not itself erased): nobody is left there to earn,
+    // the money would accrue to a tombstone. Its open checkouts are expired. Queued, never called inline:
+    // a job retries while the provider is down (the erasure is not held by it), and is queued BEFORE the
+    // tombstone, so a retried erasure (which skips a tombstone) cannot lose it. Keyed: a re-queue is a no-op.
+    const orphaned = await this.prisma.workCreator.findMany({
+      where: { accountId, retiredAt: null, work: { creators: { none: { accountId: { not: accountId }, retiredAt: null, account: { deletedAt: null } } } } },
+      select: { workId: true },
     });
+    const charged = {
+      status: { in: LIVE },
+      OR: [{ supporterId: accountId }, { scope: 'profile', scopeId: accountId }, { scope: 'project', scopeId: { in: orphaned.map((w) => w.workId) } }],
+    };
+    const [live, openSubs, openDons] = await Promise.all([
+      this.prisma.subscription.findMany({ where: { ...charged, providerRef: { not: null } }, select: { id: true, providerRef: true } }),
+      this.prisma.subscription.findMany({ where: { supporterId: accountId, status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } }),
+      this.prisma.donation.findMany({ where: { donorId: accountId, status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } }),
+    ]);
     for (const sub of live) {
-      await this.queues.enqueue<SubscriptionCancelJob>(
-        'account-erasure',
-        SUBSCRIPTION_CANCEL_JOB,
-        { providerRef: sub.providerRef! },
-        // ponytail: ~4 h of exponential retries, then the dead-letter queue (kept for inspection).
-        { idempotencyKey: `erasure-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 },
-      );
+      await this.queues.enqueue<SubscriptionCancelJob>('account-erasure', SUBSCRIPTION_CANCEL_JOB, { providerRef: sub.providerRef! }, { idempotencyKey: `erasure-cancel-${sub.id}`, ...RETRY });
+    }
+    for (const sub of openSubs) {
+      await this.queues.enqueue<CheckoutExpireJob>('account-erasure', CHECKOUT_EXPIRE_JOB, { sessionId: sub.checkoutRef!, subscriptionId: sub.id }, { idempotencyKey: `erasure-expire-${sub.id}`, ...RETRY });
+    }
+    for (const don of openDons) {
+      await this.queues.enqueue<CheckoutExpireJob>('account-erasure', CHECKOUT_EXPIRE_JOB, { sessionId: don.checkoutRef! }, { idempotencyKey: `erasure-expire-${don.id}`, ...RETRY });
     }
 
     // ── Randomised bcrypt hash for tombstone (frees original credential) ──
@@ -230,9 +250,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.
       await p.donation.updateMany({ where: { donorId: accountId }, data: { message: null } });
-      // Subscription (MR-1) → KEEP (accounting), a live one stops renewing now (its provider cancel is
-      //   queued above); amounts, tier and periods untouched. A later provider end event finds it cancelled.
-      await p.subscription.updateMany({ where: { supporterId: accountId, status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: new Date() } });
+      // Subscription (MR-1) → KEEP (accounting); the live ones it pays or receives stop renewing now (their
+      //   provider cancels are queued above); amounts, tier and periods untouched. A later provider end event
+      //   finds them cancelled.
+      await p.subscription.updateMany({ where: charged, data: { status: 'cancelled', cancelledAt: new Date() } });
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id.
@@ -258,5 +279,27 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 
     // ponytail: AD-10 ActionLogService.record('account_erasure_completed') seam
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
+  }
+
+  /**
+   * An erased account's open checkout, closed. Paid meanwhile (the provider answers 409): a donation is a
+   * one-off, done; a subscription is cancelled like the others once its payment activated it (until the
+   * webhook lands, the job fails and retries).
+   */
+  private async expireCheckout({ sessionId, subscriptionId }: CheckoutExpireJob): Promise<void> {
+    try {
+      await this.provider.expireCheckout(sessionId);
+      return;
+    } catch (e) {
+      if (!(e instanceof ConflictException)) throw e; // the provider is down: retry
+    }
+    if (!subscriptionId) return;
+    const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { status: true, providerRef: true } });
+    if (!sub || !LIVE.includes(sub.status)) {
+      if (sub?.status === 'pending') throw new Error(`checkout ${sessionId} paid, subscription ${subscriptionId} not active yet`);
+      return;
+    }
+    if (sub.providerRef) await this.provider.cancelSubscription(sub.providerRef, { atPeriodEnd: false });
+    await this.prisma.subscription.updateMany({ where: { id: subscriptionId, status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: new Date() } });
   }
 }

@@ -6,6 +6,7 @@
  * ConsentRecord: KEPT (legal proof).
  */
 
+import { ConflictException } from '@nestjs/common';
 import { AccountErasureProcessor } from './account-erasure.processor';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 
@@ -91,7 +92,10 @@ function makePrisma() {
     account: {
       findUnique: jest.fn().mockResolvedValue(ACTIVE_ACCOUNT),
     },
-    subscription: { findMany: jest.fn().mockResolvedValue([]) }, // MR-4: the live subscriptions it pays
+    // MR-4 seam: the subscriptions it pays or receives, its open checkouts, the works it is the last live member of.
+    subscription: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    donation: { findMany: jest.fn().mockResolvedValue([]) },
+    workCreator: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
       await cb(tx);
     }),
@@ -109,13 +113,13 @@ describe('AccountErasureProcessor', () => {
   let prisma: ReturnType<typeof makePrisma>;
   let media: ReturnType<typeof makeMedia>;
   let queue: { enqueue: jest.Mock };
-  let provider: { cancelSubscription: jest.Mock };
+  let provider: { cancelSubscription: jest.Mock; expireCheckout: jest.Mock };
 
   beforeEach(() => {
     prisma = makePrisma();
     media = makeMedia();
     queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
-    provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined) };
+    provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined), expireCheckout: jest.fn().mockResolvedValue(undefined) };
 
     processor = new AccountErasureProcessor(prisma as never, media as never, queue as never, provider as never);
   });
@@ -429,13 +433,21 @@ describe('AccountErasureProcessor', () => {
     }
   });
 
-  describe('MR-4 seam: the subscriptions it pays stop NOW, at the provider and here', () => {
-    const LIVE = { supporterId: ACCOUNT_ID, status: { in: ['active', 'past_due'] } };
+  describe('MR-4 seam: nothing keeps charging once the account is erased', () => {
+    const LIVE = ['active', 'past_due'];
+    /** What stops: what it pays, what others pay to its own page, and to the works it was the last live member of. */
+    const charged = (works: string[]) => ({
+      status: { in: LIVE },
+      OR: [{ supporterId: ACCOUNT_ID }, { scope: 'profile', scopeId: ACCOUNT_ID }, { scope: 'project', scopeId: { in: works } }],
+    });
+    const enqueued = (name: string) => queue.enqueue.mock.calls.filter((c) => c[1] === name);
 
     it('queues one immediate provider cancel per live subscription, BEFORE the tombstone (a retried erasure skips a tombstone)', async () => {
-      prisma.subscription.findMany.mockResolvedValue([{ id: 'sub-1', providerRef: 'sub_stripe_1' }]);
+      prisma.subscription.findMany.mockImplementation(({ where }: { where: { status: unknown } }) =>
+        Promise.resolve(where.status === 'pending' ? [] : [{ id: 'sub-1', providerRef: 'sub_stripe_1' }]),
+      );
       await run();
-      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { ...LIVE, providerRef: { not: null } }, select: { id: true, providerRef: true } });
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { ...charged([]), providerRef: { not: null } }, select: { id: true, providerRef: true } });
       expect(queue.enqueue).toHaveBeenCalledWith(
         'account-erasure',
         'subscription-cancel',
@@ -447,12 +459,41 @@ describe('AccountErasureProcessor', () => {
       expect(provider.cancelSubscription).not.toHaveBeenCalled(); // never held by the provider inline
     });
 
-    it('nothing live, nothing queued', async () => {
+    it('others\' subscriptions to its own page, and to the works it was the LAST live member of, stop too', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w-solo' }]);
+      await run();
+      // Live = not retired and not itself an erased account: a work with any other live member keeps earning.
+      expect(prisma.workCreator.findMany).toHaveBeenCalledWith({
+        where: { accountId: ACCOUNT_ID, retiredAt: null, work: { creators: { none: { accountId: { not: ACCOUNT_ID }, retiredAt: null, account: { deletedAt: null } } } } },
+        select: { workId: true },
+      });
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { ...charged(['w-solo']), providerRef: { not: null } }, select: { id: true, providerRef: true } });
+      expect(callsOn('subscription')).toEqual([
+        { model: 'subscription', op: 'updateMany', args: { where: charged(['w-solo']), data: { status: 'cancelled', cancelledAt: expect.any(Date) } } },
+      ]);
+    });
+
+    it('its open checkouts (subscriptions and donations) are expired through the same queue', async () => {
+      prisma.subscription.findMany.mockImplementation(({ where }: { where: { status: unknown } }) =>
+        Promise.resolve(where.status === 'pending' ? [{ id: 'sub-p', checkoutRef: 'cs_sub' }] : []),
+      );
+      prisma.donation.findMany.mockResolvedValue([{ id: 'don-p', checkoutRef: 'cs_don' }]);
+      await run();
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { supporterId: ACCOUNT_ID, status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } });
+      expect(prisma.donation.findMany).toHaveBeenCalledWith({ where: { donorId: ACCOUNT_ID, status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } });
+      expect(enqueued('checkout-expire')).toEqual([
+        ['account-erasure', 'checkout-expire', { sessionId: 'cs_sub', subscriptionId: 'sub-p' }, expect.objectContaining({ idempotencyKey: 'erasure-expire-sub-p' })],
+        ['account-erasure', 'checkout-expire', { sessionId: 'cs_don' }, expect.objectContaining({ idempotencyKey: 'erasure-expire-don-p' })],
+      ]);
+      expect(queue.enqueue.mock.invocationCallOrder.at(-1)).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+    });
+
+    it('nothing live nor open, nothing queued', async () => {
       await run();
       expect(queue.enqueue).not.toHaveBeenCalled();
     });
 
-    it('the job cancels at the provider now (not at the period end); a provider failure rejects so the queue retries it', async () => {
+    it('the cancel job cancels at the provider now (not at the period end); a provider failure rejects so the queue retries it', async () => {
       await processor.process({ providerRef: 'sub_stripe_1' } as never, { name: 'subscription-cancel' } as never);
       expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_1', { atPeriodEnd: false });
       expect(prisma.account.findUnique).not.toHaveBeenCalled();
@@ -460,10 +501,32 @@ describe('AccountErasureProcessor', () => {
       await expect(processor.process({ providerRef: 'sub_stripe_1' } as never, { name: 'subscription-cancel' } as never)).rejects.toThrow('provider down');
     });
 
+    it('the expire job closes the checkout; a provider failure rejects (retried)', async () => {
+      await processor.process({ sessionId: 'cs_don' } as never, { name: 'checkout-expire' } as never);
+      expect(provider.expireCheckout).toHaveBeenCalledWith('cs_don');
+      provider.expireCheckout.mockRejectedValueOnce(new Error('provider down'));
+      await expect(processor.process({ sessionId: 'cs_don' } as never, { name: 'checkout-expire' } as never)).rejects.toThrow('provider down');
+    });
+
+    it('a checkout PAID meanwhile: a donation is done; a subscription is cancelled once its payment activated it (retried until then)', async () => {
+      const paid = () => new ConflictException('Un paiement est déjà en cours de confirmation pour ce soutien.');
+      provider.expireCheckout.mockRejectedValue(paid());
+      await expect(processor.process({ sessionId: 'cs_don' } as never, { name: 'checkout-expire' } as never)).resolves.toBeUndefined();
+
+      prisma.subscription.findUnique.mockResolvedValueOnce({ status: 'pending', providerRef: null });
+      await expect(processor.process({ sessionId: 'cs_sub', subscriptionId: 'sub-p' } as never, { name: 'checkout-expire' } as never)).rejects.toThrow();
+      expect(provider.cancelSubscription).not.toHaveBeenCalled();
+
+      prisma.subscription.findUnique.mockResolvedValueOnce({ status: 'active', providerRef: 'sub_stripe_9' });
+      await processor.process({ sessionId: 'cs_sub', subscriptionId: 'sub-p' } as never, { name: 'checkout-expire' } as never);
+      expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_9', { atPeriodEnd: false });
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-p', status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: expect.any(Date) } });
+    });
+
     it('inside the erasure transaction the rows stop renewing (cancelled now); amounts, tier and periods untouched', async () => {
       await run();
       expect(callsOn('subscription')).toEqual([
-        { model: 'subscription', op: 'updateMany', args: { where: LIVE, data: { status: 'cancelled', cancelledAt: expect.any(Date) } } },
+        { model: 'subscription', op: 'updateMany', args: { where: charged([]), data: { status: 'cancelled', cancelledAt: expect.any(Date) } } },
       ]);
     });
   });
