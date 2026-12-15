@@ -1,5 +1,6 @@
 import { ConflictException, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AssetsService } from './assets.service';
+import * as publicFetch from './public-fetch';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import { S3StorageService } from '../media/s3-storage.service';
@@ -876,43 +877,37 @@ describe('AssetsService', () => {
     });
   });
 
-  // ── createFromUrl (B3) — SSRF-guarded ─────────────────────────────────────
+  // ── createFromUrl (B3) — SSRF-guarded (the fetch itself: public-fetch.spec.ts) ─────
   describe('createFromUrl', () => {
-    const origFetch = global.fetch;
-    afterEach(() => {
-      global.fetch = origFetch;
+    let fetchSpy: jest.SpyInstance;
+    const answer = (body: Buffer, contentType: string) => fetchSpy.mockResolvedValue({ buffer: body, contentType });
+    beforeEach(() => {
+      fetchSpy = jest.spyOn(publicFetch, 'fetchPublic');
     });
+    afterEach(() => fetchSpy.mockRestore());
 
-    it('rejects a non-http(s) protocol (400)', async () => {
-      await expect(service.createFromUrl('acc-me', 'x', { url: 'file:///etc/passwd' })).rejects.toBeInstanceOf(BadRequestException);
-    });
+    it.each(['file:///etc/passwd', 'http://169.254.169.254/latest/meta-data', 'http://[::ffff:169.254.169.254]/', 'http://10.0.0.5/x.png', 'http://127.0.0.1/x.png'])(
+      'rejects %s (400) without ingesting anything',
+      async (url) => {
+        await expect(service.createFromUrl('acc-me', 'x', { url })).rejects.toBeInstanceOf(BadRequestException);
+        expect(media.ingestAsset).not.toHaveBeenCalled();
+      },
+    );
 
-    it('rejects the cloud metadata link-local address 169.254.169.254 (400)', async () => {
-      await expect(service.createFromUrl('acc-me', 'x', { url: 'http://169.254.169.254/latest/meta-data' })).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('rejects a private-range literal host 10.0.0.5 (400)', async () => {
-      await expect(service.createFromUrl('acc-me', 'x', { url: 'http://10.0.0.5/x.png' })).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('rejects loopback 127.0.0.1 (400)', async () => {
-      await expect(service.createFromUrl('acc-me', 'x', { url: 'http://127.0.0.1/x.png' })).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('rejects a redirect to a private address (400)', async () => {
-      global.fetch = jest.fn().mockResolvedValue(new Response(null, { status: 302, headers: { location: 'http://10.0.0.1/x.png' } })) as never;
-      await expect(service.createFromUrl('acc-me', 'x', { url: 'http://93.184.216.34/x.png' })).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('rejects a disallowed content-type (400)', async () => {
-      global.fetch = jest.fn().mockResolvedValue(new Response(Buffer.from('x'), { status: 200, headers: { 'content-type': 'application/zip' } })) as never;
-      await expect(service.createFromUrl('acc-me', 'x', { url: 'http://93.184.216.34/x.zip' })).rejects.toBeInstanceOf(BadRequestException);
+    it('fetches through fetchPublic: the asset allowlist, the 10 MB cap and a 15 s budget for the whole call', async () => {
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-ingested' }));
+      answer(Buffer.from([0x89, 0x50]), 'image/png');
+      await service.createFromUrl('acc-me', 'lames-de-brume', { url: 'http://93.184.216.34/x.png' });
+      const [url, opts] = fetchSpy.mock.calls[0];
+      expect(url).toBe('http://93.184.216.34/x.png');
+      expect(opts).toMatchObject({ maxBytes: 10 * 1024 * 1024, timeoutMs: 15_000 });
+      expect(opts.accept('image/png')).toBe(true);
+      expect(opts.accept('application/zip')).toBe(false);
     });
 
     it('happy path: ingests the fetched bytes and registers the asset (filename from url path)', async () => {
-      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
       prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-ingested', contentType: 'image/png' }));
-      global.fetch = jest.fn().mockResolvedValue(new Response(png, { status: 200, headers: { 'content-type': 'image/png' } })) as never;
+      answer(Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), 'image/png');
       await service.createFromUrl('acc-me', 'lames-de-brume', { url: 'http://93.184.216.34/dessins/planche.png' });
       expect(media.ingestAsset).toHaveBeenCalledWith('acc-me', expect.any(Buffer), 'image/png');
       expect(prisma.asset.create).toHaveBeenCalledWith(
@@ -923,7 +918,7 @@ describe('AssetsService', () => {
     it('Studio 5A « Lien »: lands in the kind\'s destination (a chapter file) like an upload', async () => {
       prisma.chapter = { findFirst: jest.fn().mockResolvedValue({ id: '0190a000-0000-7000-8000-000000000002' }) };
       prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-ingested', contentType: 'application/pdf' }));
-      global.fetch = jest.fn().mockResolvedValue(new Response(Buffer.from('%PDF-1.4 x'), { status: 200, headers: { 'content-type': 'application/pdf' } })) as never;
+      answer(Buffer.from('%PDF-1.4 x'), 'application/pdf');
       await service.createFromUrl('acc-me', 'lames-de-brume', {
         url: 'http://93.184.216.34/refs/decor.pdf',
         kind: 'references',
@@ -935,19 +930,11 @@ describe('AssetsService', () => {
     });
 
     it('refuses a planche kind without a planche BEFORE fetching anything', async () => {
-      global.fetch = jest.fn() as never;
       await expect(service.createFromUrl('acc-me', 'lames-de-brume', { url: 'http://93.184.216.34/p.png', kind: 'encrage' })).rejects.toBeInstanceOf(
         BadRequestException,
       );
-      expect(global.fetch).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
       expect(media.ingestAsset).not.toHaveBeenCalled();
-    });
-
-    it('gives the fetch a timeout so a slow host cannot hold the request', async () => {
-      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-ingested' }));
-      global.fetch = jest.fn().mockResolvedValue(new Response(Buffer.from([0x89, 0x50]), { status: 200, headers: { 'content-type': 'image/png' } })) as never;
-      await service.createFromUrl('acc-me', 'lames-de-brume', { url: 'http://93.184.216.34/x.png' });
-      expect((global.fetch as jest.Mock).mock.calls[0][1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
   });
 
@@ -1124,12 +1111,13 @@ describe('AssetsService', () => {
     // who will be refused anyway can still make the server fetch a URL and write an S3 object.
     it('createFromUrl refuses without « Écriture » before fetching or ingesting anything', async () => {
       withCreators(ROSTER);
-      const fetchGuarded = jest.spyOn(service as never, 'fetchGuarded' as never);
+      const fetchGuarded = jest.spyOn(publicFetch, 'fetchPublic');
       await expect(service.createFromUrl('acc-reader', 'lames-de-brume', { url: 'https://cdn/x.png' })).rejects.toBeInstanceOf(
         ForbiddenException,
       );
       expect(fetchGuarded).not.toHaveBeenCalled();
       expect(media.ingestAsset).not.toHaveBeenCalled();
+      fetchGuarded.mockRestore();
     });
 
     it('leaves reads member-gated — a member without « Écriture » can still list', async () => {

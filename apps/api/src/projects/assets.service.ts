@@ -17,8 +17,6 @@ import type {
   PlancheArt,
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
-import { isIP } from 'node:net';
-import { lookup } from 'node:dns/promises';
 import {
   ASSET_ALLOWED_CONTENT_TYPES,
   ASSET_KIND_META,
@@ -37,6 +35,7 @@ import {
   isPlancheFormat,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { fetchPublic } from './public-fetch';
 import { MediaService, sanitizeDocxHtml } from '../media/media.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { CorrectionsService } from './corrections.service';
@@ -47,7 +46,7 @@ import { GROUP_GATE_CREATORS, assertCanMerge, assertCanWrite, canManageProject, 
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
-const FETCH_TIMEOUT_MS = 15_000; // « Depuis un lien »: a slow host never holds the request
+const FETCH_TIMEOUT_MS = 15_000; // « Depuis un lien »: the whole fetch (every hop) has this budget
 
 const ASSET_ALLOWED_SET = new Set<string>(ASSET_ALLOWED_CONTENT_TYPES);
 const DRAWING_EXT_SET = new Set<string>(DRAWING_SOURCE_EXTENSIONS);
@@ -118,24 +117,6 @@ function deriveAssetType(contentType: string, filename: string): AssetType {
 }
 
 /** D14: reject loopback / private / link-local / CGNAT ranges (IPv4 + IPv6) to block SSRF. */
-function isPrivateIp(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local (cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    return false;
-  }
-  const v = ip.toLowerCase();
-  if (v === '::1' || v === '::') return true;
-  if (v.startsWith('fc') || v.startsWith('fd')) return true; // unique-local
-  if (v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea') || v.startsWith('feb')) return true; // link-local
-  if (v.startsWith('::ffff:')) return isPrivateIp(v.slice(7)); // IPv4-mapped
-  return false;
-}
-
 /**
  * CS-3 project assets — versioned logical files backed by F-10 Media. Every route is member-gated
  * (owner or WorkCreator via isMemberOf, mirroring CS-2): unknown → 404, non-member public → 403,
@@ -240,48 +221,16 @@ export class AssetsService {
     // Studio 5A destination is checked here too, for the same reason.
     const project = await this.resolveWritableProject(accountId, slug);
     await this.resolveDestination(project, body);
-    const { buffer, contentType } = await this.fetchGuarded(body.url);
+    // SSRF boundary (public-fetch.ts): blocked literals, connect-time address check, ≤3 hops, one 15 s budget.
+    const { buffer, contentType } = await fetchPublic(body.url, {
+      maxBytes: MAX_UPLOAD_BYTES,
+      accept: (ct) => ASSET_ALLOWED_SET.has(ct),
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
     const media = await this.media.ingestAsset(accountId, buffer, contentType);
     const filename = (body.filename ?? lastPathSegment(body.url)).trim() || 'fichier';
     const { kind, chapterId, pageId, notifyGroup } = body;
     return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type, kind, chapterId, pageId, notifyGroup });
-  }
-
-  /** D14: http(s) only; DNS-resolve + IP-range check every hop; ≤3 redirects; hard byte cap; allowlist. */
-  private async fetchGuarded(url: string): Promise<{ buffer: Buffer; contentType: string }> {
-    let current = url;
-    for (let hop = 0; hop <= 3; hop++) {
-      await this.assertSafeUrl(current);
-      const res = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) throw new BadRequestException('Redirection invalide');
-        current = new URL(location, current).toString();
-        continue;
-      }
-      const contentType = (res.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
-      if (!ASSET_ALLOWED_SET.has(contentType)) throw new BadRequestException('Format non pris en charge');
-      const buffer = await readCapped(res, MAX_UPLOAD_BYTES);
-      return { buffer, contentType };
-    }
-    throw new BadRequestException('Trop de redirections');
-  }
-
-  private async assertSafeUrl(url: string): Promise<void> {
-    let u: URL;
-    try {
-      u = new URL(url);
-    } catch {
-      throw new BadRequestException('URL invalide');
-    }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new BadRequestException('URL non autorisée');
-    const host = u.hostname.replace(/^\[|\]$/g, ''); // strip IPv6 brackets
-    if (isIP(host)) {
-      if (isPrivateIp(host)) throw new BadRequestException('URL non autorisée');
-      return;
-    }
-    const addrs = await lookup(host, { all: true });
-    for (const a of addrs) if (isPrivateIp(a.address)) throw new BadRequestException('URL non autorisée');
   }
 
   // ── B5: add a new version of an existing asset ────────────────────────────
@@ -974,23 +923,3 @@ function lastPathSegment(url: string): string {
   }
 }
 
-/** Stream-read a fetch Response with a hard byte cap (aborts once exceeded). */
-async function readCapped(res: Response, cap: number): Promise<Buffer> {
-  const reader = res.body?.getReader();
-  if (!reader) return Buffer.alloc(0);
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.length;
-      if (total > cap) {
-        await reader.cancel().catch(() => {});
-        throw new BadRequestException('Fichier trop volumineux (max 10 Mo)');
-      }
-      chunks.push(Buffer.from(value));
-    }
-  }
-  return Buffer.concat(chunks);
-}
