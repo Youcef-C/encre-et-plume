@@ -71,6 +71,12 @@ describe('ArticlesAdminService', () => {
     expect(prisma.article.findMany.mock.calls[0][0].where).toEqual({ authorId: 'e1' });
   });
 
+  it('PE-6: « mine » narrows a staff list to the caller\'s own articles (the contest modal links one of them)', async () => {
+    const { svc, prisma } = build();
+    await svc.list(staff, { mine: 'true' });
+    expect(prisma.article.findMany.mock.calls[0][0].where).toEqual({ authorId: 's1' });
+  });
+
   it('list filters by derived state (scheduled = draft with a date), paginated', async () => {
     const { svc, prisma } = build();
     await svc.list(staff, { status: 'scheduled' });

@@ -3,13 +3,15 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const nav = vi.hoisted(() => ({ push: vi.fn() }));
+vi.mock('next/navigation', () => ({ useRouter: () => nav }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => <a href={href} {...rest}>{children}</a>,
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   getMyContests: vi.fn(), createContest: vi.fn(), getMyContest: vi.fn(), getOrganizerContestEntries: vi.fn(), publishContest: vi.fn(), rankContestEntries: vi.fn(),
+  getAdminArticles: vi.fn(), searchPeople: vi.fn(), addContestReviewer: vi.fn(), createAdminContest: vi.fn(), getAdminContests: vi.fn(),
 }));
 
 import * as api from '../lib/api';
@@ -20,7 +22,7 @@ const contest = (over: Partial<OrganizerContestDto> = {}): OrganizerContestDto =
   id: 'c1', title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
   participation: 'solo', maxTeamSize: null, startAt: null, deadline: '2027-03-01T22:59:00.000Z', resultsAt: null, winnerCount: 1,
   prizes: ['1re place : une rencontre'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, publicWeight: 0,
-  state: 'draft', submittedAt: null, rejectionReason: null, publishedAt: null, resultsPublishedAt: null, entryCount: 0, ...over,
+  state: 'draft', submittedAt: null, rejectionReason: null, branding: null, publishedAt: null, resultsPublishedAt: null, entryCount: 0, ...over,
 });
 
 beforeEach(() => vi.clearAllMocks());
@@ -48,6 +50,68 @@ describe('ContestsClient (PE-6)', () => {
     await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
     const sent = vi.mocked(api.createContest).mock.calls[0][0];
     expect(sent).toMatchObject({ title: 'Prix du jeune mangaka', contentTypes: ['manga'], prizes: ['1re place : Une rencontre'], participation: 'solo' });
+  });
+
+  const fillBrief = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByLabelText('Titre'), 'Prix du jeune mangaka');
+    await user.type(screen.getByLabelText('Thème'), 'Premiers pas');
+    await user.type(screen.getByLabelText('Date limite'), '2027-03-01');
+    await user.type(screen.getByLabelText('Récompense, 1re place'), 'Une rencontre');
+  };
+
+  it('PE-6: house banner, an existing announcement article and the jury, all from the creation dialog', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.createContest).mockResolvedValue(contest());
+    vi.mocked(api.getAdminArticles).mockResolvedValue({
+      items: [
+        { id: 'art1', title: 'Le prix est lancé', category: 'concours', status: 'pending_review', rejected: false, author: { id: 'me', displayName: 'Kana' }, contest: null, publishedAt: null, scheduledAt: null, updatedAt: '' },
+        { id: 'art2', title: 'Déjà en ligne', category: 'concours', status: 'published', rejected: false, author: { id: 'me', displayName: 'Kana' }, contest: null, publishedAt: '', scheduledAt: null, updatedAt: '' },
+      ],
+      nextCursor: null,
+    });
+    vi.mocked(api.searchPeople).mockResolvedValue({ items: [{ userId: 'u7', name: 'Mina Sato' }] } as never);
+    vi.mocked(api.addContestReviewer).mockResolvedValue(undefined);
+    render(<ContestsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Lancer un concours' }));
+    await fillBrief(user);
+    await user.click(screen.getByRole('checkbox', { name: /bannière de ma maison/ }));
+    await user.click(screen.getByRole('combobox', { name: "Article d'annonce" }));
+    await user.click(await screen.findByRole('option', { name: 'Lier un article existant' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Article à lier' }));
+    // An editor relinks only an article not yet published (AD-8).
+    expect(screen.queryByRole('option', { name: 'Déjà en ligne' })).toBeNull();
+    await user.click(await screen.findByRole('option', { name: 'Le prix est lancé' }));
+    await user.type(screen.getByLabelText('Ajouter une personne au jury'), 'Mina');
+    await user.click(await screen.findByRole('button', { name: 'Ajouter Mina Sato au jury' }));
+    expect(screen.getByRole('button', { name: 'Retirer Mina Sato' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
+    expect(vi.mocked(api.createContest).mock.calls[0][0]).toMatchObject({ branded: true, articleId: 'art1' });
+    await vi.waitFor(() => expect(api.addContestReviewer).toHaveBeenCalledWith('c1', 'u7'));
+    await vi.waitFor(() => expect(nav.push).toHaveBeenCalledWith('/espace-editeur/concours/c1'));
+  });
+
+  it('PE-6: « Rédiger l\'article » opens the AD-8 editor pre-linked to the new contest', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.createContest).mockResolvedValue(contest());
+    render(<ContestsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Lancer un concours' }));
+    await fillBrief(user);
+    await user.click(screen.getByRole('combobox', { name: "Article d'annonce" }));
+    await user.click(await screen.findByRole('option', { name: "Rédiger l'article" }));
+    await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
+    await vi.waitFor(() => expect(nav.push).toHaveBeenCalledWith('/espace-editeur/actualites/nouveau?concours=c1'));
+    expect(vi.mocked(api.createContest).mock.calls[0][0].articleId).toBeUndefined();
+  });
+
+  it('PE-6: a platform contest carries the Encre & Plume banner, no house option', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [], nextCursor: null });
+    render(<ContestsClient staff />);
+    await user.click(await screen.findByRole('button', { name: '＋ Nouveau concours' }));
+    expect(screen.queryByRole('checkbox', { name: /bannière de ma maison/ })).toBeNull();
+    expect(screen.getByText('Concours de la plateforme, sous la bannière Encre & Plume.')).toBeInTheDocument();
   });
 
   it('shows the submit error inline', async () => {

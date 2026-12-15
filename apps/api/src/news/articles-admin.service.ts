@@ -97,8 +97,9 @@ export class ArticlesAdminService {
     return tx.articleEvent.create({ data: { articleId: article.id, articleTitle: article.title, actorId, action, detail } });
   }
 
-  async list(a: ArticleActor, q: { status?: string; category?: string; cursor?: string }): Promise<AdminArticlesResponse> {
-    const where: Prisma.ArticleWhereInput = this.isStaff(a) ? {} : { authorId: a.id };
+  async list(a: ArticleActor, q: { status?: string; category?: string; cursor?: string; mine?: string }): Promise<AdminArticlesResponse> {
+    // `mine`: the caller's own (PE-6 « Lier un article existant »); an editor only ever lists their own anyway.
+    const where: Prisma.ArticleWhereInput = this.isStaff(a) && q.mine !== 'true' ? {} : { authorId: a.id };
     if (q.status === 'scheduled') Object.assign(where, { status: 'draft', scheduledAt: { not: null } });
     else if (q.status === 'draft') Object.assign(where, { status: 'draft', scheduledAt: null });
     else if (q.status === 'pending_review' || q.status === 'published' || q.status === 'unpublished') where.status = q.status;

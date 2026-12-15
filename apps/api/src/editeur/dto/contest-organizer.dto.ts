@@ -38,6 +38,8 @@ export class ContestBriefDto implements ContestBriefRequest {
   @IsInt() @Min(1) @Max(100) scoreScale!: number;
   @IsBoolean() publicVoting!: boolean;
   @IsOptional() @IsInt() @Min(0) @Max(100) publicWeight?: number;
+  @IsOptional() @IsBoolean() branded?: boolean;
+  @IsOptional() @IsUUID() articleId?: string | null;
 }
 
 export class DecideEntryDto implements DecideEntryRequest {

@@ -35,6 +35,10 @@ export interface ContestBrief {
   publicVoting: boolean;
   /** AD-9: percent (0 to 100) of the ranking given to the public vote; ignored unless publicVoting. Default 0 = jury only. */
   publicWeight?: number;
+  /** PE-6: « présenté par » the editor's verified house (ignored on a platform contest, which carries the Encre & Plume banner). */
+  branded?: boolean;
+  /** PE-6 « Lier un article existant »: an article the caller wrote becomes this contest's announcement. Write-only. */
+  articleId?: string | null;
 }
 export type ContestBriefRequest = ContestBrief;
 
@@ -49,6 +53,8 @@ export interface OrganizerContestDto extends ContestBrief {
   submittedAt: string | null;
   /** AD-9: the staff's reason for the last refusal (shown on the draft until it is submitted again). */
   rejectionReason: string | null;
+  /** PE-6: the house name the contest is presented by, null when not branded. */
+  branding: string | null;
   publishedAt: string | null;
   resultsPublishedAt: string | null;
   entryCount: number;

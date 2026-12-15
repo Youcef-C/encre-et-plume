@@ -22,7 +22,10 @@ function setup() {
     contestEntryComment: { create: jest.fn().mockResolvedValue({ id: 'cm1' }) },
     contestEntryAudit: { create: jest.fn() },
     $executeRaw: jest.fn(),
-    account: { findFirst: jest.fn() },
+    account: { findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+    editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
+    article: { findFirst: jest.fn(), update: jest.fn() },
+    articleEvent: { create: jest.fn() },
     work: { findFirst: jest.fn() },
     illustration: { findFirst: jest.fn() },
     workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'w1', accountId: 'cr1', retiredAt: null }]) }, // CS-11: solo by default
@@ -51,6 +54,42 @@ describe('ContestOrganizerService', () => {
     expect(prisma.contest.create.mock.calls[0][0].data).toMatchObject({ organizerId: 'ed1', publishedAt: null, endsAt: expect.any(Date), lengthTypes: ['oneshot'] });
     expect(prisma.$transaction).toHaveBeenCalled(); // create + href in one transaction
     expect(prisma.contest.update.mock.calls[0][0].data).toEqual({ href: '/concours/c1' });
+  });
+
+  describe('PE-6 brief: house branding and the announcement article', () => {
+    it('an editor brands the contest with their verified house; a platform contest never carries one', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.create.mockResolvedValue(row());
+      prisma.contest.update.mockResolvedValue(row({ branding: 'Maison Kodama' }));
+      await svc.create(actor, brief({ branded: true }));
+      expect(prisma.contest.create.mock.calls[0][0].data.branding).toBe('Maison Kodama');
+      await svc.create({ accountId: 'a1', organizerId: null }, brief({ branded: true }));
+      expect(prisma.contest.create.mock.calls[1][0].data.branding).toBeNull();
+      await svc.create(actor, brief());
+      expect(prisma.contest.create.mock.calls[2][0].data.branding).toBeNull();
+    });
+
+    it('links an article the caller wrote, in the same transaction, recorded in the article history', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.create.mockResolvedValue(row());
+      prisma.contest.update.mockResolvedValue(row());
+      prisma.article.findFirst.mockResolvedValue({ id: 'art1', title: 'Le prix est lancé', status: 'pending_review' });
+      await svc.create(actor, brief({ articleId: 'art1' }));
+      expect(prisma.article.findFirst).toHaveBeenCalledWith({ where: { id: 'art1', authorId: 'ed1' }, select: { id: true, title: true, status: true } });
+      expect(prisma.article.update).toHaveBeenCalledWith({ where: { id: 'art1' }, data: { contestId: 'c1' } });
+      expect(prisma.articleEvent.create.mock.calls[0][0].data).toMatchObject({ articleId: 'art1', actorId: 'ed1', action: 'update', detail: { fields: ['contestId'] } });
+    });
+
+    it('refuses someone else\'s article (404) and, for an editor, an already published one (409)', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.create.mockResolvedValue(row());
+      prisma.contest.update.mockResolvedValue(row());
+      prisma.article.findFirst.mockResolvedValue(null);
+      await expect(svc.create(actor, brief({ articleId: 'art9' }))).rejects.toBeInstanceOf(NotFoundException);
+      prisma.article.findFirst.mockResolvedValue({ id: 'art1', title: 'T', status: 'published' });
+      await expect(svc.create(actor, brief({ articleId: 'art1' }))).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.article.update).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

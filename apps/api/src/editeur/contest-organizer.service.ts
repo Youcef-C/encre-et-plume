@@ -27,6 +27,7 @@ import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
 import { CONTEST_RIGHTS_REFUSED } from '../contests/contests.service';
+import { houseNameOf } from './editeur.service';
 
 /**
  * Who is acting, and whose contests they may touch. An editor organizes their own (`organizerId` = their
@@ -58,6 +59,7 @@ export const toDto = (c: Row, entryCount: number): OrganizerContestDto => ({
   participation: c.participation as ContestBrief['participation'], maxTeamSize: c.maxTeamSize,
   startAt: c.startAt?.toISOString() ?? null, deadline: c.endsAt!.toISOString(), resultsAt: c.resultsAt?.toISOString() ?? null,
   winnerCount: c.winnerCount, prizes: c.prizes, judgingCriteria: c.judgingCriteria, scoreScale: c.scoreScale, publicVoting: c.publicVoting, publicWeight: c.publicWeight,
+  branded: !!c.branding, branding: c.branding,
   state: stateOf(c), submittedAt: c.submittedAt?.toISOString() ?? null, rejectionReason: c.rejectionReason, publishedAt: c.publishedAt?.toISOString() ?? null, resultsPublishedAt: c.resultsPublishedAt?.toISOString() ?? null, entryCount,
 });
 
@@ -129,13 +131,14 @@ export class ContestOrganizerService {
   }
 
   async create(a: ContestActor, b: ContestBrief): Promise<OrganizerContestDto> {
-    const data = columns(b, true);
+    const data = { ...columns(b, true), branding: await this.branding(a, b) };
     // category/subtitle/ctaLabel/href are the home banner's fields (PUB-7); the link needs the id, so it is set in the same transaction.
     const row = await this.prisma.$transaction(async (tx) => {
       const c = await tx.contest.create({
         data: { ...data, category: 'CONCOURS', subtitle: data.theme, ctaLabel: 'Participer', href: '', organizerId: a.organizerId, publishedAt: null },
       });
       await tx.contestEntryAudit.create({ data: { contestId: c.id, actorId: a.accountId, action: 'create' } });
+      if (b.articleId) await this.linkArticle(tx, a, c.id, b.articleId);
       return tx.contest.update({ where: { id: c.id }, data: { href: `/concours/${c.id}` } });
     });
     return toDto(row, 0);
@@ -154,9 +157,11 @@ export class ContestOrganizerService {
         throw new ConflictException('Après publication, seuls la description, le règlement et une date limite plus tardive sont modifiables.');
       }
     }
+    const branding = b.branded === undefined ? c.branding : await this.branding(a, b); // a client that does not send it keeps it
     const row = await this.prisma.$transaction(async (tx) => {
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'update' } });
-      return tx.contest.update({ where: { id }, data: next });
+      if (b.articleId) await this.linkArticle(tx, a, id, b.articleId);
+      return tx.contest.update({ where: { id }, data: { ...next, branding } });
     });
     return toDto(row, (await this.counts([id])).get(id) ?? 0);
   }
@@ -516,6 +521,23 @@ export class ContestOrganizerService {
     } catch {
       this.logger.warn(`Results fan-out enqueue failed for contest ${id}; the sweep will retry`);
     }
+  }
+
+  /** PE-6: only an editor's contest is branded, and only with their own verified house (no house entity: houseNameOf). */
+  private async branding(a: ContestActor, b: ContestBrief): Promise<string | null> {
+    return a.organizerId && b.branded ? (await houseNameOf(this.prisma, a.organizerId)) || null : null;
+  }
+
+  /**
+   * PE-6 « Lier un article existant »: an article the caller wrote announces this contest (the « Concours lié » sidebar).
+   * AD-8's rules hold: an editor never touches a published article (only the rédaction does).
+   */
+  private async linkArticle(tx: Prisma.TransactionClient, a: ContestActor, contestId: string, articleId: string): Promise<void> {
+    const art = await tx.article.findFirst({ where: { id: articleId, authorId: a.accountId }, select: { id: true, title: true, status: true } });
+    if (!art) throw new NotFoundException('Cet article est introuvable.');
+    if (a.organizerId && art.status !== 'draft' && art.status !== 'pending_review') throw new ConflictException('Cet article est publié : seule la rédaction peut le relier à un autre concours.');
+    await tx.article.update({ where: { id: art.id }, data: { contestId } });
+    await tx.articleEvent.create({ data: { articleId: art.id, articleTitle: art.title, actorId: a.accountId, action: 'update', detail: { fields: ['contestId'] } } });
   }
 
   private async owned(a: ContestActor, id: string): Promise<Row> {

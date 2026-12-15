@@ -1135,6 +1135,7 @@ model Contest {
   resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
   submittedAt        DateTime? // AD-9: an editor asked the staff to approve it (pending while publishedAt is null)
   rejectionReason    String? // AD-9: the staff's reason when they refused it (back to draft)
+  branding           String? // PE-6: « présenté par » the editor's verified house (snapshot); null = none (platform: Encre & Plume)
   entries            ContestEntry[]
   // ── PE-6: the organizer's brief ──
   contentTypes       String[]            @default([])

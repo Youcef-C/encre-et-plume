@@ -1978,7 +1978,7 @@ export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/
 // AD-8: article authoring (staff and verified editors).
 import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
 
-export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string } = {}): Promise<AdminArticlesResponse> => {
+export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string; mine?: 'true' } = {}): Promise<AdminArticlesResponse> => {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
   const qs = params.toString();
