@@ -449,7 +449,7 @@ export const getRankingByCategory = (category: RankingCategory): Promise<Ranking
   request<RankingEntry[]>(`/ranking?category=${encodeURIComponent(category)}`);
 
 /** Build a srcset string from MediaVariants for responsive img rendering (no next/image). */
-export function buildSrcSet(variants: MediaVariants): string {
+export function buildSrcSet(variants: Pick<MediaVariants, 'thumb' | 'web'>): string {
   const parts: string[] = [];
   if (variants.thumb) parts.push(`${variants.thumb} 320w`);
   if (variants.web) parts.push(`${variants.web} 1280w`);

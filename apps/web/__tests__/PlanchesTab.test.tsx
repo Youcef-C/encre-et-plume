@@ -8,7 +8,8 @@ import type { ProjectWorkspaceResponse, WorkspacePage } from '@encre-et-plume/sh
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
 vi.mock('../lib/session', () => ({ useSession: () => ({ account: { id: 'me', displayName: 'Maya Chen' }, loading: false }) }));
-vi.mock('../lib/api', () => ({
+vi.mock('../lib/api', async (actual) => ({
+  buildSrcSet: (await actual<typeof import('../lib/api')>()).buildSrcSet,
   createChapter: vi.fn(),
   createPage: vi.fn(),
   deletePage: vi.fn(),
@@ -26,15 +27,20 @@ const page = (o: Partial<WorkspacePage>): WorkspacePage => ({
 const MAYA = { accountId: 'me', displayName: 'Maya Chen', avatar: null };
 const THEO = { accountId: 'theo', displayName: 'Théo Lambert', avatar: null, roles: [] };
 
+const ART = (m: string) => ({ thumb: `https://signed/${m}/thumb.webp`, web: `https://signed/${m}/web.webp` });
 const pages = [
-  page({ id: 'a', position: 0, stage: 'valide' }),
-  page({ id: 'b', position: 1, stage: 'valide', fileTags: ['double'] }),
+  page({ id: 'a', position: 0, stage: 'valide', art: ART('a') }),
+  page({ id: 'b', position: 1, stage: 'valide', fileTags: ['double'], art: ART('b') }),
   page({ id: 'c', position: 2, stage: 'encrage', assignees: [MAYA] }),
   page({ id: 'd', position: 3, stage: 'corrections', openCorrectionCount: 3 }),
 ];
 const workspace = {
   title: 'Lame de fond',
-  chapters: [{ id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 4, targetPages: 8, progressPct: 0 }],
+  chapters: [
+    { id: 'c1', number: 1, title: 'Le port', status: 'published', plancheCount: 8, targetPages: 8, progressPct: 100 },
+    { id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 4, targetPages: 8, progressPct: 0 },
+    { id: 'c3', number: 3, title: null, status: 'draft', plancheCount: 0, targetPages: 20, progressPct: 0 },
+  ],
   pages,
   members: [{ ...MAYA, roles: [] }, THEO],
   viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
@@ -43,7 +49,7 @@ const workspace = {
 const reload = vi.fn();
 vi.mock('../components/studio/StudioProject', () => ({
   useStudioProject: () => ({
-    slug: 'lame-de-fond', workspace, reload, chapter: workspace.chapters[0], setChapterId: vi.fn(), chapterPages: pages,
+    slug: 'lame-de-fond', workspace, reload, chapter: workspace.chapters[1], setChapterId: vi.fn(), chapterPages: pages,
   }),
 }));
 
@@ -88,6 +94,68 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     expect(screen.getByRole('link', { name: /^Planche 04 : Encrage, Maya/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^Planche 05 : Corrections, 3 corrections/ })).toBeInTheDocument();
     expect(screen.getByText('06–08 à venir')).toBeInTheDocument();
+  });
+
+  // Owner 2026-12-15 (CS7-E15 back): the tile shows the planche's artwork, F-10 derivatives in a plain
+  // lazy <img> srcset; number, badges and stage border stay on top; no artwork → the empty state.
+  it('draws the linked artwork in the tile as a lazy <img> srcset, and keeps the empty state without one', () => {
+    render(<PlanchesTab />);
+    const tile = screen.getByRole('link', { name: /^Planche 01 : / });
+    const img = tile.querySelector('img.ep-planches-art')!;
+    expect(img).toHaveAttribute('src', 'https://signed/a/thumb.webp');
+    expect(img).toHaveAttribute('srcset', 'https://signed/a/thumb.webp 320w, https://signed/a/web.webp 1280w');
+    expect(img).toHaveAttribute('sizes');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('alt', ''); // the link's label already names the planche
+    expect(tile).toHaveClass('has-art');
+    expect(within(tile).getByText('01')).toBeInTheDocument(); // the number stays on top
+    // The double's image spans the whole two-column tile, its fold and badge over it.
+    const double = screen.getByRole('link', { name: /^Planche 02–03 : / });
+    expect(double.querySelector('img.ep-planches-art')).toHaveAttribute('src', 'https://signed/b/thumb.webp');
+    expect(within(double).getByText('Double')).toBeInTheDocument();
+    // No artwork: no <img>, the tile keeps its hatch / flat empty state.
+    const bare = screen.getByRole('link', { name: /^Planche 05 : / });
+    expect(bare.querySelector('img')).toBeNull();
+    expect(bare).not.toHaveClass('has-art');
+  });
+
+  it('an expired signed URL refetches the workspace for fresh ones, at most once a minute', () => {
+    render(<PlanchesTab />);
+    const img = screen.getByRole('link', { name: /^Planche 01 : / }).querySelector('img')!;
+    fireEvent.error(img);
+    fireEvent.error(screen.getByRole('link', { name: /^Planche 02–03 : / }).querySelector('img')!);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  // Owner 2026-12-15 (CS7-E12/E14 back): « Déplacer vers un chapitre › » lists the OTHER chapters and
+  // moves the planche through the page API (R2-5); the server keeps R2-6.
+  it('« Déplacer vers un chapitre » lists the other chapters and moves the planche', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    fireEvent.contextMenu(screen.getByRole('link', { name: /^Planche 04/ }), { clientX: 100, clientY: 100 });
+    const row = within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: /Déplacer vers un chapitre/ });
+    expect(row).toHaveTextContent('›');
+    await user.click(row);
+    const sub = screen.getByRole('menu', { name: 'Planche 04' });
+    expect(within(sub).queryByRole('menuitem', { name: /Ch\. 2/ })).toBeNull(); // never its own chapter
+    expect(within(sub).getByRole('menuitem', { name: 'Ch. 1 Le port' })).toBeInTheDocument();
+    await user.click(within(sub).getByRole('menuitem', { name: 'Ch. 3' }));
+    expect(api.updatePage).toHaveBeenCalledWith('c', { chapterId: 'c3' });
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('the move is reachable from the keyboard: Shift+F10 on the vignette, then Enter', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    const tile = screen.getByRole('link', { name: /^Planche 04/ });
+    tile.focus();
+    fireEvent.keyDown(tile, { key: 'F10', shiftKey: true });
+    const row = within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: /Déplacer vers un chapitre/ });
+    row.focus();
+    await user.keyboard('{Enter}');
+    within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: 'Ch. 1 Le port' }).focus();
+    await user.keyboard('{Enter}');
+    expect(api.updatePage).toHaveBeenCalledWith('c', { chapterId: 'c1' });
   });
 
   it('« À toi » lists the planches the viewer holds, with what is left to do', () => {
