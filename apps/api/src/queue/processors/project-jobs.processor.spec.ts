@@ -98,6 +98,35 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     expect(build).not.toHaveBeenCalled();
   });
 
+  it('a job already failed (by the 30-minute rule) is not run: nobody waits for it any more', async () => {
+    const { proc, media, prisma } = setup(ROW({ status: 'failed' }));
+    await proc.process({ jobId: 'job-1' }, bull(0));
+    expect(build).not.toHaveBeenCalled();
+    expect(media.createPrivateFile).not.toHaveBeenCalled();
+    expect(prisma.projectJob.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('beats while it runs: a start stamp, then every few minutes, stopped when done', async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: () => void;
+      build.mockImplementation(() => new Promise((r) => (finish = () => r({ body: Buffer.from('x'), contentType: 'application/pdf', ext: 'pdf', downloadName: 'x.pdf' }))));
+      const { proc, prisma } = setup();
+      const run = proc.process({ jobId: 'job-1' }, bull(0));
+      await jest.advanceTimersByTimeAsync(0);
+      const beats = () => prisma.projectJob.updateMany.mock.calls.filter((c) => 'heartbeatAt' in c[0].data).length;
+      expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({ where: { id: 'job-1', status: 'pending' }, data: { heartbeatAt: expect.any(Date) } });
+      await jest.advanceTimersByTimeAsync(11 * 60_000);
+      expect(beats()).toBe(3); // start + two beats
+      finish();
+      await run;
+      await jest.advanceTimersByTimeAsync(20 * 60_000);
+      expect(beats()).toBe(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('is idempotent: a ready or missing job is left alone', async () => {
     for (const row of [ROW({ status: 'ready' }), null]) {
       const { proc, media } = setup(row);

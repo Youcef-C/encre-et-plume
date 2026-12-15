@@ -2621,6 +2621,7 @@ model ProjectJob {
   input           Json?
   idempotencyKey  String?
   createdAt       DateTime  @default(now())
+  heartbeatAt     DateTime? // set by the worker when it starts the job, then every few minutes (staleness)
   readyAt         DateTime?
 
   @@unique([requestedById, idempotencyKey]) // a retried import returns its job (NULL keys never collide)

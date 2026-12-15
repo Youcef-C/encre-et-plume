@@ -20,6 +20,9 @@ import { isMemberOf } from '../../projects/projects.service';
  * project, see project-duplicate.ts). A refusal (`ExportRefused`) fails the job with its
  * French reason at once; anything else retries and fails the job on the last attempt only.
  */
+/** Well inside the 30-minute staleness window. */
+const HEARTBEAT_MS = 5 * 60_000;
+
 const FAILED: Record<string, string> = {
   duplicate: 'La copie a échoué. Réessayez dans un instant.',
   import: 'L’import a échoué. Réessayez dans un instant.',
@@ -42,13 +45,19 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
       where: { id: jobId },
       include: { project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } } },
     });
-    if (!row || row.status === 'ready') return;
+    // Ready: done. Failed: refused, or given up by the 30-minute rule (nobody waits for it any more).
+    if (!row || row.status !== 'pending') return;
     const fail = (error: string) => this.prisma.projectJob.update({ where: { id: jobId }, data: { status: 'failed', error } });
     // Membership is checked again when the job runs: someone who left since asking gets nothing built.
     if (row.project.deletedAt || !isMemberOf(row.project as never, row.requestedById)) {
       await fail('Vous n’êtes plus membre de ce projet.');
       return;
     }
+    // The heartbeat: staleness counts from the last one, so a long export is never taken for a dead job.
+    const beat = () => this.prisma.projectJob.updateMany({ where: { id: jobId, status: 'pending' }, data: { heartbeatAt: new Date() } });
+    if ((await beat()).count === 0) return; // failed in the meantime
+    const heart = setInterval(() => void beat().catch(() => undefined), HEARTBEAT_MS);
+    heart.unref?.();
     // Files are built in a temp folder of the job's own, removed whatever happens.
     const dir = await mkdtemp(join(tmpdir(), 'ep-job-'));
     try {
@@ -71,6 +80,7 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
       if (last) await fail(FAILED[row.format] ?? 'L’export a échoué. Réessayez dans un instant.');
       throw err;
     } finally {
+      clearInterval(heart);
       await rm(dir, { recursive: true, force: true });
     }
   }

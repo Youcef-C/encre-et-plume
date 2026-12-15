@@ -94,12 +94,16 @@ describe('ProjectJobsService.requestExport (CS-9 5F)', () => {
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
-  it('a job pending for over 30 minutes is dead: failed before the dedup and the cap look', async () => {
+  it('a job silent for over 30 minutes (no start, no heartbeat) is dead: failed before the dedup and the cap look', async () => {
     const { service, prisma } = setup();
     await service.requestExport('acc-me', 'lame-de-fond', { format: 'tome-dossier' });
     const stale = prisma.projectJob.updateMany.mock.calls[0][0];
     expect(stale.where).toMatchObject({ requestedById: 'acc-me', status: 'pending' });
-    expect(Date.now() - stale.where.createdAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60_000 - 1000);
+    // Silence counts from the last heartbeat (the worker beats while it runs), else from the request.
+    const [beat, queued] = stale.where.OR;
+    expect(Date.now() - beat.heartbeatAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60_000 - 1000);
+    expect(queued).toMatchObject({ heartbeatAt: null });
+    expect(Date.now() - queued.createdAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60_000 - 1000);
     expect(stale.data).toMatchObject({ status: 'failed' });
     expect(prisma.projectJob.updateMany.mock.invocationCallOrder[0]).toBeLessThan(prisma.projectJob.findFirst.mock.invocationCallOrder[0]!);
   });
@@ -179,6 +183,13 @@ describe('ProjectJobsService.get', () => {
     const { service, prisma } = setup();
     prisma.projectJob.findUnique.mockResolvedValue({ ...withProject({ format: 'duplicate', status: 'ready', chapterId: null }), resultProject: { slug: 'lame-de-fond-copie' } });
     expect(await service.get('acc-me', JOB)).toMatchObject({ format: 'duplicate', status: 'ready', projectSlug: 'lame-de-fond-copie', url: null });
+  });
+
+  it('a long export still beating is NOT stale, however old the request', async () => {
+    const { service, prisma } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue(withProject({ createdAt: new Date(Date.now() - 3 * 3600_000), heartbeatAt: new Date(Date.now() - 4 * 60_000) }));
+    expect(await service.get('acc-me', JOB)).toMatchObject({ status: 'pending' });
+    expect(prisma.projectJob.updateMany).not.toHaveBeenCalled();
   });
 
   it('a job pending for over 30 minutes reads failed (and is marked so)', async () => {

@@ -18,6 +18,9 @@ import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A job pending longer than this lost its worker (killed, stalled past retries): it counts as failed. */
 const STALE_MS = PROJECT_JOB_STALE_MINUTES * 60_000;
+/** Silent since `cutoff`: no heartbeat since then, or never started and requested before then. */
+const silentSince = (cutoff: Date) => ({ OR: [{ heartbeatAt: { lt: cutoff } }, { heartbeatAt: null, createdAt: { lt: cutoff } }] });
+const isSilent = (row: { createdAt: Date; heartbeatAt?: Date | null }) => (row.heartbeatAt ?? row.createdAt).getTime() < Date.now() - STALE_MS;
 const STALE_ERROR = 'Interrompu : relancez-le.';
 const NOUNS: Record<string, string> = { duplicate: 'duplications', import: 'imports' };
 export const PRINT_NEEDS_VALIDATED = 'L’export prêt-presse demande toutes les planches validées.';
@@ -82,7 +85,7 @@ export class ProjectJobsService {
     if (!row || row.requestedById !== accountId || row.project.deletedAt || !isMemberOf(row.project as never, accountId)) {
       throw new NotFoundException('Introuvable');
     }
-    if (row.status === 'pending' && row.createdAt.getTime() < Date.now() - STALE_MS) {
+    if (row.status === 'pending' && isSilent(row)) {
       // A worker killed mid-job never reports: past the window the job is dead, said so once.
       await this.prisma.projectJob.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', error: STALE_ERROR } });
       row = { ...row, status: 'failed', error: STALE_ERROR };
@@ -103,7 +106,7 @@ export class ProjectJobsService {
     const noun = NOUNS[data.format] ?? 'exports';
     const key = { projectId: data.projectId, chapterId: data.chapterId, format: data.format };
     await this.prisma.projectJob.updateMany({
-      where: { requestedById: accountId, status: 'pending', createdAt: { lt: new Date(Date.now() - STALE_MS) } },
+      where: { requestedById: accountId, status: 'pending', ...silentSince(new Date(Date.now() - STALE_MS)) },
       data: { status: 'failed', error: STALE_ERROR },
     });
     const pendingTwin = () => this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...key } });
