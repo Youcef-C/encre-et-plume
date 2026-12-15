@@ -77,6 +77,22 @@ describe('F-14 × CS-10: an erased member\'s share goes to the remaining live me
     ]);
   });
 
+  it('fix round 1: integer remainders, never floats: whole percentages, the total kept, ties to the first in order', () => {
+    // 7 freed over 33 / 33 / 34: cuts 2, 2, 2 with remainders 31, 31, 38: the last point goes to the 34.
+    expect(redistributeShare(7, [{ accountId: 'a', pct: 33 }, { accountId: 'b', pct: 33 }, { accountId: 'c', pct: 34 }])).toEqual([
+      { accountId: 'a', pct: 35 },
+      { accountId: 'b', pct: 35 },
+      { accountId: 'c', pct: 37 },
+    ]);
+    // 1 freed over 10 / 10 / 10: equal remainders, the first in order takes it.
+    expect(redistributeShare(1, [{ accountId: 'a', pct: 10 }, { accountId: 'b', pct: 10 }, { accountId: 'c', pct: 10 }]).map((x) => x.pct)).toEqual([11, 10, 10]);
+    for (let freed = 0; freed <= 100; freed += 7) {
+      const out = redistributeShare(freed, [{ accountId: 'a', pct: 13 }, { accountId: 'b', pct: 29 }, { accountId: 'c', pct: 1 }]);
+      expect(out.every((x) => Number.isInteger(x.pct))).toBe(true);
+      expect(out.reduce((sum, x) => sum + x.pct, 0)).toBe(43 + freed);
+    }
+  });
+
   it('the erased member held everything: an equal split (no weights to follow), ties to the first in order', () => {
     expect(redistributeShare(100, [{ accountId: 'a', pct: 0 }, { accountId: 'b', pct: 0 }, { accountId: 'c', pct: 0 }])).toEqual([
       { accountId: 'a', pct: 34 },

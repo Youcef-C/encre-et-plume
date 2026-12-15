@@ -72,13 +72,15 @@ export async function snapshotSplit(tx: Tx, scope: string, scopeId: string, reas
  * first in `members` order. The total is kept (Σ before + freed).
  */
 export function redistributeShare(freed: number, members: Share[]): Share[] {
+  // Integers only: each member's cut of `freed` is floor(freed x weight / total) with an exact integer remainder
+  // ((freed x weight) % total); the percents left go to the largest remainders, ties to the first in order.
   const held = members.reduce((sum, m) => sum + m.pct, 0);
-  const exact = members.map((m) => m.pct + (freed * (held > 0 ? m.pct : 1)) / (held > 0 ? held : members.length));
-  const out = exact.map(Math.floor);
-  let left = held + freed - out.reduce((a, b) => a + b, 0);
-  const byRemainder = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r || a.i - b.i);
-  for (const { i } of byRemainder) if (left-- > 0) out[i] += 1;
-  return members.map((m, i) => ({ accountId: m.accountId, pct: out[i] }));
+  const weight = (m: Share) => (held > 0 ? m.pct : 1);
+  const total = held > 0 ? held : members.length;
+  const parts = members.map((m, i) => ({ i, add: Math.floor((freed * weight(m)) / total), rem: (freed * weight(m)) % total }));
+  let left = freed - parts.reduce((sum, p) => sum + p.add, 0);
+  for (const p of [...parts].sort((a, b) => b.rem - a.rem || a.i - b.i)) if (left-- > 0) p.add += 1;
+  return members.map((m, i) => ({ accountId: m.accountId, pct: m.pct + parts[i].add }));
 }
 
 /** The live split, versioned; a project split that does not total 100 % fails the job (retry, then dead-letter). */
