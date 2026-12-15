@@ -502,6 +502,8 @@ export class AdminFinanceService {
   /** POST /admin/finance/creators/:id/adjustments — append-only (a correction is a new entry), counted in the balance at once. */
   async adjust(adminId: string, creatorId: string, b: BalanceAdjustmentBody): Promise<FinanceActionResult> {
     const reason = required(b.reason);
+    // MR-6 × F-14: the platform's own motif (an erased account's balance moved after the hold) is never an admin's.
+    if (reason.toLowerCase() === ERASED_BALANCE_FORFEIT) throw new BadRequestException('Ce motif est réservé à la plateforme : écrivez le vôtre.');
     if (!Number.isInteger(b.amountCents) || b.amountCents === 0) throw new BadRequestException("Le montant de l'ajustement doit être un nombre de centimes non nul.");
     this.notMe(adminId, creatorId);
     await this.person(creatorId);

@@ -10,8 +10,10 @@
  *   RECENT erased 2 months ago, 500 unpaid                    → kept (still in the hold)
  *   FROZEN erased 13 months ago, 700 unpaid, payouts frozen   → kept (an admin holds it)
  *   DEBT   erased 13 months ago, −200 (an adjustment)         → kept (nothing owed)
+ *   PENDING erased 13 months ago, 800 available + 250 « en attente » → 800 now, the 250 once available
  */
 import { randomUUID } from 'node:crypto';
+import { BadRequestException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { ANONYMIZED_DISPLAY_NAME, ERASED_BALANCE_FORFEIT, ERASED_BALANCE_FORFEIT_LABEL, ERASED_BALANCE_HOLD_MONTHS } from '@encre-et-plume/shared';
 import { forfeitErasedBalances } from './erased-balance';
@@ -65,6 +67,10 @@ beforeAll(async () => {
   await tombstone('DEBT', 13, []);
   await prisma.balanceAdjustment.create({ data: { creatorId: ids.DEBT, amountCents: -200, reason: 'Trop-perçu', adminId: admin.id } });
   await tombstone('RACE', 13, [400]);
+  // « En attente »: a share earned 2 days ago (here dated so; a late reversal can be) waits its 7 days like a payout would.
+  await tombstone('PENDING', 13, [800]);
+  const split = await prisma.revenueSplit.findFirstOrThrow({ where: { scopeId: ids.PENDING } });
+  await prisma.earning.create({ data: { kind: 'donation', scope: 'profile', scopeId: ids.PENDING, amountCents: 250, earnedAt: new Date(Date.now() - 2 * DAY), providerRef: `pi_forfeit_PENDING_new_${tag}`, splitId: split.id } });
   await tombstone('TAKEN', 13, [600]);
 });
 
@@ -128,6 +134,20 @@ describe('MR-6 × F-14: an erased account\'s unpaid balance goes to the platform
     expect(sum(await unpaidShares(prisma, ids.OLD))).toBe(0);
   });
 
+  it('moves only AVAILABLE money (the payout rule): a share « en attente » moves on a later run, once available', async () => {
+    if (!dbAvailable) return;
+    expect(await run([ids.PENDING])).toBe(1);
+    expect(await prisma.financeAudit.findMany({ where: { targetId: ids.PENDING }, select: { amountCents: true } })).toEqual([{ amountCents: 800 }]);
+    expect(sum(await unpaidShares(prisma, ids.PENDING))).toBe(250); // still owed, still waiting
+    expect(await run([ids.PENDING])).toBe(0);
+    expect(await forfeitErasedBalances(prisma, new Date(Date.now() + 8 * DAY), [ids.PENDING])).toBe(1);
+    expect((await prisma.financeAudit.findMany({ where: { targetId: ids.PENDING }, orderBy: { createdAt: 'asc' } })).map((a) => [a.idempotencyKey, a.amountCents])).toEqual([
+      [`${ERASED_BALANCE_FORFEIT}:${ids.PENDING}:0`, 800],
+      [`${ERASED_BALANCE_FORFEIT}:${ids.PENDING}:1`, 250],
+    ]);
+    expect(sum(await unpaidShares(prisma, ids.PENDING))).toBe(0);
+  });
+
   it('two runs racing move it once (the payee row lock); a key already taken rolls the whole pair back', async () => {
     if (!dbAvailable) return;
     const [a, b] = await Promise.all([run([ids.RACE]), run([ids.RACE])]);
@@ -160,7 +180,17 @@ describe('MR-6 × F-14: an erased account\'s unpaid balance goes to the platform
     expect((await finance().adjustments({ creatorId: ids.ADMIN })).items[0].creator).toEqual({ id: ids.ADMIN, displayName: `Forfeit admin ${tag}` });
   });
 
-  it('the reconciliation does not flag it: no provider movement, no ledger row it compares', async () => {
+  it('the reserved motif is the platform\'s alone: an admin adjustment with it is refused, nothing written', async () => {
+    if (!dbAvailable) return;
+    const live = await prisma.account.create({ data: { displayName: `Forfeit live ${tag}`, email: `forfeit-live-${tag}@example.test`, passwordHash: 'x', profileSlug: `forfeit-live-${tag}` } });
+    ids.LIVE = live.id;
+    for (const reason of [ERASED_BALANCE_FORFEIT, ` ${ERASED_BALANCE_FORFEIT.toUpperCase()} `]) {
+      await expect(finance().adjust(ids.ADMIN, live.id, { amountCents: 100, reason, idempotencyKey: randomUUID() })).rejects.toThrow(BadRequestException);
+    }
+    expect(await prisma.balanceAdjustment.count({ where: { creatorId: live.id } })).toBe(0);
+  });
+
+    it('the reconciliation does not flag it: no provider movement, no ledger row it compares', async () => {
     if (!dbAvailable) return;
     const yesterday = new Date(Date.now() - DAY);
     const charges = (await prisma.earning.findMany({ where: { scopeId: ids.OLD } })).map((e) => ({ ref: e.providerRef!, amountCents: e.amountCents, at: yesterday }));

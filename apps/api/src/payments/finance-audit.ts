@@ -33,7 +33,8 @@ const toResult = (a: FinanceAudit, replayed: boolean): FinanceActionResult => ({
   replayed,
 });
 
-const isKeyTaken = (e: unknown) =>
+/** The FinanceAudit idempotency key is already used (a replay, or a racing writer). */
+export const isKeyTaken = (e: unknown) =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && JSON.stringify(e.meta?.target ?? '').includes('idempotencyKey');
 
 /**

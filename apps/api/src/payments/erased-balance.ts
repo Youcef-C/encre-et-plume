@@ -1,8 +1,11 @@
+import { Logger } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { ERASED_BALANCE_FORFEIT, ERASED_BALANCE_HOLD_MONTHS } from '@encre-et-plume/shared';
+import { ERASED_BALANCE_FORFEIT, ERASED_BALANCE_HOLD_MONTHS, payoutAvailableBefore } from '@encre-et-plume/shared';
 import { SWEEP_PAGE, sweepPaged } from '../maintenance/sweep';
-import { recordFinanceAudit } from './finance-audit';
+import { isKeyTaken, recordFinanceAudit } from './finance-audit';
 import { lockPayee, unpaidShares } from './payouts';
+
+const logger = new Logger('ErasedBalance');
 
 /** The daily `payouts` job that moves the old unpaid balances of erased accounts to the platform. */
 export const ERASED_BALANCE_FORFEIT_JOB = 'erased-balance-forfeit';
@@ -39,25 +42,27 @@ export function forfeitErasedBalances(prisma: Pick<PrismaClient, '$queryRaw' | '
       LIMIT ${SWEEP_PAGE}`,
     async (rows) => {
       let moved = 0;
-      for (const r of rows) if (await forfeitOne(prisma, r.id)) moved++;
+      for (const r of rows) if (await forfeitOne(prisma, r.id, now)) moved++;
       return moved;
     },
   );
 }
 
 /**
- * One tombstone, in one transaction under its payee lock (the lock every payout and freeze takes): its whole unpaid
- * balance (unpaidShares, the split version recorded on each earning) becomes an append-only pair, an adjustment that
- * zeroes it and the platform's FinanceAudit entry (the amount it receives) under the key `<reason>:<account>:<n>` (n =
+ * One tombstone, in one transaction under its payee lock (the lock every payout and freeze takes): its AVAILABLE unpaid
+ * balance, by the payout rule (unpaidShares under the split version recorded on each earning; an adjustment at once, a
+ * share once its 7 days « en attente » are over, like PayoutsService.balance), becomes an append-only pair, an
+ * adjustment that zeroes it and the platform's FinanceAudit entry (the amount it receives) under the key `<reason>:<account>:<n>` (n =
  * its moves so far: a racing run fails on the key and rolls the whole pair back), plus its action-log row (no actor: the
  * platform's act). Earnings, split versions and payouts are never touched.
  */
-async function forfeitOne(prisma: Pick<PrismaClient, '$transaction'>, accountId: string): Promise<boolean> {
+async function forfeitOne(prisma: Pick<PrismaClient, '$transaction'>, accountId: string, now: Date): Promise<boolean> {
   try {
     return await prisma.$transaction(async (tx) => {
       await lockPayee(tx, accountId);
       if (await tx.payoutFreeze.findUnique({ where: { accountId }, select: { accountId: true } })) return false; // frozen since the page was read
-      const cents = (await unpaidShares(tx, accountId)).reduce((s, x) => s + x.cents, 0);
+      const before = payoutAvailableBefore(now); // what waits moves on a later run, once available
+      const cents = (await unpaidShares(tx, accountId)).filter((x) => !!x.adjustmentId || x.earnedAt < before).reduce((s, x) => s + x.cents, 0);
       if (cents <= 0) return false;
       const n = await tx.balanceAdjustment.count({ where: { creatorId: accountId, reason: ERASED_BALANCE_FORFEIT } });
       await tx.balanceAdjustment.create({ data: { creatorId: accountId, amountCents: -cents, reason: ERASED_BALANCE_FORFEIT, adminId: null } });
@@ -68,7 +73,8 @@ async function forfeitOne(prisma: Pick<PrismaClient, '$transaction'>, accountId:
       return true;
     });
   } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') return false; // another run moved it
-    throw e;
+    if (!isKeyTaken(e)) throw e;
+    logger.warn(`erased balance of ${accountId} already moved by another run (idempotency key taken)`); // ids only
+    return false;
   }
 }

@@ -15,6 +15,8 @@ import { ERASED_BALANCE_HOLD_MONTHS, type ApiError } from '@encre-et-plume/share
 import { XIcon } from './icons';
 
 const CONFIRM_WORD = 'SUPPRIMER';
+/** A balance read that hangs stops holding « Confirmer » back: the rule is stated without an amount. */
+export const BALANCE_READ_TIMEOUT_MS = 8000;
 
 // Reuse the same focus-trap pattern as CguReconsentModal
 function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivElement | null>) {
@@ -66,16 +68,19 @@ export default function SupprimerCompteModal() {
     }
   }, [open]);
 
-  // The unpaid balance (available + « en attente »), read at each opening; a failed read still tells the rule.
+  // The unpaid balance (available + « en attente »), read at each opening; a failed or hung read still tells the rule.
   useEffect(() => {
     if (!open) return;
     let live = true;
     setOwedCents(undefined);
+    const giveUp = setTimeout(() => live && setOwedCents((v) => (v === undefined ? null : v)), BALANCE_READ_TIMEOUT_MS);
     getPayoutBalance()
       .then((b) => live && setOwedCents(b.availableCents + b.pendingCents))
-      .catch(() => live && setOwedCents(null));
+      .catch(() => live && setOwedCents(null))
+      .finally(() => clearTimeout(giveUp));
     return () => {
       live = false;
+      clearTimeout(giveUp);
     };
   }, [open]);
 

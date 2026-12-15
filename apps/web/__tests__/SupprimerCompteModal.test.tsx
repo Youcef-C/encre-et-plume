@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionContext } from '../lib/session';
 import type { AccountSummary, PayoutBalance } from '@encre-et-plume/shared';
-import SupprimerCompteModal from '../components/SupprimerCompteModal';
+import SupprimerCompteModal, { BALANCE_READ_TIMEOUT_MS } from '../components/SupprimerCompteModal';
 
 // vi.hoisted ensures mockPush is available inside the vi.mock factory
 const { mockPush } = vi.hoisted(() => ({ mockPush: vi.fn() }));
@@ -88,6 +88,27 @@ describe('SupprimerCompteModal', () => {
       const notice = await within(dialog).findByRole('note');
       expect(notice).toHaveTextContent('Si des revenus vous sont encore dus');
       expect(notice).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+    });
+
+    it('a read that hangs gives up after 8 s: « Confirmer » comes back, with the rule stated', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        vi.mocked(api.getPayoutBalance).mockReturnValue(new Promise(() => undefined));
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        renderModal();
+        await user.click(screen.getByRole('button', { name: /supprimer mon compte/i }));
+        await user.type(screen.getByLabelText(/tapez.*supprimer/i), 'SUPPRIMER');
+        await user.type(screen.getByLabelText(/mot de passe/i), 'mypassword');
+        expect(screen.getByRole('button', { name: /confirmer la suppression/i })).toBeDisabled();
+        await act(async () => {
+          vi.advanceTimersByTime(BALANCE_READ_TIMEOUT_MS);
+        });
+        expect(BALANCE_READ_TIMEOUT_MS).toBe(8000);
+        expect(await screen.findByRole('note')).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+        expect(screen.getByRole('button', { name: /confirmer la suppression/i })).not.toBeDisabled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('the confirmation waits for the balance (nobody confirms before being told)', async () => {

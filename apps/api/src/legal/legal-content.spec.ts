@@ -65,7 +65,7 @@ describe('legal-content (seed source loader)', () => {
     expect(cgu).toContain('reste dû pendant douze (12) mois à compter de la suppression du Compte, puis est acquis à l&#39;Éditeur');
   });
 
-    it('AD-11: the CGU and the privacy policy disclose that staff may read conversations, for a report or a safety or legal matter only, every read logged', () => {
+  it('AD-11: the CGU and the privacy policy disclose that staff may read conversations, for a report or a safety or legal matter only, every read logged', () => {
     for (const kind of ['cgu', 'privacy']) {
       const text = byKind[kind]!.content;
       expect(text).toMatch(/y compris (une conversation privée|les conversations privées)/);
