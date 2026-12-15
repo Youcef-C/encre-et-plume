@@ -473,7 +473,7 @@ model Invitation {
   fromUserId  String               @db.Uuid
   fromUser    Account              @relation("InvitationsSent", fields: [fromUserId], references: [id])
   toUserId    String?              @db.Uuid // null for a `join` request (the team decides, not one person)
-  toUser      Account?             @relation("InvitationsReceived", fields: [toUserId], references: [id])
+  toUser      Account?             @relation("InvitationsReceived", fields: [toUserId], references: [id], onDelete: Restrict) // as its migration says
   projectId   String?              @db.Uuid // always set for a `join` request
   project     Project?             @relation(fields: [projectId], references: [id])
   message     String               @default("")

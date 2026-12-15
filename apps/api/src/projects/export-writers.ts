@@ -340,9 +340,15 @@ export interface DocxParagraph {
   style?: 'title' | 'heading';
 }
 
-// XML 1.0 forbids most C0 controls; escape the five markup characters.
+// XML 1.0 forbids the C0 controls except tab, line feed and carriage return: U+0000–U+0008, U+000B–U+000C and
+// U+000E–U+001F, dropped. The class is built from the code points (a control character written in a regex literal is
+// what no-control-regex refuses, escaped or not); the five markup characters are escaped.
+const XML_FORBIDDEN = new RegExp(
+  `[${[[0x00, 0x08], [0x0b, 0x0c], [0x0e, 0x1f]].map(([from, to]) => `${String.fromCharCode(from)}-${String.fromCharCode(to)}`).join('')}]`,
+  'g',
+);
 const xml = (s: string) =>
-  s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  s.replace(XML_FORBIDDEN, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The smallest valid WordprocessingML package: content types, the package relationship, one document. */
 export async function buildDocx(paragraphs: DocxParagraph[]): Promise<Buffer> {
@@ -378,7 +384,8 @@ export function buildCsv(rows: (string | number)[][]): Buffer {
     const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
     return `"${safe.replace(/"/g, '""')}"`;
   };
-  return Buffer.from(`﻿${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`, 'utf8');
+  // The UTF-8 byte order mark (U+FEFF, escaped: a literal one is invisible) tells Excel the file is UTF-8.
+  return Buffer.from(`\uFEFF${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`, 'utf8');
 }
 
 // ── ZIP (stored, staged on disk) ────────────────────────────────────────────────────────────────────────
