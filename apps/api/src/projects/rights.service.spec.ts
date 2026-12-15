@@ -28,12 +28,19 @@ const terms = { ownershipModel: 'equal' as const, clauses: { ...ALL }, notes: nu
 /** A former co-author's last accepted terms, as rightsConsent.findMany returns them. */
 const accepted = (accountId: string, o: Record<string, unknown> = {}) => ({ accountId, agreement: { workId: 'work-1', ownershipModel: 'equal', soleOwnerId: null, clauses: { ...ALL }, notes: null, ...o } });
 
-function build(p: any = project(), latest: any = null, opts: { formerConsents?: unknown[]; optOuts?: string[] } = {}) {
+function build(p: any = project(), latest: any = null, opts: { formerConsents?: unknown[]; optOuts?: string[]; erased?: { accountId: string; retiredAt: Date | null }[] } = {}) {
   const versions: any[] = latest ? [latest] : [];
   const tx: Record<string, any> = {};
   const prisma: Record<string, any> = {
     project: { findUnique: jest.fn().mockResolvedValue(p) },
-    workCreator: { findMany: jest.fn(async () => (p?.work?.creators ?? []).map((c: any) => ({ workId: 'work-1', accountId: c.accountId, retiredAt: c.retiredAt }))) },
+    // The live rights-holders (the project's creators), or the erased ones when the query asks for them.
+    workCreator: {
+      findMany: jest.fn(async (q: any) =>
+        q?.where?.account?.deletedAt?.not === null
+          ? (opts.erased ?? []).map((c) => ({ workId: 'work-1', ...c }))
+          : (p?.work?.creators ?? []).map((c: any) => ({ workId: 'work-1', accountId: c.accountId, retiredAt: c.retiredAt })),
+      ),
+    },
     rightsAgreement: {
       findMany: jest.fn(async () => [...versions].sort((a, b) => b.version - a.version)),
       create: jest.fn(async ({ data }: any) => {
@@ -136,6 +143,23 @@ describe('RightsService', () => {
       expect.objectContaining({ accountId: 'acc-lea', acceptedAt: null, former: true, required: true }),
     ]);
     expect(r).toMatchObject({ solo: false, complete: false, viewer: { canEdit: false, accepted: false, former: false } });
+  });
+
+  it('CS-11 (owner 2026-12-15): an erased co-author stays a listed part owner, « Utilisateur supprimé », never asked to consent', async () => {
+    const gone = { accountId: 'acc-gone', retiredAt: RETIRED };
+    // Their consent, given before the erasure, stays on the record; nothing waits on them.
+    const kept = await build(project([LEAD, YUKI]), agreement(2, ['acc-lead', 'acc-yuki', 'acc-gone']), { erased: [gone] }).svc.get('acc-yuki', 'x');
+    expect(kept.members.map((m) => m.accountId)).toEqual(['acc-lead', 'acc-yuki', 'acc-gone']);
+    expect(kept.members[2]).toEqual({ accountId: 'acc-gone', name: 'Utilisateur supprimé', avatar: null, acceptedAt: '2026-12-02T10:00:00.000Z', former: true, required: false, erased: true });
+    expect(kept.complete).toBe(true);
+    // A version written after the erasure: they are listed, not asked.
+    const next = await build(project([LEAD, YUKI]), agreement(3, ['acc-lead']), { erased: [gone] }).svc.get('acc-yuki', 'x');
+    expect(next.members[2]).toMatchObject({ acceptedAt: null, required: false, erased: true });
+    expect(next).toMatchObject({ complete: false, solo: false });
+    // One live rights-holder left: solo for consent (they decide alone), the erased part still listed.
+    const alone = await build(project([LEAD]), agreement(3, []), { erased: [gone] }).svc.get('acc-lead', 'x');
+    expect(alone).toMatchObject({ solo: true, complete: true });
+    expect(alone.members.map((m) => [m.accountId, m.erased ?? false])).toEqual([['acc-lead', false], ['acc-gone', true]]);
   });
 
   it('a former co-author keeps read access (and the consent) but never edits', async () => {

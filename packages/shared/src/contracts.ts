@@ -88,6 +88,9 @@ export interface ContractCosigner {
   signedAt: string | null;
   /** A former co-author: left the group, keeps the credit and the rights (CS-11), so signs too. */
   former?: boolean;
+  /** CS-11 (owner 2026-12-15): a deleted account. Its part stays held (recorded on a signed contract when deleted before
+   *  the signature), never asked to sign: a tombstone cannot. */
+  erased?: boolean;
 }
 
 /** PATCH /editeur/contracts/:id and PATCH /me/contracts/:id body. */

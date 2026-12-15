@@ -228,6 +228,17 @@ describe('ContractsClient, a shared title (CS-11)', () => {
     expect(screen.getByRole('button', { name: 'Signer' })).toBeInTheDocument();
   });
 
+  it('CS-11 (owner 2026-12-15): an erased co-author part reads as held by a deleted account, and holds nothing up', async () => {
+    const gone = { party: { id: 'gone', name: 'Utilisateur supprimé', slug: null, avatar: null }, signedAt: null, erased: true };
+    const signed = (x: ContractDto['cosigners'][number]) => ({ ...x, signedAt: '2026-12-04T10:00:00.000Z' });
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([shared({ cosigners: [...shared().cosigners.map(signed), gone] })]));
+    renderTalent(me);
+    const signatures = await screen.findByRole('list', { name: 'Signatures' });
+    expect(signatures).toHaveTextContent('Utilisateur supprimé : part détenue par un compte supprimé');
+    // Every live rights-holder signed: « Signer » completes it, the deleted account is not waited for.
+    expect(screen.getByRole('button', { name: 'Signer' })).toBeInTheDocument();
+  });
+
   it('once the viewer signed, it waits for the others: no second « Signer »', async () => {
     vi.mocked(api.getMyContracts).mockResolvedValue(page([shared()]));
     renderTalent(me);

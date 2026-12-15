@@ -63,8 +63,9 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
   const coauthor = side === 'talent' && viewerId !== c.talent.id;
   const signedByMe = c.cosigners.some((x) => x.party.id === viewerId && x.signedAt);
   // Every rights-holder still required has signed, yet it is open (an erased account left the set): any of them
-  // signs again to complete it, the server re-reads the set under its lock.
-  const allSigned = c.cosigners.length > 0 && c.cosigners.every((x) => x.signedAt);
+  // signs again to complete it, the server re-reads the set under its lock. An erased part is never waited for.
+  const live = c.cosigners.filter((x) => !x.erased);
+  const allSigned = live.length > 0 && live.every((x) => x.signedAt);
   const moves = (Object.entries(CONTRACT_TRANSITIONS[c.status]) as [ContractStatus, readonly ContractSide[]][])
     .filter(([to, who]) => who.includes(side) && !(coauthor && to === 'negotiation') && !(signedByMe && to === 'signed' && !allSigned))
     .map(([to]) => [to, MOVES[side][to]!] as const);
@@ -156,7 +157,10 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
               <span>
                 <b>{x.party.name}</b>
                 {x.former && <span style={{ color: 'var(--muted2)' }}> (a quitté le groupe)</span>}
-                <span style={{ color: x.signedAt ? 'var(--muted)' : 'var(--red-text)' }}> : {x.signedAt ? `signé le ${date(x.signedAt)}` : 'signature en attente'}</span>
+                {/* CS-11 (owner 2026-12-15): a deleted account keeps its part, never asked to sign. */}
+                <span style={{ color: x.signedAt || x.erased ? 'var(--muted)' : 'var(--red-text)' }}>
+                  {' '}: {x.signedAt ? `signé le ${date(x.signedAt)}` : x.erased ? 'part détenue par un compte supprimé' : 'signature en attente'}
+                </span>
               </span>
             </li>
           ))}

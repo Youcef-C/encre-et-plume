@@ -276,6 +276,54 @@ describe('proposalMessage (PE-4)', () => {
   });
 });
 
+describe('CS-11 (owner 2026-12-15): an erased co-author stays a part owner, never asked to sign', () => {
+  const GONE = 'gone-1';
+  const erased = (id: string, deletedAt: Date) => ({ accountId: id, retiredAt: deletedAt, account: party(id, 'Utilisateur supprimé', { profileSlug: `deleted-${id}`, deletedAt }) });
+  const SIGNED = new Date('2026-12-10T10:00:00Z');
+
+  it('an open proposal lists their part as held by a deleted account; the signers stay the live rights-holders', () => {
+    const r = row({ status: 'negotiation', workId: 'w1', work: sharedWork({ creators: [creator(TA, 'Yuki'), creator(CO, 'Mira'), erased(GONE, new Date('2026-12-05T10:00:00Z'))] }) });
+    expect(toContractDto(r as never).cosigners).toEqual([
+      { party: { id: TA, name: 'Yuki', slug: 'yuki', avatar: null }, signedAt: null },
+      { party: { id: CO, name: 'Mira', slug: 'mira', avatar: null }, signedAt: null },
+      { party: { id: GONE, name: 'Utilisateur supprimé', slug: null, avatar: null }, signedAt: null, erased: true },
+    ]);
+  });
+
+  it('one live rights-holder and an erased co-author: the talent signs alone, the erased part is still listed', () => {
+    const r = row({ status: 'proposed', workId: 'w1', work: sharedWork({ creators: [creator(TA, 'Yuki'), erased(GONE, new Date('2026-12-05T10:00:00Z'))] }) });
+    expect(toContractDto(r as never).cosigners.map((c) => [c.party.id, c.signedAt, c.erased ?? false])).toEqual([[TA, null, false], [GONE, null, true]]);
+  });
+
+  it('a co-author who signed, then was erased, reads as signed under « Utilisateur supprimé »', () => {
+    const at = new Date('2026-12-04T10:00:00Z');
+    const gone = erased(GONE, new Date('2026-12-05T10:00:00Z'));
+    const r = row({ status: 'negotiation', workId: 'w1', work: sharedWork({ creators: [creator(TA, 'Yuki'), creator(CO, 'Mira'), gone] }), signatures: [{ accountId: GONE, signedAt: at, account: gone.account }] });
+    expect(toContractDto(r as never).cosigners[2]).toEqual({ party: { id: GONE, name: 'Utilisateur supprimé', slug: null, avatar: null }, signedAt: at.toISOString(), erased: true });
+  });
+
+  it('the signed record keeps the parts held by accounts deleted BEFORE the signature, never an account erased later', () => {
+    const r = row({
+      status: 'signed', signedAt: SIGNED, workId: 'w1',
+      work: sharedWork({ creators: [creator(TA, 'Yuki'), creator(CO, 'Mira'), erased(GONE, new Date('2026-12-05T10:00:00Z')), erased('later-1', new Date('2026-12-20T10:00:00Z'))] }),
+      signatures: [
+        { accountId: TA, signedAt: new Date('2026-12-09T10:00:00Z'), account: party(TA, 'Yuki') },
+        { accountId: CO, signedAt: SIGNED, account: party(CO, 'Mira') },
+      ],
+    });
+    expect(toContractDto(r as never).cosigners.map((c) => [c.party.id, c.signedAt !== null, c.erased ?? false])).toEqual([[TA, true, false], [CO, true, false], [GONE, false, true]]);
+  });
+
+  it('the proposal loads every credited co-author, erased ones included; the signer set re-read under the lock stays live-only', async () => {
+    const { service, prisma, tx } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    await service.list('talent', TA);
+    expect(prisma.contractProposal.findMany.mock.calls[0][0].include.work.select.creators.where).toBeUndefined();
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: TA }]);
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.workCreator.findMany.mock.calls[0][0].where).toEqual({ workId: 'w1', account: { deletedAt: null } });
+  });
+});
+
 describe('CS-11: a contract on a shared title binds the whole group', () => {
   it('ties the proposal to a public work of the talent, and asks every other co-author for their signature', async () => {
     const { service, prisma, notifications } = build();

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
+  ANONYMIZED_DISPLAY_NAME,
   RIGHTS_CLAUSES,
   RIGHTS_NOTES_MAX,
   RIGHTS_OWNERSHIP_MODELS,
@@ -35,7 +36,8 @@ const toDto = (a: AgreementDtoSource): RightsAgreementDto => ({
   updatedBy: a.createdBy.displayName,
 });
 
-/** Every rights-holder row (current and former co-authors), an erased account excepted. */
+/** Every rights-holder row who can act (current and former co-authors), an erased account excepted: the gates and the
+ *  consent read these; `view` lists the erased ones apart. */
 const PROJECT_SELECT = {
   id: true,
   slug: true,
@@ -251,21 +253,37 @@ export class RightsService {
   }
 
   private async view(project: Project, accountId: string): Promise<RightsResponse> {
-    const { agreement, solo, pending, notRequired } = await rightsStatus(this.prisma, project.workId);
+    const [{ agreement, solo, pending, notRequired }, erased] = await Promise.all([
+      rightsStatus(this.prisma, project.workId),
+      // CS-11 (owner 2026-12-15): an erased co-author is still a part owner (they worked on it): listed, never asked
+      // to consent (a tombstone cannot). The consent set (`rightsStatus`) stays the live rights-holders.
+      this.prisma.workCreator.findMany({ where: { workId: project.workId, account: { deletedAt: { not: null } } }, orderBy: { order: 'asc' }, select: { accountId: true, retiredAt: true } }),
+    ]);
     const at = new Map(agreement?.consents.map((c) => [c.accountId, c.acceptedAt.toISOString()]));
     const creators = project.work?.creators ?? [];
-    // Current members first, then the former co-authors.
+    // Current members first, then the former co-authors, then the erased ones.
     const ordered = [...creators.filter((c) => !c.retiredAt), ...creators.filter((c) => c.retiredAt)];
     return {
       agreement: agreement ? toDto(agreement) : null,
-      members: ordered.map((c) => ({
-        accountId: c.accountId,
-        name: c.account.displayName,
-        avatar: c.account.avatar,
-        acceptedAt: at.get(c.accountId) ?? null,
-        former: !!c.retiredAt,
-        required: !notRequired.includes(c.accountId),
-      })),
+      members: [
+        ...ordered.map((c) => ({
+          accountId: c.accountId,
+          name: c.account.displayName,
+          avatar: c.account.avatar,
+          acceptedAt: at.get(c.accountId) ?? null,
+          former: !!c.retiredAt,
+          required: !notRequired.includes(c.accountId),
+        })),
+        ...erased.map((c) => ({
+          accountId: c.accountId,
+          name: ANONYMIZED_DISPLAY_NAME,
+          avatar: null,
+          acceptedAt: at.get(c.accountId) ?? null,
+          former: !!c.retiredAt,
+          required: false,
+          erased: true,
+        })),
+      ],
       solo,
       complete: pending.length === 0,
       viewer: { canEdit: canManageProject(current(project), accountId), accepted: at.has(accountId), former: isFormer(project, accountId) },
