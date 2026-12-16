@@ -1,4 +1,4 @@
-import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { AdminUsersBulkService } from './admin-users-bulk.service';
@@ -123,10 +123,46 @@ describe('AdminUsersBulkService.run', () => {
     expect(sanctions.issue).toHaveBeenCalledTimes(1);
   });
 
-  it('a lift whose sanction ended meanwhile reports the 404/409 message', async () => {
+  it('a sanction lifted by someone else meanwhile (404/409) counts as lifted', async () => {
     const { svc, prisma, sanctions } = make();
     prisma.sanction.findMany.mockResolvedValue([{ id: 's-a', userId: A }]);
     sanctions.lift.mockRejectedValue(new NotFoundException('Sanction introuvable.'));
-    expect(await svc.run(ME, { ids: [A], action: 'lift', reason: 'Erreur', liftType: 'warning' })).toEqual({ done: 0, failed: [{ id: A, reason: 'Sanction introuvable.' }] });
+    expect(await svc.run(ME, { ids: [A], action: 'lift', reason: 'Erreur', liftType: 'warning' })).toEqual({ done: 1, failed: [] });
+  });
+
+  describe('a person holding two active warnings', () => {
+    const twoWarnings = () => {
+      const m = make();
+      m.prisma.sanction.findMany.mockResolvedValue([{ id: 'w1', userId: A }, { id: 'w2', userId: A }]);
+      return m;
+    };
+    const lift = { action: 'lift', reason: 'Erreur', liftType: 'warning' } as const;
+
+    it('lifts both', async () => {
+      const { svc, sanctions } = twoWarnings();
+      expect(await svc.run(ME, { ids: [A], ...lift })).toEqual({ done: 1, failed: [] });
+      expect(sanctions.lift.mock.calls).toEqual([[ME, 'w1', 'Erreur'], [ME, 'w2', 'Erreur']]);
+    });
+
+    it('one already lifted by someone else (409) still counts the person as processed', async () => {
+      const { svc, sanctions } = twoWarnings();
+      sanctions.lift.mockRejectedValueOnce(new ConflictException("Cette sanction n'est plus active."));
+      expect(await svc.run(ME, { ids: [A], ...lift })).toEqual({ done: 1, failed: [] });
+      expect(sanctions.lift).toHaveBeenCalledTimes(2);
+    });
+
+    it('an unexpected error on one still lifts the other and reports how many were lifted', async () => {
+      const { svc, sanctions } = twoWarnings();
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      sanctions.lift.mockRejectedValueOnce(new Error('connection reset by peer'));
+      expect(await svc.run(ME, { ids: [A, B], ...lift })).toEqual({ done: 0, failed: [{ id: A, reason: '1 avertissement sur 2 levé : Erreur inattendue.' }, { id: B, reason: 'Aucun avertissement actif' }] });
+      expect(sanctions.lift.mock.calls).toEqual([[ME, 'w1', 'Erreur'], [ME, 'w2', 'Erreur']]);
+    });
+
+    it('a refusal on both reports the refusal with the count', async () => {
+      const { svc, sanctions } = twoWarnings();
+      sanctions.lift.mockRejectedValue(new ForbiddenException("Seule l'équipe de modération peut sanctionner."));
+      expect((await svc.run(ME, { ids: [A], ...lift })).failed).toEqual([{ id: A, reason: "0 avertissement sur 2 levé : Seule l'équipe de modération peut sanctionner." }]);
+    });
   });
 });

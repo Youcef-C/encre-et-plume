@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ADMIN_BULK_REASON_MIN, type AdminBulkResult } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccountsService } from './accounts.service';
@@ -8,6 +8,8 @@ import type { BulkUsersDto } from './dto/bulk-users.dto';
 
 const NONE_ACTIVE = { warning: 'Aucun avertissement actif', suspension: 'Aucune suspension active', ban: 'Aucun bannissement actif' } as const;
 const LEVEL = { warn: 'warning', suspend: 'suspension', ban: 'ban' } as const;
+/** « 1 avertissement sur 2 levé » */
+const LIFTED = { warning: ['avertissement', 'levé'], suspension: ['suspension', 'levée'], ban: ['bannissement', 'levé'] } as const;
 
 /** A row the batch skips on purpose: reported, never processed. */
 class Skip extends Error {}
@@ -50,16 +52,46 @@ export class AdminUsersBulkService {
         else if (dto.action === 'lift') {
           const sanctionIds = toLift.get(id);
           if (!sanctionIds) throw new Skip(NONE_ACTIVE[dto.liftType!]);
-          for (const sid of sanctionIds) await this.sanctions.lift(actorId, sid, reason!);
+          await this.liftEach(actorId, sanctionIds, reason!, dto.liftType!);
         } else {
           await this.sanctions.issue(actorId, id, { level: LEVEL[dto.action], reason: reason!, ...(dto.action === 'suspend' ? { durationHours: dto.durationHours } : {}) });
         }
         result.done++;
       } catch (e) {
-        if (!(e instanceof Skip || e instanceof HttpException)) this.logger.error(`bulk ${dto.action} failed for one account: ${(e as Error).message}`);
-        result.failed.push({ id, reason: e instanceof Skip || e instanceof HttpException ? e.message : 'Erreur inattendue.' });
+        result.failed.push({ id, reason: this.reasonOf(e, dto.action) });
       }
     }
     return result;
+  }
+
+  /**
+   * A person may hold several active sanctions of the type (warnings never end): each is lifted on its own, so one
+   * failure never stops the others. One already lifted by someone else meanwhile (404/409) counts as lifted.
+   */
+  private async liftEach(actorId: string, sanctionIds: string[], reason: string, type: keyof typeof LIFTED): Promise<void> {
+    let lifted = 0;
+    let firstError: unknown;
+    for (const sid of sanctionIds) {
+      try {
+        await this.sanctions.lift(actorId, sid, reason);
+        lifted++;
+      } catch (e) {
+        if (e instanceof ConflictException || e instanceof NotFoundException) lifted++;
+        else firstError ??= e;
+      }
+    }
+    if (lifted === sanctionIds.length) return;
+    const n = sanctionIds.length;
+    const [noun, verb] = LIFTED[type];
+    const plural = lifted > 1 ? 's' : '';
+    const why = this.reasonOf(firstError, 'lift');
+    throw new Skip(n === 1 ? why : `${lifted} ${noun}${plural} sur ${n} ${verb}${plural} : ${why}`);
+  }
+
+  /** The reason reported for a row: our own skips and HTTP errors say why; anything else is logged, never shown. */
+  private reasonOf(e: unknown, action: string): string {
+    if (e instanceof Skip || e instanceof HttpException) return e.message;
+    this.logger.error(`bulk ${action} failed for one account: ${(e as Error).message}`);
+    return 'Erreur inattendue.';
   }
 }
