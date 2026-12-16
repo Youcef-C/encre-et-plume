@@ -33,6 +33,11 @@ export class SupportAdminService {
     private readonly email: EmailService,
   ) {}
 
+  /** The admin home's count: tickets still to handle (new + open). */
+  activeCount(): Promise<number> {
+    return this.prisma.supportTicket.count({ where: { status: { in: ['new', 'open'] } } });
+  }
+
   async list(filter: SupportTicketFilter, category: SupportCategory | undefined, page: number): Promise<AdminSupportTicketsResponse> {
     const where: Prisma.SupportTicketWhereInput = { status: filter === 'active' ? { in: ['new', 'open'] } : filter, ...(category ? { category } : {}) };
     const [rows, total] = await Promise.all([

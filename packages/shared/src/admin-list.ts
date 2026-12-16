@@ -16,3 +16,16 @@ export interface AdminBulkResult {
 
 export const ADMIN_BULK_MAX = 100;
 export const CSV_EXPORT_MAX_ROWS = 100_000;
+
+/** GET admin/overview: the queues waiting for staff. `null` = admin-only, withheld from a maintainer. */
+export interface AdminOverview {
+  reportsToHandle: number;
+  ticketsOpen: number;
+  appealsPending: number;
+  contestsPending: number;
+  articlesPending: number;
+  editorsPending: number | null;
+  failedJobs: number | null;
+  refundRequests: number | null;
+  disputes: number | null;
+}

@@ -2210,3 +2210,6 @@ export const adjustBalance = (creatorId: string, b: BalanceAdjustmentBody): Prom
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/adjustments`, b);
 export const cancelSubscriptionAsAdmin = (id: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/subscriptions/${encodeURIComponent(id)}/cancel`, b);
+
+import type { AdminOverview } from '@encre-et-plume/shared';
+export const getAdminOverview = (): Promise<AdminOverview> => request<AdminOverview>('/admin/overview');

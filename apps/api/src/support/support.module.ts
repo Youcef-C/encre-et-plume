@@ -23,5 +23,6 @@ import { SupportService } from './support.service';
   ],
   controllers: [SupportController, SupportAdminController],
   providers: [SupportService, SupportAdminService, PrismaService, RedisService, OptionalSessionGuard, SessionGuard, RolesGuard],
+  exports: [SupportAdminService],
 })
 export class SupportModule {}

@@ -205,16 +205,25 @@ export class SanctionsService {
 
   // ── staff: the appeals queue ────────────────────────────────────────────────────────────────
 
-  /** GET /admin/appeals. A maintainer does not see ban appeals (only an admin decides them). */
-  async listAppeals(actorId: string, status: AppealStatus | 'all' = 'pending', page = 1): Promise<AdminAppealsResponse> {
+  /** The appeals the actor may see: never their own; a maintainer sees members' and editors' (no ban, no staff). */
+  private async appealWhere(actorId: string, status: AppealStatus | 'all'): Promise<Prisma.AppealWhereInput> {
     const role = await this.prisma.account.findUnique({ where: { id: actorId }, select: { role: true } });
-    // Same target rule as the decision: never your own appeal; a maintainer sees members' and editors' (no ban, no staff).
-    const where: Prisma.AppealWhereInput = {
+    return {
       ...(status === 'all' ? {} : { status }),
       // `NOT: { userId }` would also drop an erased person's appeal (userId null: NULL <> x is not true in SQL).
       OR: [{ userId: null }, { userId: { not: actorId } }],
       ...(role?.role === 'admin' ? {} : { sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } }),
     };
+  }
+
+  /** The admin home's count: pending appeals under the same visibility rule as the list. */
+  async pendingAppealCount(actorId: string): Promise<number> {
+    return this.prisma.appeal.count({ where: await this.appealWhere(actorId, 'pending') });
+  }
+
+  /** GET /admin/appeals. A maintainer does not see ban appeals (only an admin decides them). */
+  async listAppeals(actorId: string, status: AppealStatus | 'all' = 'pending', page = 1): Promise<AdminAppealsResponse> {
+    const where = await this.appealWhere(actorId, status);
     const [rows, total] = await Promise.all([
       this.prisma.appeal.findMany({
         where,
