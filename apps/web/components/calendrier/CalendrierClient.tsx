@@ -12,7 +12,6 @@ import type { ReleaseItem } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
-import { useAuthGate } from '../../lib/useAuthGate';
 import { useAgeCleared } from '../../lib/ageGate';
 import { coverStyle } from '../../lib/cover';
 import { addDays, dayKey, dayStart, periodRange, shiftAnchor, type CalendarView } from '../../lib/calendrier';
@@ -28,7 +27,7 @@ const FORMAT_OPTIONS = CATALOG_FORMATS.map((f) => ({ value: f, label: f }));
 const fr = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString('fr-FR', o);
 const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
-function ReleaseCard({ item, followed, onFollow, busy }: { item: ReleaseItem; followed: boolean; onFollow: (item: ReleaseItem) => void; busy?: boolean }) {
+function ReleaseCard({ item }: { item: ReleaseItem }) {
   const { account } = useSession();
   const cleared = useAgeCleared(account);
   const out = item.status === 'published';
@@ -42,7 +41,7 @@ function ReleaseCard({ item, followed, onFollow, busy }: { item: ReleaseItem; fo
           <Cover18Overlay is18plus={item.is18plus} cleared={cleared} label="Œuvre 18+" />
         </span>
         <span className="ep-cal-text" aria-hidden="true">
-          <b>{item.workTitle}</b>
+          <b title={item.workTitle}>{item.workTitle}</b>
           <Parts lead items={[`Chapitre ${item.chapterNumber}`, item.chapterTitle]} />
         </span>
         <span className="ep-cal-badges" aria-hidden="true">
@@ -50,24 +49,18 @@ function ReleaseCard({ item, followed, onFollow, busy }: { item: ReleaseItem; fo
           {out && <span className="ep-cal-badge" data-out="true">Sorti</span>}
         </span>
       </Link>
-      <button type="button" className={`ep-btn-compact ${followed ? 'ep-btn-compact--dark' : 'ep-btn-compact--secondary'} ep-cal-follow`} aria-pressed={followed} aria-busy={busy || undefined} aria-label={`Suivre les sorties de ${item.workTitle}`} onClick={() => onFollow(item)}>
-        Suivre les sorties
-      </button>
     </li>
   );
 }
 
 export default function CalendrierClient() {
   const { account } = useSession();
-  const gate = useAuthGate(account);
   const [view, setView] = useState<CalendarView>('semaine');
   const [anchor, setAnchor] = useState(() => dayStart(new Date()));
   const [scope, setScope] = useState<'all' | 'mine'>('all');
   const [genre, setGenre] = useState<string[]>([]);
   const [format, setFormat] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [followError, setFollowError] = useState(false);
-  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
   const period = useMemo(() => periodRange(view, anchor), [view, anchor]);
   const fetchKey = [period.start.getTime(), period.end.getTime(), scope, genre.join(), format.join(), account?.id];
@@ -84,22 +77,9 @@ export default function CalendrierClient() {
 
   const todayKey = dayKey(new Date());
   const days = Array.from({ length: period.days }, (_, i) => addDays(period.start, i));
-  const isFollowed = (i: ReleaseItem) => overrides[i.workId] ?? i.isFollowed;
-  const follow = (i: ReleaseItem) => gate(() => void followNow(i));
-  async function followNow(i: ReleaseItem) {
-    const on = !isFollowed(i);
-    setFollowError(false);
-    setOverrides((o) => ({ ...o, [i.workId]: on }));
-    try {
-      await api.setReleaseFollow(i.workSlug, on);
-    } catch {
-      setOverrides((o) => ({ ...o, [i.workId]: !on }));
-      setFollowError(true);
-    }
-  }
   const list = (ds: ReleaseItem[]) => (
     <ul className="ep-cal-list">
-      {ds.map((i) => <ReleaseCard key={i.chapterId} item={i} followed={isFollowed(i)} onFollow={follow} busy={gate.pending} />)}
+      {ds.map((i) => <ReleaseCard key={i.chapterId} item={i} />)}
     </ul>
   );
 
@@ -144,7 +124,6 @@ export default function CalendrierClient() {
         {format.map((f) => <GenreChip key={f} label={f} onRemove={() => setFormat(format.filter((x) => x !== f))} />)}
       </div>
 
-      {followError && <p role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--red-text)' }}>Impossible de modifier le suivi, réessayez.</p>}
       {feed.data?.truncated && <p role="status" style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Trop de sorties sur cette période, la liste est incomplète. Choisissez une période plus courte ou ajoutez un filtre.</p>}
 
       <div aria-live="polite">
@@ -158,7 +137,7 @@ export default function CalendrierClient() {
         {empty && (
           <div className="ep-card" style={{ padding: '30px 18px', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
             {scope === 'mine' && account ? (
-              <p style={{ margin: 0, fontWeight: 700 }}>Aucune sortie de vos séries {view === 'semaine' ? 'cette semaine' : 'ce mois-ci'}. Suivez les sorties d&apos;une œuvre avec « Suivre les sorties » pour la retrouver ici.</p>
+              <p style={{ margin: 0, fontWeight: 700 }}>Aucune sortie de vos séries {view === 'semaine' ? 'cette semaine' : 'ce mois-ci'}. Ajoutez une œuvre à Ma liste pour retrouver ses sorties ici.</p>
             ) : (
               <p style={{ margin: 0, fontWeight: 700 }}>Aucune sortie programmée {view === 'semaine' ? 'cette semaine' : 'ce mois-ci'}</p>
             )}
@@ -175,7 +154,7 @@ export default function CalendrierClient() {
             return (
               <section key={k} className="ep-cal-day" data-today={k === todayKey} aria-labelledby={`cal-${k}`}>
                 <h3 id={`cal-${k}`}>
-                  <span>{fr(d, { weekday: 'short', day: 'numeric' })}</span>
+                  <span>{fr(d, { weekday: 'long', day: 'numeric' })}</span>
                   {k === todayKey && <span aria-current="date">Aujourd&apos;hui</span>}
                 </h3>
                 {ds.length ? list(ds) : <span style={{ fontSize: 12, color: 'var(--muted2)' }}>Aucune sortie</span>}

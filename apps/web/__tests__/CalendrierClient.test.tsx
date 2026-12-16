@@ -65,46 +65,29 @@ describe('CalendrierClient (DR-15)', () => {
     expect(screen.getByRole('link', { name: 'Découvrir' })).toHaveAttribute('href', '/decouvrir');
   });
 
-  it('following before the session resolves does not redirect', async () => {
-    session.loading = true;
-    const user = userEvent.setup();
+  it('rows have no follow toggle', async () => {
+    session.account = { id: 'me' };
     render(<CalendrierClient />);
-    await user.click(await screen.findByRole('button', { name: 'Suivre les sorties de Lames de Brume' }));
-    expect(push).not.toHaveBeenCalled();
+    await screen.findByRole('link', { name: /Lames de Brume/ });
+    expect(screen.queryByRole('button', { name: /Suivre les sorties/ })).not.toBeInTheDocument();
     expect(api.setReleaseFollow).not.toHaveBeenCalled();
   });
 
-  it('signed out, following sends to sign-in; signed in, it toggles optimistically and persists', async () => {
-    const user = userEvent.setup();
-    render(<CalendrierClient />);
-    await user.click(await screen.findByRole('button', { name: 'Suivre les sorties de Lames de Brume' }));
-    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
-    expect(api.setReleaseFollow).not.toHaveBeenCalled();
-  });
-
-  it('signed in: « Mes séries » refetches with scope=mine, follow persists', async () => {
+  it('signed in: « Mes séries » refetches with scope=mine; its empty state points to Ma liste', async () => {
     session.account = { id: 'me' };
     const user = userEvent.setup();
     render(<CalendrierClient />);
-    const btn = await screen.findByRole('button', { name: 'Suivre les sorties de Lames de Brume' });
-    await user.click(btn);
-    expect(api.setReleaseFollow).toHaveBeenCalledWith('lames-de-brume', true);
-    expect(btn).toHaveAttribute('aria-pressed', 'true');
+    await screen.findByRole('link', { name: /Lames de Brume/ });
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [], truncated: false });
     await user.click(screen.getByRole('button', { name: 'Mes séries' }));
     await waitFor(() => expect(vi.mocked(api.getReleases).mock.calls.at(-1)![0].scope).toBe('mine'));
+    expect(await screen.findByText(/Ajoutez une œuvre à Ma liste pour retrouver ses sorties ici\./)).toBeInTheDocument();
   });
 
-  it('shows a notice when the window was cut, and an alert when a follow fails (state rolled back)', async () => {
-    session.account = { id: 'me' };
+  it('shows a notice when the window was cut', async () => {
     vi.mocked(api.getReleases).mockResolvedValue({ items: [item()], truncated: true });
-    vi.mocked(api.setReleaseFollow).mockRejectedValue(new Error('x'));
-    const user = userEvent.setup();
     render(<CalendrierClient />);
     expect(await screen.findByText(/la liste est incomplète/)).toBeInTheDocument();
-    const btn = screen.getByRole('button', { name: 'Suivre les sorties de Lames de Brume' });
-    await user.click(btn);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de modifier le suivi');
-    expect(btn).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('week view: seven day cards, releases as rows inside their own day card, today marked', async () => {
@@ -124,7 +107,8 @@ describe('CalendrierClient (DR-15)', () => {
     expect(within(card).getByText('Premium')).toBeInTheDocument();
     expect(within(card).getByText('Chapitre 13')).toBeInTheDocument();
     expect(within(card).getByText(/^\d\d:\d\d$/)).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Suivre les sorties de Onibi' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+    expect(card.closest('.ep-cal-week')).not.toBeNull();
     expect(cards.filter((c) => within(c).queryByText('Aucune sortie'))).toHaveLength(6);
   });
 
@@ -136,6 +120,7 @@ describe('CalendrierClient (DR-15)', () => {
     expect(screen.getByText('Sorti').closest('.ep-cal-badges')).not.toHaveStyle({ display: 'none' });
     const css = readFileSync(resolve(__dirname, '../components/calendrier/calendrier.css'), 'utf8');
     expect(css).not.toMatch(/\.ep-cal-badges \{ display: none/);
+    expect(css).toMatch(/\.ep-cal-week \{[^}]*repeat\(auto-fill, minmax\(min\(220px, 100%\), 1fr\)\)/);
   });
 
   it('month view: a count per day on the grid, choosing a day lists its releases as rows under it', async () => {
@@ -149,6 +134,6 @@ describe('CalendrierClient (DR-15)', () => {
     expect(within(region).getByRole('heading', { level: 3 })).toBeInTheDocument();
     expect(within(region).getAllByRole('listitem')).toHaveLength(1);
     expect(within(region).getByRole('link', { name: /Lames de Brume/ })).toBeInTheDocument();
-    expect(within(region).getByRole('button', { name: 'Suivre les sorties de Lames de Brume' })).toBeInTheDocument();
+    expect(within(region).queryByRole('button')).not.toBeInTheDocument();
   });
 });

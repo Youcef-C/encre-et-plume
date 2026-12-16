@@ -52,7 +52,7 @@ export class ReleasesService {
       ...RELEASABLE_WORK,
       ...(genres.length ? { genre: { in: genres } } : {}),
       ...(formats.length ? { format: { in: formats } } : {}),
-      ...(mine ? { releaseFollows: { some: { accountId: viewerId } } } : {}),
+      ...(mine ? { watchlistedBy: { some: { accountId: viewerId } } } : {}),
     };
     const rows = await this.prisma.chapter.findMany({
       where: { status: { in: ['scheduled', 'published'] }, publishAt: { gte: from, lt: to }, work },
