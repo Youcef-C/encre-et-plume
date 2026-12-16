@@ -77,3 +77,7 @@
   .adm-search { max-width: none; flex-basis: 100%; }
   .adm-filter-panel { left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; width: auto !important; max-width: none; max-height: 85vh; overflow-y: auto !important; border-radius: 4px 4px 0 0 !important; }
 }
+/* Multi-select triggers fill their grid column like the other filter controls. */
+.adm-field-multi > div { width: 100%; }
+.adm-field-multi > div > button { width: 100%; justify-content: space-between; min-height: 36px !important; }
+@media (pointer: coarse), (max-width: 1023px) { .adm-field-multi > div > button { min-height: 44px !important; } }

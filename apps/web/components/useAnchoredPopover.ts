@@ -84,7 +84,10 @@ export function useAnchoredPopover(
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) dismiss(false);
+      const t = e.target as Element;
+      // A listbox opened from inside the panel is portalled to <body>: not an outside click.
+      if (t.closest?.('[role="listbox"]')) return;
+      if (rootRef.current && !rootRef.current.contains(t)) dismiss(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') dismiss(true);

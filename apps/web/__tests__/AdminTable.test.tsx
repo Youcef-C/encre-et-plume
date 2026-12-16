@@ -222,6 +222,33 @@ describe('AdminTable', () => {
   });
 
   describe('toolbar', () => {
+    it('picking an option in a panel select (mousedown then click) applies it and keeps the panel open', async () => {
+      render(ui({ filters: [{ key: 'verified', label: 'E-mail vérifié', kind: 'yesno' }] }));
+      await screen.findByText('a@x.fr');
+      openFilters();
+      fireEvent.click(screen.getByRole('combobox', { name: 'E-mail vérifié' }));
+      const opt = screen.getByRole('option', { name: 'Oui' });
+      fireEvent.mouseDown(opt);
+      fireEvent.click(opt);
+      expect(replace).toHaveBeenLastCalledWith('/admin/users?verified=yes', { scroll: false });
+      expect(screen.getByRole('dialog', { name: 'Filtres' })).toBeInTheDocument();
+    });
+
+    it('a multi filter shows its label above and toggles without closing the panel', async () => {
+      render(ui());
+      await screen.findByText('a@x.fr');
+      openFilters();
+      const panel = screen.getByRole('dialog', { name: 'Filtres' });
+      expect(panel.querySelector('.adm-field-multi')).not.toBeNull();
+      expect(panel.querySelector('.adm-field > span[aria-hidden]')).toHaveTextContent('Rôle');
+      fireEvent.click(within(panel).getByRole('button', { name: /Rôle/ }));
+      const box = screen.getByRole('checkbox', { name: 'Admin' });
+      fireEvent.mouseDown(box);
+      fireEvent.click(box);
+      expect(replace).toHaveBeenLastCalledWith('/admin/users?role=admin', { scroll: false });
+      expect(screen.getByRole('dialog', { name: 'Filtres' })).toBeInTheDocument();
+    });
+
     it('shows search, Filtres, count and Exporter with the filters hidden', async () => {
       render(ui());
       await screen.findByText('a@x.fr');

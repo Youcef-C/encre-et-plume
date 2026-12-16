@@ -138,13 +138,15 @@ export default function AdminTable<T extends { id: string }>(props: {
   function filterControl(f: AdminFilter) {
     if (f.kind === 'multi')
       return (
-        <OnBrandMultiSelect
-          key={f.key}
-          label={f.label}
-          options={f.options ?? []}
-          values={filterValue(f.key)}
-          onChange={(v) => st.setFilter(f.key, v)}
-        />
+        <div key={f.key} className="adm-field adm-field-multi">
+          <span aria-hidden>{f.label}</span>
+          <OnBrandMultiSelect
+            label={f.label}
+            options={f.options ?? []}
+            values={filterValue(f.key)}
+            onChange={(v) => st.setFilter(f.key, v)}
+          />
+        </div>
       );
     if (f.kind === 'daterange')
       return (
@@ -367,7 +369,7 @@ export default function AdminTable<T extends { id: string }>(props: {
               {active.length > 0 && <span className="adm-badge">{active.length}</span>}
             </button>
             {panelOpen && (
-              <div ref={pop.panelRef} role="dialog" aria-label="Filtres" className="adm-filter-panel" style={anchoredPanelStyle(pop.pos, 400)}>
+              <div ref={pop.panelRef} role="dialog" aria-label="Filtres" className="adm-filter-panel" style={{ ...anchoredPanelStyle(pop.pos, 400), overflow: 'visible' }}>
                 <div className="adm-filter-head">
                   <b>Filtres</b>
                   <button type="button" className="adm-search-clear" aria-label="Fermer les filtres" onClick={() => { setPanelOpen(false); pop.triggerRef.current?.focus(); }}>
