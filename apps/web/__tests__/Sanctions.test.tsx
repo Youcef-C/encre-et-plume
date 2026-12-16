@@ -171,14 +171,16 @@ describe('staff: appeals queue (AD-13)', () => {
     expect(await screen.findByText(/Décision enregistrée pour Hugo Meyer/)).toBeInTheDocument();
   });
 
-  it('lists the appeals in a table with sorts, filters and an export', async () => {
+  it('lists the appeals in a table with sorts, filters, an export and a selection export', async () => {
     api.adminList.mockResolvedValue(queue);
     as(<AppealsAdmin />, 'maintainer');
     expect(await screen.findByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" })).toBeInTheDocument();
     expect(api.adminList).toHaveBeenCalledWith('/admin/appeals', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: { token: ['tok'] } }); // the mocked URL also carries the link token
     for (const h of ['Personne', 'Sanction', 'Statut', 'Dépôt']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Tout sélectionner' })).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('checkbox', { name: 'Tout sélectionner' }));
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' })).toBeInTheDocument();
   });
 
   it('a warning appeal offers Maintenir and Lever only (no reduction)', async () => {

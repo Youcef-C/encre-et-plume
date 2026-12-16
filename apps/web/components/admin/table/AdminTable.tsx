@@ -90,7 +90,8 @@ export default function AdminTable<T extends { id: string }>(props: {
   };
 
   const filterValue = (key: string) => params.filters[key] ?? [];
-  const hasCols = Boolean(bulkActions.length) || props.canExport;
+  const selectable = bulkActions.length > 0 || Boolean(props.canExport);
+  const hasCols = selectable;
   const pages = shown ? Math.max(1, Math.ceil(shown.total / shown.size)) : 1;
   const sortable = columns.filter((c) => c.sortable);
 
@@ -167,7 +168,7 @@ export default function AdminTable<T extends { id: string }>(props: {
       <table className="adm-table">
         <thead>
           <tr>
-            {bulkActions.length > 0 && (
+            {selectable && (
               <th style={{ width: 36 }}>
                 <Check
                   aria-label="Tout sélectionner"
@@ -208,7 +209,7 @@ export default function AdminTable<T extends { id: string }>(props: {
         <tbody>
           {items.map((row) => (
             <tr key={row.id}>
-              {bulkActions.length > 0 && (
+              {selectable && (
                 <td>
                   <Check
                     aria-label="Sélectionner la ligne"
@@ -304,7 +305,7 @@ export default function AdminTable<T extends { id: string }>(props: {
             ])}
           </OnBrandSelect>
         )}
-        {bulkActions.length > 0 && items.length > 0 && (
+        {selectable && items.length > 0 && (
           <OnBrandCheckbox
             style={{ minHeight: 44 }}
             label="Tout sélectionner sur cette page"

@@ -90,6 +90,14 @@ describe('AdminTable', () => {
     expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
   });
 
+  it('an export-only table can still select rows to export', async () => {
+    render(ui({ bulkActions: undefined }));
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByLabelText('Tout sélectionner'));
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
+    expect(screen.queryByRole('button', { name: 'Bannir' })).not.toBeInTheDocument();
+  });
+
   it('offers 25, 50 and 100 rows per page', async () => {
     render(ui());
     await screen.findByText('a@x.fr');
