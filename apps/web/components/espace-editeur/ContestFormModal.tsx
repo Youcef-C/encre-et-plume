@@ -153,8 +153,10 @@ export default function ContestFormModal({
   }
   const close = () => (created ? finish(created.contest) : onClose());
 
+  // justify-content: flex-end puts the free space above the label, so the inputs of a side-by-side row share one
+  // bottom line even when one label wraps onto two lines.
   const field = (fid: string, label: string, input: ReactNode) => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 6, minWidth: 0 }}>
       <label htmlFor={fid} style={sectionLabel}>{label}</label>
       {input}
     </div>
@@ -263,9 +265,9 @@ export default function ContestFormModal({
           </fieldset>
           <fieldset style={{ ...set, ...grid(160) }}>
             <legend style={{ ...sectionLabel, fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--ink)', padding: 0, marginBottom: 6 }}>Dates</legend>
-            {field(`${id}-start`, 'Début (facultatif)', <input id={`${id}-start`} type="date" className="ep-input" value={startAt} disabled={live} onChange={(e) => setStartAt(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
-            {field(`${id}-dl`, 'Date limite', <input id={`${id}-dl`} type="date" className="ep-input" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
-            {field(`${id}-res`, 'Annonce des résultats (facultatif)', <input id={`${id}-res`} type="date" className="ep-input" value={resultsAt} disabled={live} onChange={(e) => setResultsAt(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
+            {field(`${id}-start`, 'Début (facultatif)', <input id={`${id}-start`} type="date" className="ep-input" value={startAt} disabled={live} onChange={(e) => setStartAt(e.target.value)} style={input} />)}
+            {field(`${id}-dl`, 'Date limite', <input id={`${id}-dl`} type="date" className="ep-input" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={input} />)}
+            {field(`${id}-res`, 'Annonce des résultats (facultatif)', <input id={`${id}-res`} type="date" className="ep-input" value={resultsAt} disabled={live} onChange={(e) => setResultsAt(e.target.value)} style={input} />)}
           </fieldset>
           <fieldset style={set} disabled={live}>
             {legend('Récompenses')}

@@ -33,6 +33,17 @@ describe('modal field layout', () => {
     expect(fs.style.gridTemplateColumns).toBe('repeat(auto-fit, minmax(160px, 1fr))');
   });
 
+  it('contest: the date inputs of a row share one bottom line and follow the theme', () => {
+    render(<ContestFormModal onClose={vi.fn()} onSaved={vi.fn()} />);
+    for (const name of ['Début (facultatif)', 'Date limite', 'Annonce des résultats (facultatif)']) {
+      const input = screen.getByLabelText(name) as HTMLInputElement;
+      // The label takes the free space above, so a label on two lines does not push its input down.
+      expect((input.parentElement as HTMLElement).style.justifyContent).toBe('flex-end');
+      // No inline color-scheme: the native picker icon follows the root theme (globals.css).
+      expect(input.style.colorScheme).toBe('');
+    }
+  });
+
   it('contract proposal: fields have no flex basis and the amounts sit in a wrapping grid', () => {
     render(<ContractProposalModal talent={{ creatorId: 't1', name: 'Yuki' }} onClose={vi.fn()} />);
     noFlexBasis(screen.getByText('Message').parentElement as HTMLElement);
