@@ -19,6 +19,8 @@ export interface AdminColumn<T> {
   key: string;
   label: string;
   sortable?: boolean;
+  /** Optional cap (px) for this column's cells; default 260 from the stylesheet. */
+  maxWidth?: number;
   render: (row: T) => ReactNode;
 }
 
@@ -211,7 +213,7 @@ export default function AdminTable<T extends { id: string }>(props: {
                 )}
               </th>
             ))}
-            {rowActions && <th scope="col" style={{ width: 72 }}>Actions</th>}
+            {rowActions && <th scope="col" className="adm-act" style={{ width: 72 }}>Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -252,7 +254,7 @@ export default function AdminTable<T extends { id: string }>(props: {
                 </td>
               )}
               {columns.map((c, i) => (
-                <td key={c.key} data-label={c.label} title={textOf(c.render(row))}>
+                <td key={c.key} className="adm-cell" data-label={c.label} title={textOf(c.render(row))} style={c.maxWidth ? { maxWidth: c.maxWidth } : undefined}>
                   {i === 0 && rowHref ? (
                     <Link href={rowHref(row)} style={{ color: 'inherit', fontWeight: 700 }}>
                       {c.render(row)}
@@ -263,7 +265,7 @@ export default function AdminTable<T extends { id: string }>(props: {
                 </td>
               ))}
               {rowActions && (
-                <td>
+                <td className="adm-act">
                   <OverflowMenu label="Actions">{(close) => rowActions(row, close)}</OverflowMenu>
                 </td>
               )}

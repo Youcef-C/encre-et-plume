@@ -186,6 +186,15 @@ describe('AdminTable', () => {
     });
   });
 
+  it('pins the Actions column and caps data cells', async () => {
+    render(ui({ rowActions: (r: Row) => <span>{r.id}</span> }));
+    const cell = (await screen.findByText('a@x.fr')).closest('td')!;
+    expect(cell).toHaveClass('adm-cell');
+    expect(cell).toHaveAttribute('title', 'a@x.fr');
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('adm-act');
+    expect(screen.getAllByRole('button', { name: 'Actions' })[0].closest('td')).toHaveClass('adm-act');
+  });
+
   it('gives text cells a title with their full text', async () => {
     render(ui());
     expect((await screen.findByText('a@x.fr')).closest('td')).toHaveAttribute('title', 'a@x.fr');
