@@ -25,5 +25,5 @@
 .ep-cal-badge { font-size: 11px; font-weight: 700; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; white-space: nowrap; }
 .ep-cal-badge[data-out='true'] { color: var(--muted2); }
 .ep-cal-follow { flex: 0 0 auto; min-height: 44px; }
-@media (max-width: 599px) { .ep-cal-badges { display: none; } .ep-cal-follow { max-width: 96px; } }
+@media (max-width: 599px) { .ep-cal-link { flex-wrap: wrap; row-gap: 2px; } .ep-cal-badges { flex-basis: 100%; padding-left: 96px; } .ep-cal-follow { max-width: 96px; } }
 @media (min-width: 1000px) { .ep-cal { padding: 24px; } }

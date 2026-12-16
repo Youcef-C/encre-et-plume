@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -127,6 +129,16 @@ describe('CalendrierClient (DR-15)', () => {
     expect(within(days[0]!).getByText(/^\d\d:\d\d$/)).toBeInTheDocument();
     expect(within(days[0]!).getByRole('button', { name: 'Suivre les sorties de Onibi' })).toHaveAttribute('aria-pressed', 'false');
     expect(within(days[1]!).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('Premium and Sorti badges are always rendered (never display:none), narrow screens wrap them to a second line in CSS', async () => {
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [item({ premium: true, status: 'published', releaseAt: at(0) })], truncated: false });
+    render(<CalendrierClient />);
+    await screen.findByRole('link', { name: /Lames de Brume/ });
+    for (const t of ['Premium', 'Sorti']) expect(screen.getByText(t)).toBeVisible();
+    expect(screen.getByText('Sorti').closest('.ep-cal-badges')).not.toHaveStyle({ display: 'none' });
+    const css = readFileSync(resolve(__dirname, '../components/calendrier/calendrier.css'), 'utf8');
+    expect(css).not.toMatch(/\.ep-cal-badges \{ display: none/);
   });
 
   it('month view uses the same list', async () => {
