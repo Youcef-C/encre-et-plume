@@ -1,7 +1,8 @@
 import { BadRequestException, ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SupportAdminController } from './support-admin.controller';
-import { SupportAdminService } from './support-admin.service';
+import { SUPPORT_LIST_SPEC, SupportAdminService } from './support-admin.service';
+import { parseAdminListQuery } from '../admin-list/admin-list';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
 const T = '0190aaaa-0000-7000-8000-000000000001';
@@ -27,18 +28,60 @@ describe('SupportAdminService (AD-14)', () => {
     svc = new SupportAdminService(prisma, email as never);
   });
 
-  it('lists new + open by default, newest first, paginated', async () => {
-    const r = await svc.list('active', undefined, 2);
+  const q = (o: object = {}) => parseAdminListQuery({}, SUPPORT_LIST_SPEC) && { ...parseAdminListQuery({}, SUPPORT_LIST_SPEC), ...o };
+
+  it('lists everything newest first, paginated', async () => {
+    const r = await svc.list({ ...q(), page: 2 });
     const arg = prisma.supportTicket.findMany.mock.calls[0][0];
-    expect(arg.where).toEqual({ status: { in: ['new', 'open'] } });
+    expect(arg.where).toEqual({});
     expect(arg.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
-    expect(arg).toMatchObject({ skip: 20, take: 20 });
-    expect(r).toMatchObject({ total: 1, page: 2, items: [{ id: T, subject: 'Le lecteur plante', status: 'new' }] });
+    expect(arg).toMatchObject({ skip: 25, take: 25 });
+    expect(r).toMatchObject({ total: 1, page: 2, size: 25, items: [{ id: T, subject: 'Le lecteur plante', status: 'new' }] });
   });
 
-  it('filters by status and category', async () => {
-    await svc.list('resolved', 'bug', 1);
-    expect(prisma.supportTicket.findMany.mock.calls[0][0].where).toEqual({ status: 'resolved', category: 'bug' });
+  it('filters by status, category, assignment, dates and search', async () => {
+    await svc.list(q({ q: 'plante', filters: { status: ['new', 'open'], category: ['bug'], assigned: ['no'], createdFrom: ['2026-12-01'] } }));
+    expect(prisma.supportTicket.findMany.mock.calls[0][0].where).toEqual({
+      status: { in: ['new', 'open'] }, category: { in: ['bug'] }, assigneeId: null, createdAt: { gte: new Date('2026-12-01T00:00:00.000Z') },
+      OR: [{ message: { contains: 'plante', mode: 'insensitive' } }, { name: { contains: 'plante', mode: 'insensitive' } }, { email: { contains: 'plante', mode: 'insensitive' } }],
+    });
+  });
+
+  it('sorts by assignee name', async () => {
+    await svc.list(q({ sort: 'assignee', dir: 'asc' }));
+    expect(prisma.supportTicket.findMany.mock.calls[0][0].orderBy).toEqual([{ assignee: { displayName: 'asc' } }, { id: 'desc' }]);
+  });
+
+  it('refuses an unknown filter value or key', async () => {
+    await expect(svc.list(q({ filters: { status: ['archived'] } }))).rejects.toBeInstanceOf(BadRequestException);
+    expect(() => parseAdminListQuery({ foo: '1' }, SUPPORT_LIST_SPEC)).toThrow(BadRequestException);
+    expect(() => parseAdminListQuery({ sort: 'message' }, SUPPORT_LIST_SPEC)).toThrow(BadRequestException);
+  });
+
+  it('exports rows without the message or the e-mail', async () => {
+    const rows = await svc.exportRows(q({ ids: [T] }), 0, 10);
+    expect(prisma.supportTicket.findMany.mock.calls[0][0].where).toEqual({ id: { in: [T] } });
+    expect(rows[0]).toEqual([new Date('2026-12-01T10:00:00Z'), 'Le lecteur plante', 'Signaler un bug', 'Nouveau', 'Yuki', null]);
+  });
+
+  it('bulk close walks new to open to resolved through update, bulk assign skips what is already mine', async () => {
+    prisma.supportTicket.findUnique.mockResolvedValueOnce({ status: 'new', assigneeId: null });
+    const spy = jest.spyOn(svc, 'update').mockResolvedValue({} as never);
+    expect(await svc.bulk(STAFF, 'close', [T])).toEqual({ done: 1, failed: [] });
+    expect(spy.mock.calls.map((c) => c[2])).toEqual([{ status: 'open', expectedStatus: 'new' }, { status: 'resolved', expectedStatus: 'open' }]);
+    spy.mockClear();
+    prisma.supportTicket.findUnique.mockResolvedValueOnce({ status: 'open', assigneeId: STAFF });
+    await svc.bulk(STAFF, 'assign', [T]);
+    expect(spy).not.toHaveBeenCalled();
+    prisma.supportTicket.findUnique.mockResolvedValueOnce({ status: 'open', assigneeId: null });
+    await svc.bulk(STAFF, 'assign', [T]);
+    expect(spy).toHaveBeenCalledWith(STAFF, T, { assigneeId: STAFF, expectedAssigneeId: null });
+  });
+
+  it('bulk reports a failed ticket and carries on', async () => {
+    prisma.supportTicket.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'resolved', assigneeId: null });
+    const T2 = '0190aaaa-0000-7000-8000-000000000002';
+    expect(await svc.bulk(STAFF, 'close', [T, T2])).toEqual({ done: 1, failed: [{ id: T, reason: 'Ticket introuvable.' }] });
   });
 
   it('detail exposes the context and the profile slug of a live account, 404 otherwise', async () => {
@@ -190,5 +233,19 @@ describe('SupportAdminService (AD-14)', () => {
   it('the controller is staff only (maintainer + admin) behind the DB-backed RolesGuard', () => {
     expect(Reflect.getMetadata('roles', SupportAdminController)).toEqual(['admin', 'maintainer']);
     expect(Reflect.getMetadata(GUARDS_METADATA, SupportAdminController)).toContain(RolesGuard);
+  });
+});
+
+describe('SupportAdminController export (AD-1)', () => {
+  it('logs admin_export, writes the header and a 400 on an unknown key', async () => {
+    const svc = { count: jest.fn().mockResolvedValue(1), exportRows: jest.fn().mockResolvedValue([[new Date(0), 'S', 'Autre', 'Nouveau', 'Yuki', null]]) };
+    const actionLog = { recordOrFail: jest.fn() };
+    const out: string[] = [];
+    const res = { setHeader: jest.fn(), write: jest.fn((x: string) => out.push(x)), end: jest.fn() };
+    const c = new SupportAdminController(svc as never, { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } as never, actionLog as never);
+    await c.export({ accountId: 'a', headers: {} } as never, res as never, { status: 'new' });
+    expect(out[0]).toBe('﻿Date;Sujet;Catégorie;Statut;Expéditeur;Responsable\r\n');
+    expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_export', metadata: { list: 'support_tickets', filters: { status: ['new'] }, rows: 1 } }));
+    await expect(c.export({ accountId: 'a', headers: {} } as never, res as never, { bogus: '1' })).rejects.toBeInstanceOf(BadRequestException);
   });
 });

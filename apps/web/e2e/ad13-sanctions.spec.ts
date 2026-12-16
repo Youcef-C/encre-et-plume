@@ -57,14 +57,14 @@ test('a maintainer reviews the appeals queue: the response note is required, the
     id: 'a1', status: 'pending', message: 'Je ne savais pas.', createdAt: '2026-12-14T11:00:00.000Z', decisionNote: null, decidedAt: null, decidedByName: null,
     userId: 'u9', userName: 'Hugo Meyer', sanction: { id: 's1', level: 'suspension', reason: 'Liens promotionnels', startsAt: '2026-12-14T10:00:00.000Z', endsAt: '2026-12-21T10:00:00.000Z', active: true },
   };
-  await page.route(`${API}/admin/appeals?**`, (route) => route.fulfill({ json: { items: [item], page: 1, pageSize: 20, total: 1 } }));
+  await page.route(`${API}/admin/appeals?**`, (route) => route.fulfill({ json: { items: [item], page: 1, size: 25, total: 1 } }));
   let body: unknown = null;
   await page.route(`${API}/admin/appeals/a1`, async (route) => {
     body = route.request().postDataJSON();
     await route.fulfill({ status: 204 });
   });
   await page.goto('/admin/appels');
-  await expect(page.getByRole('heading', { name: 'Hugo Meyer' })).toBeVisible();
+  await page.getByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" }).click();
   await page.getByRole('combobox', { name: 'Décision pour Hugo Meyer' }).click();
   await page.getByRole('option', { name: 'Lever' }).click();
   await page.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }).click();

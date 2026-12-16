@@ -19,7 +19,7 @@ async function asStaff(page: Page, role: 'admin' | 'maintainer') {
     }),
   );
   await page.route(`${API}/admin/reports/counts`, (route) => route.fulfill({ json: { a_traiter: 0, en_cours: 0, resolu: 0 } }));
-  await page.route(`${API}/admin/support/tickets?**`, (route) => route.fulfill({ json: { items: [ITEM], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/support/tickets?**`, (route) => route.fulfill({ json: { items: [ITEM], total: 1, page: 1, size: 25 } }));
   await page.route(`${API}/admin/support/tickets/t1`, (route) => route.fulfill({ json: DETAIL }));
 }
 

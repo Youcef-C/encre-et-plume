@@ -1,18 +1,26 @@
-import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { AdminAppealsResponse, AdminSanctionsResponse, AppealByTokenResponse, AppealDto, MySanctionsResponse } from '@encre-et-plume/shared';
+import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
+import type { AdminAppealItem, AdminListResponse, AdminSanctionsResponse, AppealByTokenResponse, AppealDto, MySanctionsResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RedisService } from '../redis/redis.service';
-import { SanctionsService } from './sanctions.service';
-import { AppealLookupDto, DecideAppealDto, FileAppealByTokenDto, FileAppealDto, IssueSanctionDto, LiftSanctionDto, ListAppealsQueryDto } from './dto/sanction.dto';
+import { ActionLogService } from '../action-log/action-log.service';
+import { exportFilters, parseAdminListQuery } from '../admin-list/admin-list';
+import { runAdminExport } from '../admin-list/csv-export';
+import { APPEALS_LIST_SPEC, SanctionsService } from './sanctions.service';
+import { AppealLookupDto, DecideAppealDto, FileAppealByTokenDto, FileAppealDto, IssueSanctionDto, LiftSanctionDto } from './dto/sanction.dto';
 
 /** AD-13 staff side: admin or maintainer (a ban, its lift and its appeal stay admin only, enforced in the service from the DB role). */
 @Controller('admin')
 @UseGuards(SessionGuard, RolesGuard)
 @Roles('admin', 'maintainer')
 export class SanctionsAdminController {
-  constructor(private readonly sanctions: SanctionsService) {}
+  constructor(
+    private readonly sanctions: SanctionsService,
+    private readonly redis: RedisService,
+    private readonly actionLog: ActionLogService,
+  ) {}
 
   @Post('users/:id/sanctions')
   @HttpCode(204)
@@ -32,8 +40,22 @@ export class SanctionsAdminController {
   }
 
   @Get('appeals')
-  appeals(@Req() req: AuthRequest, @Query() q: ListAppealsQueryDto): Promise<AdminAppealsResponse> {
-    return this.sanctions.listAppeals(req.accountId, q.status, q.page ? Number(q.page) : 1);
+  appeals(@Req() req: AuthRequest, @Query() raw: Record<string, unknown>): Promise<AdminListResponse<AdminAppealItem>> {
+    return this.sanctions.listAppeals(req.accountId, parseAdminListQuery(raw, APPEALS_LIST_SPEC));
+  }
+
+  // Under the same visibility rules as the list: a maintainer's export never holds a ban appeal.
+  @Get('appeals/export')
+  async exportAppeals(@Req() req: AuthRequest, @Res() res: Response, @Query() raw: Record<string, unknown>): Promise<void> {
+    const q = parseAdminListQuery(raw, APPEALS_LIST_SPEC);
+    await runAdminExport({ redis: this.redis, actionLog: this.actionLog }, req, res, {
+      list: 'appeals',
+      filename: 'appels',
+      filters: exportFilters(q),
+      total: await this.sanctions.countAppeals(req.accountId, q),
+      header: ['Déposé le', 'Personne', 'Sanction', 'Motif de la sanction', 'Statut', 'Décidé par', 'Décidé le', 'Réponse'],
+      fetchChunk: (skip, take) => this.sanctions.exportAppeals(req.accountId, q, skip, take),
+    });
   }
 
   @Patch('appeals/:id')

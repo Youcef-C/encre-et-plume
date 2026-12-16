@@ -1,22 +1,16 @@
-import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
-import { SUPPORT_CATEGORIES, SUPPORT_STATUSES, SUPPORT_TEXT_MAX, SUPPORT_TICKET_FILTERS } from '@encre-et-plume/shared';
-import type { SupportCategory, SupportStatus, SupportTicketFilter } from '@encre-et-plume/shared';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ADMIN_BULK_MAX, SUPPORT_BULK_ACTIONS, SUPPORT_STATUSES, SUPPORT_TEXT_MAX } from '@encre-et-plume/shared';
+import type { SupportBulkAction, SupportStatus } from '@encre-et-plume/shared';
 
-export class ListSupportTicketsQueryDto {
-  @IsOptional()
-  @IsIn(SUPPORT_TICKET_FILTERS)
-  status: SupportTicketFilter = 'active';
+export class BulkSupportTicketsDto {
+  @IsIn(SUPPORT_BULK_ACTIONS)
+  action!: SupportBulkAction;
 
-  @IsOptional()
-  @IsIn(SUPPORT_CATEGORIES)
-  category?: SupportCategory;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page: number = 1;
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(ADMIN_BULK_MAX)
+  @IsUUID('all', { each: true })
+  ids!: string[];
 }
 
 export class UpdateSupportTicketDto {

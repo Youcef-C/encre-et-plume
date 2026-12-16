@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
-import { EditorAccountsAdminService } from './editor-accounts-admin.service';
+import { EDITOR_ACCOUNTS_LIST_SPEC, EditorAccountsAdminService } from './editor-accounts-admin.service';
+import { parseAdminListQuery } from '../admin-list/admin-list';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 
@@ -27,12 +28,53 @@ function build() {
 }
 
 describe('EditorAccountsAdminService (AD-3)', () => {
-  it('lists one page of the requested status, oldest pending first', async () => {
+  const q = (o: object = {}) => ({ ...parseAdminListQuery({}, EDITOR_ACCOUNTS_LIST_SPEC), ...o });
+
+  it('lists one page, newest request first by default', async () => {
     const { service, prisma } = build();
-    const r = await service.list('pending', 2);
-    const q = prisma.editorVerificationRequest.findMany.mock.calls[0][0];
-    expect(q).toMatchObject({ where: { status: 'pending' }, orderBy: { createdAt: 'asc' }, skip: 20, take: 20 });
+    const r = await service.list({ ...q(), page: 2 });
+    const arg = prisma.editorVerificationRequest.findMany.mock.calls[0][0];
+    expect(arg).toMatchObject({ where: {}, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 25, take: 25 });
+    expect(r).toMatchObject({ total: 1, page: 2, size: 25 });
     expect(r.items[0]).toMatchObject({ id: 'r1', accountName: 'Yuki', houseName: 'Maison Kodama', status: 'pending' });
+  });
+
+  it('filters by status and dates, searches house and person, sorts by person', async () => {
+    const { service, prisma } = build();
+    await service.list(q({ q: 'kodama', sort: 'accountName', dir: 'asc', filters: { status: ['pending', 'rejected'], createdTo: ['2026-12-31'] } }));
+    const arg = prisma.editorVerificationRequest.findMany.mock.calls[0][0];
+    expect(arg.where).toMatchObject({ status: { in: ['pending', 'rejected'] }, createdAt: { lte: new Date('2026-12-31T23:59:59.999Z') } });
+    expect(arg.where.OR).toHaveLength(3);
+    expect(arg.orderBy).toEqual([{ account: { displayName: 'asc' } }, { id: 'desc' }]);
+  });
+
+  it('refuses an unknown status, key or sort', async () => {
+    const { service } = build();
+    await expect(service.list(q({ filters: { status: ['x'] } }))).rejects.toThrow(BadRequestException);
+    expect(() => parseAdminListQuery({ nope: '1' }, EDITOR_ACCOUNTS_LIST_SPEC)).toThrow(BadRequestException);
+    expect(() => parseAdminListQuery({ sort: 'website' }, EDITOR_ACCOUNTS_LIST_SPEC)).toThrow(BadRequestException);
+  });
+
+  it('exports the requests as CSV rows', async () => {
+    const { service } = build();
+    expect(await service.exportRows(q(), 0, 10)).toEqual([[new Date(0), 'Maison Kodama', 'Yuki', 'y@x.fr', null, 'En attente', null, null, null]]);
+  });
+
+  it('bulk verify runs the single decide per id and reports a stale one', async () => {
+    const { service, tx } = build();
+    tx.editorVerificationRequest.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const B = '0190aaaa-0000-7000-8000-000000000001';
+    const C = '0190aaaa-0000-7000-8000-000000000002';
+    const r = await service.bulk('admin-1', 'verify', undefined, [B, C]);
+    expect(r.done).toBe(1);
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0].id).toBe(C);
+  });
+
+  it('bulk reject needs one reason up front', async () => {
+    const { service, tx } = build();
+    expect(() => service.bulk('admin-1', 'reject', ' ', ['0190aaaa-0000-7000-8000-000000000001'])).toThrow(BadRequestException);
+    expect(tx.editorVerificationRequest.updateMany).not.toHaveBeenCalled();
   });
 
   it('counts pending requests', async () => {

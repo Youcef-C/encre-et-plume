@@ -23,7 +23,7 @@ async function asStaff(page: Page, role: 'admin' | 'maintainer') {
   );
   await page.route(`${API}/admin/reports/counts`, (route) => route.fulfill({ json: { a_traiter: 0, en_cours: 0, resolu: 0 } }));
   await page.route(`${API}/admin/editor-accounts/counts`, (route) => route.fulfill({ json: { pending: 1 } }));
-  await page.route(`${API}/admin/editor-accounts?**`, (route) => route.fulfill({ json: { items: [ITEM], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/editor-accounts?**`, (route) => route.fulfill({ json: { items: [ITEM], total: 1, page: 1, size: 25 } }));
 }
 
 test('an admin sees the tab with its badge, the callout and the pending row', async ({ page }) => {
@@ -42,7 +42,8 @@ test('verifying asks for confirmation then sends the decision', async ({ page })
     return route.fulfill({ json: { ...ITEM, status: 'approved' } });
   });
   await page.goto('/admin/comptes-editeurs');
-  await page.getByRole('button', { name: 'Vérifier, Mathilde Vasseur, Éditions Kodama' }).click();
+  await page.getByRole('button', { name: /Actions/ }).first().click();
+  await page.getByRole('menuitem', { name: 'Vérifier, Mathilde Vasseur, Éditions Kodama' }).click();
   await page.getByRole('button', { name: 'Confirmer la vérification' }).click();
   await expect.poll(() => sent).toEqual({ decision: 'verify' });
 });
@@ -55,7 +56,8 @@ test('rejecting needs a reason', async ({ page }) => {
     return route.fulfill({ json: { ...ITEM, status: 'rejected', decisionNote: 'Site introuvable' } });
   });
   await page.goto('/admin/comptes-editeurs');
-  await page.getByRole('button', { name: 'Rejeter, Mathilde Vasseur, Éditions Kodama' }).click();
+  await page.getByRole('button', { name: /Actions/ }).first().click();
+  await page.getByRole('menuitem', { name: 'Rejeter, Mathilde Vasseur, Éditions Kodama' }).click();
   await page.getByRole('button', { name: 'Rejeter la demande' }).click();
   await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveText('Indiquez le motif du rejet.');
   await page.getByLabel('Motif du rejet').fill('Site introuvable');

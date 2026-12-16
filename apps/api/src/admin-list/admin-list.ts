@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ADMIN_BULK_MAX, ADMIN_LIST_SIZES, type AdminListSize, type SortDir } from '@encre-et-plume/shared';
+import { ADMIN_BULK_MAX, ADMIN_LIST_SIZES, type AdminBulkResult, type AdminListSize, type SortDir } from '@encre-et-plume/shared';
 
 export interface AdminListSpec<S extends string, F extends string> {
   sorts: readonly S[];
@@ -75,4 +75,52 @@ export function parseAdminListQuery<S extends string, F extends string>(
 export const pageArgs = (q: { page: number; size: number }): { skip: number; take: number } => ({
   skip: (q.page - 1) * q.size,
   take: q.size,
+});
+
+/** A multi-value filter checked against its allowed values (400 otherwise); undefined when absent. */
+export function oneOf<T extends string>(vals: string[] | undefined, allowed: readonly T[], key: string): T[] | undefined {
+  if (!vals) return undefined;
+  if (vals.some((v) => !(allowed as readonly string[]).includes(v))) bad(`Filtre invalide : ${key}`);
+  return vals as T[];
+}
+
+/** A yes/no filter (« yes » and « no » together cancel out). */
+export function yesNo(vals: string[] | undefined, key: string): boolean | undefined {
+  const v = oneOf(vals, ['yes', 'no'] as const, key);
+  return !v || v.length !== 1 ? undefined : v[0] === 'yes';
+}
+
+/** `xFrom` / `xTo` (YYYY-MM-DD) as a Prisma date range, the end day included. */
+export function dateRange(f: Record<string, string[] | undefined>, key: string): { gte?: Date; lte?: Date } | undefined {
+  const day = (k: string, end: boolean): Date | undefined => {
+    const v = f[k]?.[0];
+    if (v === undefined) return undefined;
+    const d = new Date(`${v}T${end ? '23:59:59.999' : '00:00:00.000'}Z`);
+    return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(d.getTime()) ? d : bad(`Date invalide : ${k}`);
+  };
+  const gte = day(`${key}From`, false);
+  const lte = day(`${key}To`, true);
+  return gte || lte ? { ...(gte ? { gte } : {}), ...(lte ? { lte } : {}) } : undefined;
+}
+
+/** Bulk = the existing per-item path in a loop; one failure never stops the others. */
+export async function runBulk(ids: string[], one: (id: string) => Promise<unknown>): Promise<AdminBulkResult> {
+  if (ids.length === 0 || ids.length > ADMIN_BULK_MAX || ids.some((i) => !UUID.test(i))) bad('Identifiants invalides.');
+  const out: AdminBulkResult = { done: 0, failed: [] };
+  for (const id of ids) {
+    try {
+      await one(id);
+      out.done++;
+    } catch (e) {
+      out.failed.push({ id, reason: (e as { message?: string }).message ?? 'Échec.' });
+    }
+  }
+  return out;
+}
+
+/** What the `admin_export` log line records of the query: search, filters and the size of a selection. */
+export const exportFilters = (q: { q?: string; filters: object; ids?: string[] }): Record<string, unknown> => ({
+  ...(q.q ? { q: q.q } : {}),
+  ...q.filters,
+  ...(q.ids ? { selection: q.ids.length } : {}),
 });

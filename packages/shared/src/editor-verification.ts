@@ -34,7 +34,6 @@ export const EDITOR_VERIFICATION_STATUS_LABEL: Record<EditorVerificationStatus, 
 export const EDITOR_DECISIONS = ['verify', 'reject'] as const;
 export type EditorDecision = (typeof EDITOR_DECISIONS)[number];
 export const EDITOR_DECISION_REASON_MAX = 500;
-export const ADMIN_EDITOR_ACCOUNTS_PAGE_SIZE = 20;
 
 export interface AdminEditorAccountItem {
   id: string;
@@ -51,12 +50,6 @@ export interface AdminEditorAccountItem {
   decisionNote: string | null;
 }
 
-export interface AdminEditorAccountsResponse {
-  items: AdminEditorAccountItem[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
 
 export interface AdminEditorAccountCounts {
   pending: number;

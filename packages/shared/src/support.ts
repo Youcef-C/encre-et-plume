@@ -37,10 +37,6 @@ export interface CreateSupportTicketResponse {
 export const SUPPORT_STATUSES = ['new', 'open', 'resolved'] as const;
 export type SupportStatus = (typeof SUPPORT_STATUSES)[number];
 export const SUPPORT_STATUS_LABELS: Record<SupportStatus, string> = { new: 'Nouveau', open: 'Ouvert', resolved: 'Résolu' };
-/** List filter: the default view is the tickets still to handle (new + open). */
-export const SUPPORT_TICKET_FILTERS = ['active', ...SUPPORT_STATUSES] as const;
-export type SupportTicketFilter = (typeof SUPPORT_TICKET_FILTERS)[number];
-export const SUPPORT_TICKET_FILTER_LABELS: Record<SupportTicketFilter, string> = { active: 'À traiter', ...SUPPORT_STATUS_LABELS };
 export const SUPPORT_TEXT_MAX = 5000;
 /** Allowed moves: Nouveau to Ouvert to Résolu; a Résolu ticket can be re-opened, nothing goes back to Nouveau. */
 export const SUPPORT_TRANSITIONS: Record<SupportStatus, readonly SupportStatus[]> = { new: ['open'], open: ['resolved'], resolved: ['open'] };
@@ -56,12 +52,9 @@ export interface AdminSupportTicketItem {
   assigneeName: string | null;
   createdAt: string;
 }
-export interface AdminSupportTicketsResponse {
-  items: AdminSupportTicketItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
+/** AD-1 bulk actions on tickets (`POST /admin/support/tickets/bulk`). */
+export const SUPPORT_BULK_ACTIONS = ['assign', 'close'] as const;
+export type SupportBulkAction = (typeof SUPPORT_BULK_ACTIONS)[number];
 
 export type SupportEventKind = 'status' | 'assign' | 'reply' | 'note';
 export interface SupportTicketEventDto {

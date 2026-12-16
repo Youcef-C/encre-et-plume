@@ -125,10 +125,3 @@ export interface AdminAppealItem {
   userName: string | null;
   sanction: { id: string; level: SanctionLevel; reason: string; startsAt: string; endsAt: string | null; active: boolean };
 }
-export interface AdminAppealsResponse {
-  items: AdminAppealItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
-export const ADMIN_APPEALS_PAGE_SIZE = 20;

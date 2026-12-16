@@ -227,11 +227,9 @@ export const unbanUser = (userId: string, body: UnbanRequest = {}): Promise<void
 
 // ─── Sanctions and appeals (AD-13) ───────────────────────────────────────────
 import type {
-  AdminAppealsResponse,
   AdminSanctionsResponse,
   AppealByTokenResponse,
   AppealDto,
-  AppealStatus,
   DecideAppealRequest,
   IssueSanctionRequest,
   MySanctionsResponse,
@@ -246,14 +244,6 @@ export const getUserSanctions = (userId: string, cursor?: string): Promise<Admin
 
 export const liftSanction = (id: string, reason: string): Promise<void> =>
   request<void>(`/admin/sanctions/${encodeURIComponent(id)}/lift`, { method: 'POST', body: JSON.stringify({ reason }) });
-
-export const getAdminAppeals = (q: { status?: AppealStatus | 'all'; page?: number } = {}): Promise<AdminAppealsResponse> => {
-  const params = new URLSearchParams();
-  if (q.status) params.set('status', q.status);
-  if (q.page) params.set('page', String(q.page));
-  const qs = params.toString();
-  return request<AdminAppealsResponse>(`/admin/appeals${qs ? `?${qs}` : ''}`);
-};
 
 export const decideAppeal = (id: string, body: DecideAppealRequest): Promise<void> =>
   request<void>(`/admin/appeals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -1868,9 +1858,7 @@ import type {
   ReportActionRequest,
   AdminEditorAccountCounts,
   AdminEditorAccountItem,
-  AdminEditorAccountsResponse,
   EditorDecisionRequest,
-  EditorVerificationStatus,
 } from '@encre-et-plume/shared';
 
 export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
@@ -1888,12 +1876,6 @@ export const actOnReport = (id: string, body: ReportActionRequest): Promise<Admi
   request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
 // AD-3: admin editor-account verification queue (`id` = the verification request id).
-export const getAdminEditorAccounts = (q: { status: EditorVerificationStatus; page?: number }): Promise<AdminEditorAccountsResponse> => {
-  const params = new URLSearchParams({ status: q.status });
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  return request<AdminEditorAccountsResponse>(`/admin/editor-accounts?${params}`);
-};
-
 export const getAdminEditorAccountCounts = (): Promise<AdminEditorAccountCounts> =>
   request<AdminEditorAccountCounts>('/admin/editor-accounts/counts');
 
@@ -2130,14 +2112,8 @@ import type { RedactionOverview } from '@encre-et-plume/shared';
 export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
 
 // AD-14: support ticket triage (maintainer + admin).
-import type { AdminSupportTicketDetail, AdminSupportTicketsResponse, SupportCategory, SupportTicketFilter, UpdateSupportTicketRequest } from '@encre-et-plume/shared';
+import type { AdminSupportTicketDetail, UpdateSupportTicketRequest } from '@encre-et-plume/shared';
 
-export const getAdminSupportTickets = (q: { status: SupportTicketFilter; category?: SupportCategory | ''; page?: number }): Promise<AdminSupportTicketsResponse> => {
-  const params = new URLSearchParams({ status: q.status });
-  if (q.category) params.set('category', q.category);
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  return request<AdminSupportTicketsResponse>(`/admin/support/tickets?${params}`);
-};
 export const getAdminSupportTicket = (id: string): Promise<AdminSupportTicketDetail> => request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`);
 export const updateAdminSupportTicket = (id: string, b: UpdateSupportTicketRequest): Promise<AdminSupportTicketDetail> =>
   request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
@@ -2213,7 +2189,7 @@ export const cancelSubscriptionAsAdmin = (id: string, b: FinanceReasonBody): Pro
 
 // AD-1: the shared admin management table. Query keys: q, sort, dir, page, size, ids, plus one key
 // per filter with comma-separated values; the export lives at `<path>/export` with the same query.
-import type { AdminListResponse, AdminListSize, SortDir } from '@encre-et-plume/shared';
+import type { AdminBulkResult, AdminListResponse, AdminListSize, SortDir } from '@encre-et-plume/shared';
 
 export interface AdminListParams {
   q?: string;
@@ -2241,3 +2217,7 @@ export const adminList = <T>(path: string, p: AdminListParams): Promise<AdminLis
 
 export const adminExportUrl = (path: string, p: AdminListParams, ids?: string[]): string =>
   `${API_ORIGIN}${path}/export?${adminListQuery(p, ids)}`;
+
+/** `POST <path>/bulk`: the server loops over the single-item path and reports each failure. */
+export const adminBulk = (path: string, body: object): Promise<AdminBulkResult> =>
+  request<AdminBulkResult>(`${path}/bulk`, { method: 'POST', body: JSON.stringify(body) });

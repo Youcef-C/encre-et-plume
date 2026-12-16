@@ -1,5 +1,10 @@
+import { Suspense } from 'react';
 import SupportAdmin from '../../../components/admin/SupportAdmin';
 
 export default function AdminSupportPage() {
-  return <SupportAdmin />;
+  return (
+    <Suspense>
+      <SupportAdmin />
+    </Suspense>
+  );
 }

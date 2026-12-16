@@ -1,7 +1,7 @@
 'use client';
 
 // AD-14: « Assistance » section of the admin console: the inbox of the help, contact and bug tickets (F-21).
-// Same shape as « Signalements »: a filtered, paginated table; « Ouvrir » opens a focus-trapped panel with the
+// AD-1: a management table (search, sorts, filters, bulk assign and close, CSV export); the subject opens a focus-trapped panel with the
 // message, the bug context, the thread (replies, internal notes, status and assignment trail) and the actions.
 // The API is the authority; a stale change answers 409 and the panel reloads.
 import { useEffect, useRef, useState } from 'react';
@@ -13,19 +13,18 @@ import {
   SUPPORT_STATUS_LABELS,
   SUPPORT_TEXT_MAX,
   SUPPORT_TRANSITIONS,
-  SUPPORT_TICKET_FILTERS,
-  SUPPORT_TICKET_FILTER_LABELS,
   type AdminSupportTicketDetail,
-  type SupportCategory,
+  type AdminSupportTicketItem,
+  type SupportBulkAction,
   type SupportStatus,
-  type SupportTicketFilter,
 } from '@encre-et-plume/shared';
-import { addSupportTicketNote, getAdminSupportTicket, getAdminSupportTickets, replyToSupportTicket, resendSupportReply, updateAdminSupportTicket } from '../../lib/api';
+import { adminBulk, addSupportTicketNote, getAdminSupportTicket, replyToSupportTicket, resendSupportReply, updateAdminSupportTicket } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
-import Parts from '../Parts';
+import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
+import BulkDialog from './table/BulkDialog';
 import Spinner from '../Spinner';
 import Toast from '../Toast';
 
@@ -44,117 +43,90 @@ function StatusLabel({ status }: { status: SupportStatus }) {
   );
 }
 
+const PATH = '/admin/support/tickets';
+const FILTERS: AdminFilter[] = [
+  { key: 'status', label: 'Statut', kind: 'multi', options: SUPPORT_STATUSES.map((v) => ({ value: v, label: SUPPORT_STATUS_LABELS[v] })) },
+  { key: 'category', label: 'Catégorie', kind: 'multi', options: SUPPORT_CATEGORIES.map((v) => ({ value: v, label: SUPPORT_CATEGORY_LABELS[v] })) },
+  { key: 'assigned', label: 'Pris en charge', kind: 'yesno' },
+  { key: 'created', label: 'Date', kind: 'daterange' },
+];
+
 export default function SupportAdmin() {
-  const [status, setStatus] = useState<SupportTicketFilter>('active');
-  const [category, setCategory] = useState<SupportCategory | ''>('');
-  const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const [bulk, setBulk] = useState<{ action: SupportBulkAction; rows: AdminSupportTicketItem[]; done: () => void } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
-  const { state, data, retry } = useFetchState(() => getAdminSupportTickets({ status, category, page }), [status, category, page]);
 
   const say = (message: string) => {
     setToast(message);
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   };
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  useEffect(() => {
-    if (data && page > 1 && data.items.length === 0) setPage(totalPages);
-  }, [data, page, totalPages]);
+  const columns: AdminColumn<AdminSupportTicketItem>[] = [
+    {
+      key: 'subject',
+      label: 'Sujet',
+      render: (t) => (
+        <button type="button" className="adm-sort" aria-label={`Ouvrir le ticket de ${t.name}, ${t.subject}`} onClick={() => setOpenId(t.id)} style={{ fontWeight: 700, textAlign: 'left', overflowWrap: 'anywhere' }}>
+          {t.subject}
+        </button>
+      ),
+    },
+    { key: 'category', label: 'Catégorie', sortable: true, render: (t) => SUPPORT_CATEGORY_LABELS[t.category] },
+    { key: 'name', label: 'Expéditeur', sortable: true, render: (t) => <span style={{ overflowWrap: 'anywhere' }}>{t.name}</span> },
+    { key: 'status', label: 'Statut', sortable: true, render: (t) => <StatusLabel status={t.status} /> },
+    { key: 'assignee', label: 'Responsable', sortable: true, render: (t) => t.assigneeName ?? 'Personne' },
+    { key: 'createdAt', label: 'Date', sortable: true, render: (t) => fmt(t.createdAt) },
+  ];
+  const run = (action: SupportBulkAction, rows: AdminSupportTicketItem[], done: () => void) => setBulk({ action, rows, done });
 
   return (
     <section aria-labelledby="admin-support-title">
       <h2 id="admin-support-title" className="ep-page-title" style={{ fontSize: 28, marginBottom: 14 }}>
         Assistance
       </h2>
+      <AdminTable<AdminSupportTicketItem>
+        path={PATH}
+        title="Tickets"
+        countLabel={(n) => (n === 1 ? '1 ticket' : `${n} tickets`)}
+        columns={columns}
+        filters={FILTERS}
+        searchPlaceholder="Rechercher un ticket"
+        bulkActions={[
+          { label: "M'assigner", intent: 'secondary', onRun: (rows, done) => run('assign', rows, done) },
+          { label: 'Clore', intent: 'success', onRun: (rows, done) => run('close', rows, done) },
+        ]}
+        empty="Aucun ticket"
+        canExport
+        refreshKey={refresh}
+      />
 
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
-        <OnBrandSelect aria-label="Filtrer par statut" value={status} onChange={(e) => { setStatus(e.target.value as SupportTicketFilter); setPage(1); }} style={{ minHeight: 44, minWidth: 200 }}>
-          {SUPPORT_TICKET_FILTERS.map((f) => (
-            <option key={f} value={f}>
-              {SUPPORT_TICKET_FILTER_LABELS[f]}
-            </option>
-          ))}
-        </OnBrandSelect>
-        <OnBrandSelect aria-label="Filtrer par catégorie" value={category} onChange={(e) => { setCategory(e.target.value as SupportCategory | ''); setPage(1); }} style={{ minHeight: 44, minWidth: 220 }}>
-          <option value="">Toutes les catégories</option>
-          {SUPPORT_CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {SUPPORT_CATEGORY_LABELS[c]}
-            </option>
-          ))}
-        </OnBrandSelect>
-      </div>
-
-      {state === 'error' ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger les tickets.</p>
-          <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px' }}>
-            Réessayer
-          </button>
-        </div>
-      ) : state === 'loading' || !data ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des tickets" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} aria-hidden="true" style={{ height: 58, borderBottom: '1px solid var(--line)', background: 'var(--surface2)', opacity: 0.5 + i * 0.1 }} />
-          ))}
-        </div>
-      ) : data.items.length === 0 ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ margin: 0, color: 'var(--muted)', fontWeight: 500 }}>Aucun ticket</p>
-        </div>
-      ) : (
-        <div className="ep-card" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid var(--ink)', textAlign: 'left' }}>
-                {['Sujet', 'Expéditeur', 'Statut', 'Date', 'Action'].map((h) => (
-                  <th key={h} scope="col" style={cell}>
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((t) => (
-                <tr key={t.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                  <th scope="row" style={{ ...cell, fontWeight: 400, overflowWrap: 'anywhere' }}>
-                    <Parts items={[t.subject, SUPPORT_CATEGORY_LABELS[t.category]]} />
-                  </th>
-                  <td style={{ ...cell, overflowWrap: 'anywhere' }}>{t.name}</td>
-                  <td style={cell}>
-                    <StatusLabel status={t.status} />
-                  </td>
-                  <td style={cell}>{fmt(t.createdAt)}</td>
-                  <td style={cell}>
-                    <button type="button" className="ep-btn-secondary" aria-label={`Ouvrir le ticket de ${t.name}, ${t.subject}`} onClick={() => setOpenId(t.id)} style={{ minHeight: 44, padding: '0 16px' }}>
-                      Ouvrir
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {bulk && (
+        <BulkDialog
+          title={bulk.action === 'assign' ? 'Assigner les tickets' : 'Clore les tickets'}
+          confirmLabel={bulk.action === 'assign' ? "M'assigner" : 'Clore'}
+          intent={bulk.action === 'assign' ? 'primary' : 'success'}
+          run={() => adminBulk(PATH, { action: bulk.action, ids: bulk.rows.map((r) => r.id) })}
+          labelOf={(id) => bulk.rows.find((r) => r.id === id)?.subject ?? id}
+          onClose={(changed) => {
+            if (changed) {
+              bulk.done();
+              say('Tickets mis à jour.');
+            }
+            setBulk(null);
+          }}
+        >
+          <p style={{ margin: 0 }}>
+            {bulk.action === 'assign'
+              ? `Vous attribuer ${bulk.rows.length} ticket${bulk.rows.length > 1 ? 's' : ''} ?`
+              : `Clore ${bulk.rows.length} ticket${bulk.rows.length > 1 ? 's' : ''} ? Un ticket nouveau passe d'abord par « Ouvert », puis devient « Résolu ».`}
+          </p>
+        </BulkDialog>
       )}
 
-      {data && data.total > data.pageSize && (
-        <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
-          <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Précédent
-          </button>
-          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Page {data.page} sur {totalPages}
-          </span>
-          <button type="button" className="ep-btn-secondary" disabled={page >= totalPages} onClick={() => setPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Suivant
-          </button>
-        </nav>
-      )}
-
-      {openId && <TicketPanel id={openId} onClose={() => setOpenId(null)} onChanged={retry} say={say} />}
+      {openId && <TicketPanel id={openId} onClose={() => setOpenId(null)} onChanged={() => setRefresh((n) => n + 1)} say={say} />}
       <Toast message={toast} />
     </section>
   );
@@ -331,4 +303,3 @@ function eventLabel(e: AdminSupportTicketDetail['events'][number]): string {
 const heading = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase' } as const;
 const dt = { fontSize: 12, fontWeight: 700, color: 'var(--muted)', margin: 0 } as const;
 const dd = { margin: 0 } as const;
-const cell = { padding: '10px 14px' } as const;

@@ -2,12 +2,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
 import {
-  ADMIN_APPEALS_PAGE_SIZE,
   SANCTIONS_PAGE_SIZE,
+  APPEAL_STATUSES,
   APPEAL_STATUS_LABEL,
+  SANCTION_LEVELS,
   SANCTION_LEVEL_LABEL,
   SUSPENSION_DURATIONS,
-  type AdminAppealsResponse,
+  type AdminAppealItem,
+  type AdminListResponse,
   type AdminSanctionDto,
   type AdminSanctionsResponse,
   type AppealByTokenResponse,
@@ -24,6 +26,7 @@ import { RedisService } from '../redis/redis.service';
 import { EmailService } from '../email/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MessagingGateway } from '../messaging/messaging.gateway';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 import { BansService } from './bans.service';
 import { applyUnban, BAN_TX_OPTIONS } from './ban';
 import { appealUrl, verifyAppealToken } from './appeal-token';
@@ -56,6 +59,14 @@ const toSanction = (s: SanctionRow): SanctionDto => ({
 });
 
 /** AD-13: graduated sanctions (warning, suspension; the ban stays in BansService) and the appeal flow. */
+export const APPEALS_LIST_SPEC = {
+  sorts: ['queue', 'createdAt', 'status', 'userName', 'level'],
+  defaultSort: 'queue',
+  defaultDir: 'asc',
+  filters: ['status', 'level', 'createdFrom', 'createdTo'],
+} as const satisfies AdminListSpec<string, string>;
+export type AppealsListQuery = AdminListQuery<(typeof APPEALS_LIST_SPEC.sorts)[number], (typeof APPEALS_LIST_SPEC.filters)[number]>;
+
 @Injectable()
 export class SanctionsService {
   private readonly logger = new Logger(SanctionsService.name);
@@ -205,22 +216,43 @@ export class SanctionsService {
 
   // ── staff: the appeals queue ────────────────────────────────────────────────────────────────
 
-  /** GET /admin/appeals. A maintainer does not see ban appeals (only an admin decides them). */
-  async listAppeals(actorId: string, status: AppealStatus | 'all' = 'pending', page = 1): Promise<AdminAppealsResponse> {
+  /** The appeals this staff member may see: never your own; a maintainer sees members' and editors' (no ban, no staff). */
+  private async appealWhere(actorId: string, q: AppealsListQuery): Promise<Prisma.AppealWhereInput> {
     const role = await this.prisma.account.findUnique({ where: { id: actorId }, select: { role: true } });
-    // Same target rule as the decision: never your own appeal; a maintainer sees members' and editors' (no ban, no staff).
-    const where: Prisma.AppealWhereInput = {
-      ...(status === 'all' ? {} : { status }),
+    const status = oneOf(q.filters.status, APPEAL_STATUSES, 'status');
+    const level = oneOf(q.filters.level, SANCTION_LEVELS, 'level');
+    const created = dateRange(q.filters, 'created');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    const and: Prisma.AppealWhereInput[] = [
+      ...(status ? [{ status: { in: status } }] : []),
+      ...(level ? [{ sanction: { type: { in: level } } }] : []),
+      ...(created ? [{ createdAt: created }] : []),
+      ...(q.ids ? [{ id: { in: q.ids } }] : []),
+      ...(q.q ? [{ OR: [{ message: contains(q.q) }, { user: { displayName: contains(q.q) } }] }] : []),
+    ];
+    return {
       // `NOT: { userId }` would also drop an erased person's appeal (userId null: NULL <> x is not true in SQL).
       OR: [{ userId: null }, { userId: { not: actorId } }],
       ...(role?.role === 'admin' ? {} : { sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } }),
+      ...(and.length ? { AND: and } : {}),
     };
+  }
+
+  /** `queue` (the default): pending first, oldest first, then the decided ones, latest decision first. */
+  private appealOrder(q: AppealsListQuery): Prisma.AppealOrderByWithRelationInput[] {
+    if (q.sort === 'queue') return [{ decidedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'asc' }, { id: 'asc' }];
+    const by = q.sort === 'userName' ? { user: { displayName: q.dir } } : q.sort === 'level' ? { sanction: { type: q.dir } } : { [q.sort]: q.dir };
+    return [by, { id: 'asc' }];
+  }
+
+  /** GET /admin/appeals. A maintainer does not see ban appeals (only an admin decides them). */
+  async listAppeals(actorId: string, q: AppealsListQuery): Promise<AdminListResponse<AdminAppealItem>> {
+    const where = await this.appealWhere(actorId, q);
     const [rows, total] = await Promise.all([
       this.prisma.appeal.findMany({
         where,
-        orderBy: [{ createdAt: status === 'pending' ? 'asc' : 'desc' }, { id: 'asc' }],
-        skip: (Math.max(1, page) - 1) * ADMIN_APPEALS_PAGE_SIZE,
-        take: ADMIN_APPEALS_PAGE_SIZE,
+        orderBy: this.appealOrder(q),
+        ...pageArgs(q),
         include: { sanction: true, user: { select: { displayName: true } }, decidedBy: { select: { displayName: true } } },
       }),
       this.prisma.appeal.count({ where }),
@@ -238,10 +270,29 @@ export class SanctionsService {
         userName: a.user?.displayName ?? null,
         sanction: { id: a.sanction.id, level: a.sanction.type as SanctionLevel, reason: a.sanction.reason, startsAt: a.sanction.startsAt.toISOString(), endsAt: a.sanction.endsAt?.toISOString() ?? null, active: isActive(a.sanction) },
       })),
-      page,
-      pageSize: ADMIN_APPEALS_PAGE_SIZE,
+      page: q.page,
+      size: q.size,
       total,
     };
+  }
+
+  async countAppeals(actorId: string, q: AppealsListQuery): Promise<number> {
+    return this.prisma.appeal.count({ where: await this.appealWhere(actorId, q) });
+  }
+
+  /** CSV rows under the same visibility rules as the list. */
+  async exportAppeals(actorId: string, q: AppealsListQuery, skip: number, take: number): Promise<(string | Date | null)[][]> {
+    const rows = await this.prisma.appeal.findMany({
+      where: await this.appealWhere(actorId, q),
+      orderBy: this.appealOrder(q),
+      skip,
+      take,
+      include: { sanction: true, user: { select: { displayName: true } }, decidedBy: { select: { displayName: true } } },
+    });
+    return rows.map((a) => [
+      a.createdAt, a.user?.displayName ?? null, SANCTION_LEVEL_LABEL[a.sanction.type as SanctionLevel], a.sanction.reason,
+      APPEAL_STATUS_LABEL[a.status as AppealStatus], a.decidedBy?.displayName ?? null, a.decidedAt, a.decisionNote,
+    ]);
   }
 
   /**
