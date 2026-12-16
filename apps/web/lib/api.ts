@@ -2218,3 +2218,6 @@ export const adminBulk = (path: string, body: object): Promise<AdminBulkResult> 
 import type { AdminUserDetail } from '@encre-et-plume/shared';
 
 export const getAdminUserDetail = (id: string): Promise<AdminUserDetail> => request<AdminUserDetail>(`/admin/users/${encodeURIComponent(id)}`);
+
+import type { AdminOverview } from '@encre-et-plume/shared';
+export const getAdminOverview = (): Promise<AdminOverview> => request<AdminOverview>('/admin/overview');

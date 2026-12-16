@@ -1,0 +1,35 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import type { AdminOverview } from '@encre-et-plume/shared';
+import AdminHome from '../components/admin/AdminHome';
+import AdminPage from '../app/admin/page';
+
+const api = vi.hoisted(() => ({ getAdminOverview: vi.fn() }));
+vi.mock('../lib/api', () => api);
+
+const full: AdminOverview = { reportsToHandle: 4, ticketsOpen: 3, appealsPending: 5, contestsPending: 6, articlesPending: 2, editorsPending: 7, failedJobs: 1, refundRequests: 8, disputes: 9 };
+beforeEach(() => api.getAdminOverview.mockReset());
+
+describe('AdminHome', () => {
+  it('shows one linked card per count for an admin', async () => {
+    api.getAdminOverview.mockResolvedValue(full);
+    render(<AdminHome />);
+    const hrefs = ['/admin/signalements', '/admin/assistance', '/admin/appels', '/admin/concours', '/admin/articles', '/admin/comptes-editeurs', '/admin/queues', '/admin/finances/remboursements', '/admin/finances/litiges'];
+    const links = await screen.findAllByRole('link');
+    expect(links.map((l) => l.getAttribute('href'))).toEqual(hrefs);
+    expect(screen.getByRole('link', { name: /Signalements à traiter\s*4/ })).toBeInTheDocument();
+  });
+
+  it('shows only the maintainer counts', async () => {
+    api.getAdminOverview.mockResolvedValue({ ...full, editorsPending: null, failedJobs: null, refundRequests: null, disputes: null });
+    render(<AdminHome />);
+    expect(await screen.findAllByRole('link')).toHaveLength(5);
+    expect(screen.queryByText('Tâches en échec')).not.toBeInTheDocument();
+  });
+
+  it('the /admin page renders the home instead of redirecting', async () => {
+    api.getAdminOverview.mockResolvedValue(full);
+    render(<AdminPage />);
+    expect(await screen.findByRole('heading', { name: 'Accueil' })).toBeInTheDocument();
+  });
+});

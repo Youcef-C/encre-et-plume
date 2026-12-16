@@ -238,6 +238,12 @@ export class SanctionsService {
     };
   }
 
+  /** The admin home's count: pending appeals under the same visibility rule as the list. */
+  async pendingAppealCount(actorId: string): Promise<number> {
+    const where = await this.appealWhere(actorId, { filters: { status: ['pending'] } } as unknown as AppealsListQuery);
+    return this.prisma.appeal.count({ where });
+  }
+
   /** `queue` (the default): pending first, oldest first, then the decided ones, latest decision first. */
   private appealOrder(q: AppealsListQuery): Prisma.AppealOrderByWithRelationInput[] {
     if (q.sort === 'queue') return [{ decidedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'asc' }, { id: 'asc' }];

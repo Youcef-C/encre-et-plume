@@ -40,6 +40,11 @@ export class SupportAdminService {
     private readonly email: EmailService,
   ) {}
 
+  /** The admin home's count: tickets still to handle (new + open). */
+  activeCount(): Promise<number> {
+    return this.prisma.supportTicket.count({ where: { status: { in: ['new', 'open'] } } });
+  }
+
   private where(q: SupportListQuery): Prisma.SupportTicketWhereInput {
     const f = q.filters;
     const status = oneOf(f.status, SUPPORT_STATUSES, 'status');
