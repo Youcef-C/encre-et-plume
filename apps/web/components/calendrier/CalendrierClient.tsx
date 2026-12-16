@@ -18,7 +18,6 @@ import { addDays, dayKey, dayStart, periodRange, shiftAnchor, weekBands, type Ca
 import Cover18Overlay from '../age/Cover18Overlay';
 import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import GenreChip from '../GenreChip';
-import Parts from '../Parts';
 import { ChevronLeftIcon, ChevronRightIcon, FlagIcon, LockIcon } from '../icons';
 import './calendrier.css';
 
