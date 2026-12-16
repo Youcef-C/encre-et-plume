@@ -661,6 +661,20 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
       expect(push).not.toHaveBeenCalled();
     });
 
+    it('a click that ends a text selection does not open the project; a plain click does', async () => {
+      serve(response([project()]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      const row = rowOf('Lame de fond');
+      const user = userEvent.setup();
+      const sel = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'Ch. 2' } as Selection);
+      await user.click(within(row).getByText('3 chez toi'));
+      expect(push).not.toHaveBeenCalled();
+      sel.mockRestore();
+      await user.click(within(row).getByText('3 chez toi'));
+      expect(push).toHaveBeenCalledWith('/projet/lame-de-fond');
+    });
+
     it('the title is a link to the Studio; the row carries the hover classes', async () => {
       serve(response([project()]));
       renderClient();

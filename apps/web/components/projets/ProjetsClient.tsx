@@ -337,6 +337,7 @@ function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived
   // Archived rows offer « Restaurer » instead, so they do not open.
   function openFromRow(e: React.MouseEvent<HTMLElement>) {
     if ((e.target as HTMLElement).closest('a, button, input, [role="menu"]')) return;
+    if (window.getSelection()?.toString()) return; // a double-click or drag-select of the row's text is not an open
     router.push(openHref(item));
   }
 
