@@ -33,13 +33,12 @@ describe('CalendrierClient (DR-15)', () => {
     vi.mocked(api.setReleaseFollow).mockResolvedValue(undefined);
   });
 
-  it('shows the week view: title, tz line, a release as one link with a full accessible name, countdown', async () => {
+  it('shows the week view: title, tz line, a release as one link with a full accessible name', async () => {
     render(<CalendrierClient />);
     expect(screen.getByRole('heading', { level: 1, name: 'Calendrier des sorties' })).toBeInTheDocument();
     expect(screen.getByText('Les horaires sont affichés dans votre fuseau horaire.')).toBeInTheDocument();
     const link = await screen.findByRole('link', { name: /Lames de Brume, chapitre 13, Le seuil, le .* à \d\d:\d\d/ });
     expect(link).toHaveAttribute('href', '/oeuvre/lames-de-brume');
-    expect(screen.getByText('dans 1 j')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mes séries' })).not.toBeInTheDocument();
     const q = vi.mocked(api.getReleases).mock.calls[0]![0];
     expect(q.scope).toBe('all');
@@ -53,7 +52,8 @@ describe('CalendrierClient (DR-15)', () => {
     render(<CalendrierClient />);
     expect(await screen.findByRole('link', { name: /Lames de Brume, chapitre 13/ })).toHaveAttribute('href', '/lecteur/lames-de-brume?chapitre=13');
     expect(screen.getByRole('link', { name: /Onibi.*premium verrouillé/ })).toHaveAttribute('href', '/oeuvre/onibi');
-    expect(screen.getByText('Sorti, verrouillé')).toBeInTheDocument();
+    expect(screen.getAllByText('Sorti')).toHaveLength(2);
+    expect(screen.getAllByText('Premium')).toHaveLength(1);
   });
 
   it('empty period names the week and links to Découvrir', async () => {
@@ -105,14 +105,37 @@ describe('CalendrierClient (DR-15)', () => {
     expect(btn).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('month view: a count per day, choosing a day lists its releases', async () => {
-    vi.mocked(api.getReleases).mockResolvedValue({ items: [item({ releaseAt: at(0) })], truncated: false }); // today is always in the grid
+  it('rows are grouped under one heading per day, in date order, today marked, with time, chapter, premium and the toggle', async () => {
+    vi.mocked(api.getReleases).mockResolvedValue({
+      items: [
+        item({ chapterId: 'c3', workId: 'w3', workSlug: 'z', workTitle: 'Zéphyr', releaseAt: at(2) }),
+        item({ chapterId: 'c2', workId: 'w2', workSlug: 'onibi', workTitle: 'Onibi', premium: true, releaseAt: at(0) }),
+        item({ chapterId: 'c1', releaseAt: at(2) }),
+      ],
+      truncated: false,
+    });
+    render(<CalendrierClient />);
+    await screen.findByRole('link', { name: /Onibi/ });
+    const heads = screen.getAllByRole('heading', { level: 3 });
+    expect(heads).toHaveLength(2);
+    expect(heads[0]).toHaveTextContent("Aujourd'hui");
+    expect(heads[1]).not.toHaveTextContent("Aujourd'hui");
+    const days = heads.map((h) => h.closest('section') as HTMLElement);
+    expect(within(days[0]!).getByText('Onibi')).toBeInTheDocument();
+    expect(within(days[0]!).getByText('Premium')).toBeInTheDocument();
+    expect(within(days[0]!).getByText('Chapitre 13')).toBeInTheDocument();
+    expect(within(days[0]!).getByText(/^\d\d:\d\d$/)).toBeInTheDocument();
+    expect(within(days[0]!).getByRole('button', { name: 'Suivre les sorties de Onibi' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(days[1]!).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('month view uses the same list', async () => {
     const user = userEvent.setup();
     render(<CalendrierClient />);
     await screen.findByRole('link', { name: /Lames de Brume/ });
     await user.click(screen.getByRole('button', { name: 'Mois' }));
-    const cell = await screen.findByRole('button', { name: /, 1 sortie/ });
-    await user.click(cell);
-    expect(within(screen.getByRole('region', { name: 'Sorties du jour choisi' })).getByRole('link', { name: /Lames de Brume/ })).toBeInTheDocument();
+    await screen.findByRole('link', { name: /Lames de Brume/ });
+    expect(screen.getAllByRole('heading', { level: 3 }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /sortie$/ })).not.toBeInTheDocument();
   });
 });
