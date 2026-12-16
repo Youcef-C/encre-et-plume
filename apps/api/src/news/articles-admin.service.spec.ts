@@ -28,9 +28,9 @@ function build(current: unknown = art()) {
   };
   Object.assign(tx, prisma);
   const queue = { enqueue: jest.fn() };
-  return { prisma, queue, svc: new ArticlesAdminService(prisma as unknown as PrismaService, queue as never) };
+  return { prisma, queue, svc: new ArticlesAdminService(prisma as unknown as PrismaService, queue as never, { mediaBase: 'https://cdn.example.fr/' } as never) };
 }
-const dto = { title: ' Annonce ', category: 'concours' as const, body: 'Le **concours** commence.' };
+const dto = { title: ' Annonce ', category: 'concours' as const, body: '<p>Le <strong>concours</strong> commence.</p>' };
 const events = (p: Record<string, any>) => p.articleEvent.create.mock.calls.map((c: any) => c[0].data.action);
 
 describe('ArticlesAdminService', () => {
@@ -140,7 +140,7 @@ describe('ArticlesAdminService', () => {
 
   it('staff edit at any time and the excerpt follows the body', async () => {
     const { svc, prisma } = build(art({ status: 'published' }));
-    await svc.update(staff, 'ar1', { body: '## Titre\n\nUn texte.' });
+    await svc.update(staff, 'ar1', { body: '<h2>Titre</h2><p>Un texte.</p>' });
     expect(prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({ excerpt: 'Titre Un texte.' });
   });
 
@@ -151,10 +151,28 @@ describe('ArticlesAdminService', () => {
     expect(events(prisma)).toEqual(['delete']);
   });
 
-  it('preview uses the public renderer: scripts are stripped', () => {
+  it('preview returns the sanitized html: what is previewed is what is stored', () => {
     const { svc } = build();
-    expect(svc.preview('Bonjour <script>alert(1)</script> **ami**').bodyHtml).not.toContain('<script');
-    expect(svc.preview('**ami**').bodyHtml).toContain('<strong>ami</strong>');
+    expect(svc.preview('<p style="color:red">Bonjour <script>alert(1)</script><strong>ami</strong></p>')).toEqual({ bodyHtml: '<p>Bonjour <strong>ami</strong></p>', readMinutes: 1 });
+  });
+
+  it('stores the sanitized html, with the excerpt and the reading time taken from its text', async () => {
+    const { svc, prisma } = build();
+    const words = 'mot '.repeat(600).trim();
+    await svc.create(staff, { ...dto, body: `<p onclick="x" class="ep-align-center">${words}</p><iframe src="https://evil.example"></iframe>` });
+    const data = prisma.article.create.mock.calls[0][0].data;
+    expect(data.body).toBe(`<p class="ep-align-center">${words}</p>`);
+    expect(data.readMinutes).toBe(3);
+    expect(data.excerpt).toMatch(/^mot mot .*…$/);
+  });
+
+  it('refuses a body over 50 000 visible characters (markup does not count) and an empty one', async () => {
+    const { svc, prisma } = build();
+    await expect(svc.create(staff, { ...dto, body: `<p>${'a'.repeat(50_001)}</p>` })).rejects.toThrow(new BadRequestException('Le texte dépasse 50 000 caractères.'));
+    await expect(svc.update(staff, 'ar1', { body: `<p><strong>${'a'.repeat(25_001)}</strong></p><p>${'a'.repeat(25_000)}</p>` })).rejects.toThrow('Le texte dépasse 50 000 caractères.');
+    await expect(svc.create(staff, { ...dto, body: '<p></p><p><script>x</script></p>' })).rejects.toThrow("Le corps de l'article est obligatoire.");
+    await expect(svc.create(staff, { ...dto, body: `<p><strong>${'a'.repeat(50_000)}</strong></p>` })).resolves.toBeDefined();
+    expect(prisma.article.create).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -225,17 +243,21 @@ describe('editor approval cannot be bypassed (AD-8)', () => {
 });
 
 describe('media and cursor guards (AD-8)', () => {
-  const OLD = process.env['CDN_BASE_URL'];
-  afterEach(() => { process.env['CDN_BASE_URL'] = OLD; });
-
-  it('refuses a cover or an inline image (markdown or raw html) that is not on the media CDN', async () => {
-    process.env['CDN_BASE_URL'] = 'https://cdn.example.fr';
-    const { svc } = build();
+  it('refuses a cover that is not on the media CDN; an inline image off the CDN is dropped by the sanitizer', async () => {
+    const { svc, prisma } = build();
     await expect(svc.create(staff, { ...dto, coverImage: 'https://evil.example/x.png' })).rejects.toBeInstanceOf(BadRequestException);
-    await expect(svc.create(staff, { ...dto, body: '![x](https://evil.example/x.png)' })).rejects.toBeInstanceOf(BadRequestException);
-    await expect(svc.create(staff, { ...dto, body: '<img src="https://evil.example/x.png">' })).rejects.toBeInstanceOf(BadRequestException);
     await expect(svc.create(staff, { ...dto, coverImage: 'https://cdn.example.fr.evil.example/x.png' })).rejects.toBeInstanceOf(BadRequestException);
-    await expect(svc.create(staff, { ...dto, coverImage: 'https://cdn.example.fr/article/x.webp', body: '![x](https://cdn.example.fr/a.webp "Légende")' })).resolves.toBeDefined();
+    await svc.create(staff, { ...dto, body: '<p>a<img src="https://evil.example/x.png"></p>' });
+    expect(prisma.article.create.mock.calls[0][0].data.body).toBe('<p>a</p>');
+    const fig = '<figure><img src="https://cdn.example.fr/a.webp" alt="x" /><figcaption>Légende</figcaption></figure><p>a</p>';
+    await expect(svc.create(staff, { ...dto, coverImage: 'https://cdn.example.fr/article/x.webp', body: fig })).resolves.toBeDefined();
+    expect(prisma.article.create.mock.calls[1][0].data.body).toBe(fig);
+  });
+
+  it('refuses every cover when no media CDN is configured', async () => {
+    const { prisma, queue } = build();
+    const svc = new ArticlesAdminService(prisma as unknown as PrismaService, queue as never, { mediaBase: '' } as never);
+    await expect(svc.create(staff, { ...dto, coverImage: 'https://cdn.example.fr/article/x.webp' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('an unknown list cursor is a 400, not a 500', async () => {

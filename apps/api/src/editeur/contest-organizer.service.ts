@@ -1,8 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
+  CONTEST_DESCRIPTION_MAX,
   CONTEST_PAGE_SIZE,
   CONTEST_REJECTION_MAX,
+  CONTEST_RULES_MAX,
   hasPlus18Genre,
   isWork18Plus,
   resolveGenre,
@@ -28,6 +30,8 @@ import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './
 import { rightsAllow } from '../projects/rights';
 import { CONTEST_RIGHTS_REFUSED, ENTRY_AUDIENCE, WITHDRAWN_REFUSED, entrant, entryAudience, wasWithdrawn } from '../contests/contests.service';
 import { houseNameOf } from './editeur.service';
+import { S3StorageService } from '../media/s3-storage.service';
+import { richTextLength, sanitizeRichText } from '../richtext/richtext';
 
 /**
  * Who is acting, and whose contests they may touch. An editor organizes their own (`organizerId` = their
@@ -69,8 +73,17 @@ function assertPublishable(c: Row) {
   if (!c.prizes.length || !c.contentTypes.length) throw bad('Le concours est incomplet.');
 }
 
+/** AD-8: a contest text is stored as sanitized HTML, capped on its visible text; an empty editor stores null. */
+function richText(raw: string | null | undefined, mediaBase: string, max: number, tooLong: string): string | null {
+  if (!raw?.trim()) return null;
+  const html = sanitizeRichText(raw, { mediaBase });
+  const length = richTextLength(html);
+  if (length > max) throw bad(tooLong);
+  return length || /<(img|div)\b/.test(html) ? html : null;
+}
+
 /** Brief to columns, validated. Enum shapes are checked by the DTO; the cross-field rules live here. */
-function columns(b: ContestBrief, requireFutureDeadline: boolean) {
+function columns(b: ContestBrief, requireFutureDeadline: boolean, mediaBase: string) {
   const title = b.title.trim();
   const theme = b.theme.trim();
   if (!title || !theme) throw bad('Le titre et le thème sont obligatoires.');
@@ -89,7 +102,9 @@ function columns(b: ContestBrief, requireFutureDeadline: boolean) {
   if (requireFutureDeadline && deadline <= new Date()) throw bad('La date limite doit être dans le futur.');
   if ((startAt && startAt > deadline) || (resultsAt && resultsAt < deadline)) throw bad("Les dates doivent respecter l'ordre début, date limite, résultats.");
   return {
-    title, theme, description: b.description?.trim() || null, rules: b.rules?.trim() || null,
+    title, theme,
+    description: richText(b.description, mediaBase, CONTEST_DESCRIPTION_MAX, 'La description dépasse 4 000 caractères.'),
+    rules: richText(b.rules, mediaBase, CONTEST_RULES_MAX, 'Le règlement dépasse 8 000 caractères.'),
     contentTypes: b.contentTypes, lengthTypes: b.lengthTypes, genres: genres as string[], level: b.level, participation: b.participation,
     maxTeamSize: b.maxTeamSize, startAt, endsAt: deadline, resultsAt, winnerCount: b.winnerCount, prizes,
     judgingCriteria: b.judgingCriteria.map((c) => c.trim()).filter(Boolean), scoreScale: b.scoreScale, publicVoting: b.publicVoting, publicWeight: b.publicVoting ? publicWeight : 0,
@@ -111,6 +126,7 @@ export class ContestOrganizerService {
     private readonly queue: QueueService,
     private readonly blocks: BlocksService,
     private readonly ageGate: AgeGateService,
+    private readonly storage: S3StorageService,
   ) {}
 
   async list(a: ContestActor, cursor?: string): Promise<OrganizerContestsResponse> {
@@ -131,7 +147,7 @@ export class ContestOrganizerService {
   }
 
   async create(a: ContestActor, b: ContestBrief): Promise<OrganizerContestDto> {
-    const data = { ...columns(b, true), branding: await this.branding(a, b) };
+    const data = { ...columns(b, true, this.storage.mediaBase), branding: await this.branding(a, b) };
     // category/subtitle/ctaLabel/href are the home banner's fields (PUB-7); the link needs the id, so it is set in the same transaction.
     const row = await this.prisma.$transaction(async (tx) => {
       const c = await tx.contest.create({
@@ -149,7 +165,7 @@ export class ContestOrganizerService {
     if (c.resultsPublishedAt) throw new ConflictException('Les résultats sont publiés : le concours ne peut plus changer.');
     // AD-9: what the staff review is what goes live; the submission is frozen until they decide.
     if (!c.publishedAt && c.submittedAt) throw new ConflictException("Le concours est en cours d'examen par l'équipe : il se modifie après sa décision.");
-    const next = columns(b, !c.publishedAt);
+    const next = columns(b, !c.publishedAt, this.storage.mediaBase);
     if (c.publishedAt) {
       // A live contest is a promise to entrants: only text and a later deadline may change, never the terms.
       const same = (Object.keys(next) as (keyof typeof next)[])

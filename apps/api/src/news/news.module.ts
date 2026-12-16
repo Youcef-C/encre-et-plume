@@ -7,6 +7,7 @@ import { ArticlesAdminController } from './articles-admin.controller';
 import { ArticlesAdminService } from './articles-admin.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { S3StorageService } from '../media/s3-storage.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
@@ -14,6 +15,6 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } })],
   controllers: [NewsController, ArticlesAdminController],
-  providers: [NewsService, ArticlesAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  providers: [NewsService, ArticlesAdminService, PrismaService, RedisService, S3StorageService, SessionGuard, RolesGuard], // S3StorageService: the media CDN prefix for the rich-text sanitizer
 })
 export class NewsModule {}

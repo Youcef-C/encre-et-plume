@@ -2,6 +2,8 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import {
   CONTEST_CONTENT_TYPES,
+  CONTEST_DESCRIPTION_HTML_MAX,
+  CONTEST_RULES_HTML_MAX,
   CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
   CONTEST_PARTICIPATIONS,
@@ -21,8 +23,8 @@ import {
 export class ContestBriefDto implements ContestBriefRequest {
   @IsString() @MaxLength(120) title!: string;
   @IsString() @MaxLength(200) theme!: string;
-  @IsOptional() @IsString() @MaxLength(4000) description!: string | null;
-  @IsOptional() @IsString() @MaxLength(8000) rules!: string | null;
+  @IsOptional() @IsString() @MaxLength(CONTEST_DESCRIPTION_HTML_MAX) description!: string | null; // sanitized HTML, visible text capped by the service
+  @IsOptional() @IsString() @MaxLength(CONTEST_RULES_HTML_MAX) rules!: string | null;
   @IsArray() @ArrayMaxSize(3) @IsIn([...CONTEST_CONTENT_TYPES], { each: true }) contentTypes!: ContestBriefRequest['contentTypes'];
   @IsArray() @ArrayMaxSize(6) @IsIn([...CONTEST_LENGTH_TYPES], { each: true }) lengthTypes!: ContestBriefRequest['lengthTypes'];
   @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) genres!: string[];
