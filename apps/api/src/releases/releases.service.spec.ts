@@ -55,7 +55,7 @@ describe('ReleasesService.list', () => {
     await expect(svc.list({ from: q.from, to: '2027-02-01T00:00:00Z' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('scope=mine is the works in the viewer's Ma liste; nothing when signed out; genre/format filters apply (unknown format ignored)', async () => {
+  it('scope=mine is the works in Ma liste of the viewer; nothing when signed out; genre/format filters apply (unknown format ignored)', async () => {
     expect((await svc.list({ ...q, scope: 'mine' })).items).toEqual([]);
     await svc.list({ ...q, scope: 'mine', genre: 'Shōnen,Seinen', format: 'Roman,Nope' }, 'me');
     expect(prisma.chapter.findMany.mock.calls[0][0].where.work).toMatchObject({
