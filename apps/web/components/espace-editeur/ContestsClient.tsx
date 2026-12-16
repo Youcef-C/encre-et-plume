@@ -75,7 +75,7 @@ export default function ContestsClient({ staff = false }: { staff?: boolean }) {
           </div>
         )}
         {!staff && feed.state === 'ready' && items.length === 0 && (
-          <p style={{ padding: '30px 16px', textAlign: 'center', fontSize: 13, color: 'var(--muted)', margin: 0 }}>Vous n'avez pas encore lancé de concours.</p>
+          <p style={{ padding: '30px 16px', textAlign: 'center', fontSize: 13, color: 'var(--muted)', margin: 0 }}>Vous n&apos;avez pas encore lancé de concours.</p>
         )}
         {!staff && items.length > 0 && (
           <ul className="ep-card ed-main" style={{ listStyle: 'none', margin: 0, padding: 0, overflow: 'hidden', gap: 0 }}>
