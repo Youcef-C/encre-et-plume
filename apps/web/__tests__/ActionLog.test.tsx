@@ -130,6 +130,18 @@ describe('Journal d’activité (AD-10, staff view)', () => {
     expect(api.getActionLogPeople).toHaveBeenCalledWith('Hu');
   });
 
+  it('embedded drops the heading and the change-person link; the default keeps them', async () => {
+    api.adminList.mockResolvedValue({ items: [], total: 0, page: 1, size: 25, person: { id: 'u9', displayName: 'Hugo Meyer' } });
+    const { unmount } = as(<PersonActionLog id="u9" />, 'admin');
+    expect(await screen.findByRole('heading', { name: "Journal d'activité" })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Changer de personne' })).toBeInTheDocument();
+    unmount();
+    as(<PersonActionLog id="u9" embedded />, 'admin');
+    await screen.findByRole('region', { name: "Journal d'activité de Hugo Meyer" });
+    expect(screen.queryByRole('link', { name: 'Changer de personne' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: "Journal d'activité" })).not.toBeInTheDocument();
+  });
+
   it('an unknown or erased person is said so, not « impossible de charger »', async () => {
     api.adminList.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
     as(<PersonActionLog id="u404" />, 'admin');

@@ -66,11 +66,11 @@ export default function AdminNav() {
         Sections{current ? ` : ${current.label}` : ''}
       </button>
       <div id="adm-nav-list" className="adm-nav-list">
-        {sections.map(({ href, label, badge }) => {
+        {sections.map(({ href, label, badge, queueHref }) => {
           const active = pathname === href || pathname.startsWith(`${href}/`);
           const n = badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : badge === 'contests' ? pendingContests : 0;
           return (
-            <Link key={href} href={href} aria-current={active ? 'page' : undefined} className="adm-nav-link">
+            <Link key={href} href={queueHref ?? href} aria-current={active ? 'page' : undefined} className="adm-nav-link">
               <span>{label}</span>
               {n ? (
                 <span style={{ fontSize: 11 }}>

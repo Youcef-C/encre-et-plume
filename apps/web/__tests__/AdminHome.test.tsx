@@ -14,7 +14,7 @@ describe('AdminHome', () => {
   it('shows one linked card per count for an admin', async () => {
     api.getAdminOverview.mockResolvedValue(full);
     render(<AdminHome />);
-    const hrefs = ['/admin/signalements', '/admin/assistance', '/admin/appels', '/admin/concours', '/admin/articles', '/admin/comptes-editeurs', '/admin/queues', '/admin/finances/remboursements', '/admin/finances/litiges'];
+    const hrefs = ['/admin/signalements?status=a_traiter', '/admin/assistance?status=new,open', '/admin/appels?status=pending', '/admin/concours?state=pending', '/admin/articles?status=pending_review', '/admin/comptes-editeurs?status=pending', '/admin/queues', '/admin/finances/remboursements?status=pending', '/admin/finances/litiges?status=open'];
     const links = await screen.findAllByRole('link');
     expect(links.map((l) => l.getAttribute('href'))).toEqual(hrefs);
     expect(screen.getByRole('link', { name: /Signalements à traiter\s*4/ })).toBeInTheDocument();

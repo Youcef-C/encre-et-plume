@@ -22,7 +22,7 @@ vi.mock('next/link', () => ({
 }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/admin/utilisateurs/u1', useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 // The Journal tab embeds the AD-1 person log table (covered in ActionLog.test.tsx); here only that it gets this person's id.
-vi.mock('../components/admin/ActionLogAdmin', () => ({ PersonActionLog: ({ id }: { id: string }) => <p>Journal de la personne {id}</p> }));
+vi.mock('../components/admin/ActionLogAdmin', () => ({ PersonActionLog: ({ id, embedded }: { id: string; embedded?: boolean }) => <p>Journal de la personne {id}{embedded ? ' (intégré)' : ''}</p> }));
 
 const USER: AdminUserDetail = {
   id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z',
@@ -78,7 +78,7 @@ describe('UserDetailAdmin', () => {
 
   it('Journal shows the per-person log', async () => {
     await open('Journal');
-    expect(await screen.findByText('Journal de la personne u1')).toBeInTheDocument();
+    expect(await screen.findByText('Journal de la personne u1 (intégré)')).toBeInTheDocument();
   });
 
   it('Messages links to the person conversations', async () => {

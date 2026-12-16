@@ -10,15 +10,15 @@ import { useFetchState } from '../../lib/useFetchState';
 const nf = new Intl.NumberFormat('fr-FR');
 
 const CARDS: { key: keyof AdminOverview; label: string; href: string }[] = [
-  { key: 'reportsToHandle', label: 'Signalements à traiter', href: '/admin/signalements' },
-  { key: 'ticketsOpen', label: 'Demandes d’assistance', href: '/admin/assistance' },
-  { key: 'appealsPending', label: 'Appels de sanctions', href: '/admin/appels' },
-  { key: 'contestsPending', label: 'Concours à valider', href: '/admin/concours' },
-  { key: 'articlesPending', label: 'Actualités à valider', href: '/admin/articles' },
-  { key: 'editorsPending', label: 'Comptes éditeurs à vérifier', href: '/admin/comptes-editeurs' },
+  { key: 'reportsToHandle', label: 'Signalements à traiter', href: '/admin/signalements?status=a_traiter' },
+  { key: 'ticketsOpen', label: 'Demandes d’assistance', href: '/admin/assistance?status=new,open' },
+  { key: 'appealsPending', label: 'Appels de sanctions', href: '/admin/appels?status=pending' },
+  { key: 'contestsPending', label: 'Concours à valider', href: '/admin/concours?state=pending' },
+  { key: 'articlesPending', label: 'Actualités à valider', href: '/admin/articles?status=pending_review' },
+  { key: 'editorsPending', label: 'Comptes éditeurs à vérifier', href: '/admin/comptes-editeurs?status=pending' },
   { key: 'failedJobs', label: 'Tâches en échec', href: '/admin/queues' },
-  { key: 'refundRequests', label: 'Demandes de remboursement', href: '/admin/finances/remboursements' },
-  { key: 'disputes', label: 'Litiges ouverts', href: '/admin/finances/litiges' },
+  { key: 'refundRequests', label: 'Demandes de remboursement', href: '/admin/finances/remboursements?status=pending' },
+  { key: 'disputes', label: 'Litiges ouverts', href: '/admin/finances/litiges?status=open' },
 ];
 
 export default function AdminHome() {

@@ -149,7 +149,7 @@ export default function UserDetailAdmin({ id }: { id: string }) {
         {tab === 'Œuvres et projets' && <WorksTab user={user} />}
         {tab === 'Signalements' && <ReportsTab user={user} />}
         {tab === 'Finances' && <FinanceTab id={user.id} />}
-        {tab === 'Journal' && <PersonActionLog id={user.id} />}
+        {tab === 'Journal' && <PersonActionLog id={user.id} embedded />}
         {tab === 'Messages' && (
           <Link href={`/admin/messages/personne/${user.id}`} style={link}>Voir les conversations de {user.displayName}</Link>
         )}

@@ -116,10 +116,11 @@ const COLUMNS: AdminColumn<UserActionLogItem>[] = [
 ];
 
 /** One person's log as an AD-1 table (sort, filters, export). Self-contained: it takes the person id, so any page can embed it. */
-export function PersonActionLog({ id }: { id: string }) {
+export function PersonActionLog({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const [person, setPerson] = useState<ActionLogStaffPage['person'] | null>(null);
   return (
-    <section aria-labelledby="admin-journal-title">
+    <section aria-labelledby={embedded ? undefined : 'admin-journal-title'}>
+      {!embedded && (
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <h2 id="admin-journal-title" className="ep-page-title" style={{ fontSize: 28, margin: 0 }}>
           Journal d&apos;activité
@@ -128,6 +129,7 @@ export function PersonActionLog({ id }: { id: string }) {
           Changer de personne
         </Link>
       </div>
+      )}
       <AdminTable<UserActionLogItem>
         key={id}
         path={`/admin/users/${encodeURIComponent(id)}/action-log`}

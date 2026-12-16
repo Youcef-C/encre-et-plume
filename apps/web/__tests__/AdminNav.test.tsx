@@ -2,7 +2,8 @@ import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 let role = 'admin';
-vi.mock('next/navigation', () => ({ usePathname: () => '/admin/utilisateurs' }));
+let path = '/admin/utilisateurs';
+vi.mock('next/navigation', () => ({ usePathname: () => path }));
 vi.mock('../lib/role', () => ({ useEffectiveRole: () => ({ effectiveRole: role }) }));
 vi.mock('../lib/api', () => ({
   getAdminReportCounts: () => Promise.resolve({ a_traiter: 3 }),
@@ -16,6 +17,7 @@ import AdminLayout from '../app/admin/layout';
 
 beforeEach(() => {
   role = 'admin';
+  path = '/admin/utilisateurs';
 });
 
 describe('AdminNav', () => {
@@ -39,6 +41,20 @@ describe('AdminNav', () => {
     render(<AdminNav />);
     expect(await screen.findByRole('link', { name: /Signalements 3/ })).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Comptes éditeurs 2/ })).toBeInTheDocument();
+  });
+
+  it('badge items link to their filtered queue, the others stay plain', async () => {
+    render(<AdminNav />);
+    expect(await screen.findByRole('link', { name: /Signalements/ })).toHaveAttribute('href', '/admin/signalements?status=a_traiter');
+    expect(screen.getByRole('link', { name: /Concours/ })).toHaveAttribute('href', '/admin/concours?state=pending');
+    expect(screen.getByRole('link', { name: /Comptes éditeurs/ })).toHaveAttribute('href', '/admin/comptes-editeurs?status=pending');
+    expect(screen.getByRole('link', { name: 'Utilisateurs' })).toHaveAttribute('href', '/admin/utilisateurs');
+  });
+
+  it('a badged section stays current when its link carries a query string', () => {
+    path = '/admin/signalements';
+    render(<AdminNav />);
+    expect(screen.getByRole('link', { name: /Signalements/ })).toHaveAttribute('aria-current', 'page');
   });
 });
 
