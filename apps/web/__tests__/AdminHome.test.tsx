@@ -27,6 +27,21 @@ describe('AdminHome', () => {
     expect(screen.queryByText('Tâches en échec')).not.toBeInTheDocument();
   });
 
+  it('lays the cards out on equal tracks, every card the same size', async () => {
+    api.getAdminOverview.mockResolvedValue(full);
+    render(<AdminHome />);
+    const links = await screen.findAllByRole('link');
+    const list = screen.getByRole('list', { name: 'À traiter' });
+    // auto-fill keeps a short last row at the same card width; 1fr rows give every row the tallest card's height.
+    expect(list.style.gridTemplateColumns).toBe('repeat(auto-fill, minmax(220px, 1fr))');
+    expect(list.style.gridAutoRows).toBe('1fr');
+    for (const link of links) {
+      expect(link.style.height).toBe('100%');
+      expect(link.style.minHeight).toBe('112px');
+      expect(link.style.display).toBe('flex');
+    }
+  });
+
   it('the /admin page renders the home instead of redirecting', async () => {
     api.getAdminOverview.mockResolvedValue(full);
     render(<AdminPage />);

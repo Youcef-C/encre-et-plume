@@ -39,16 +39,16 @@ export default function AdminHome() {
       ) : state === 'loading' || !data ? (
         <div role="status" aria-busy="true" aria-label="Chargement de l’accueil" className="ep-skeleton-delayed" style={grid}>
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} aria-hidden="true" className="ep-card" style={{ height: 88, background: 'var(--surface2)', opacity: 0.5 + i * 0.08 }} />
+            <div key={i} aria-hidden="true" className="ep-card" style={{ minHeight: CARD_MIN_HEIGHT, background: 'var(--surface2)', opacity: 0.5 + i * 0.08 }} />
           ))}
         </div>
       ) : (
         <ul aria-label="À traiter" style={{ ...grid, listStyle: 'none', padding: 0 }}>
           {CARDS.filter((c) => data[c.key] !== null).map((c) => (
             <li key={c.key}>
-              <Link href={c.href} className="ep-card" style={{ display: 'block', padding: '14px 16px', minHeight: 44, color: 'inherit', textDecoration: 'none' }}>
+              <Link href={c.href} className="ep-card" style={card}>
                 <span style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.12em', color: 'var(--muted2)' }}>{c.label}</span>
-                <span style={{ display: 'block', marginTop: 6, fontFamily: 'var(--font-display)', fontSize: 'clamp(28px, 4vw, 40px)', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{nf.format(data[c.key] as number)}</span>
+                <span style={{ display: 'block', fontFamily: 'var(--font-display)', fontSize: 'clamp(28px, 4vw, 40px)', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{nf.format(data[c.key] as number)}</span>
               </Link>
             </li>
           ))}
@@ -58,4 +58,11 @@ export default function AdminHome() {
   );
 }
 
-const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, margin: '0 0 28px' } as const;
+// Equal tracks: auto-fill (not auto-fit) keeps a short last row at the same card width, 1fr rows make every row as
+// tall as the tallest card, and the shared min-height fits a label on two lines, so one or two lines never resize a card.
+const CARD_MIN_HEIGHT = 112;
+const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gridAutoRows: '1fr', gap: 12, margin: '0 0 28px' } as const;
+const card = {
+  display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 6, boxSizing: 'border-box', height: '100%',
+  minHeight: CARD_MIN_HEIGHT, padding: '14px 16px', color: 'inherit', textDecoration: 'none',
+} as const;
