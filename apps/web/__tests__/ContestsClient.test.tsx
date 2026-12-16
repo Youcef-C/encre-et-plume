@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => nav }));
+vi.mock('next/navigation', () => ({ useRouter: () => nav, usePathname: () => '/admin/concours', useSearchParams: () => new URLSearchParams() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => <a href={href} {...rest}>{children}</a>,
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   getMyContests: vi.fn(), createContest: vi.fn(), getMyContest: vi.fn(), getOrganizerContestEntries: vi.fn(), publishContest: vi.fn(), rankContestEntries: vi.fn(),
-  getAdminArticles: vi.fn(), searchPeople: vi.fn(), addContestReviewer: vi.fn(), createAdminContest: vi.fn(), getAdminContests: vi.fn(),
+  getAdminArticles: vi.fn(), searchPeople: vi.fn(), addContestReviewer: vi.fn(), createAdminContest: vi.fn(), getAdminContests: vi.fn(), adminList: vi.fn(), adminExportUrl: vi.fn(() => '/export'),
 }));
 
 import * as api from '../lib/api';
@@ -149,7 +149,7 @@ describe('ContestsClient (PE-6)', () => {
 
   it('PE-6: a platform contest carries the Encre & Plume banner, no house option', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.adminList).mockResolvedValue({ items: [], total: 0, page: 1, size: 25 });
     render(<ContestsClient staff />);
     await user.click(await screen.findByRole('button', { name: '＋ Nouveau concours' }));
     expect(screen.queryByRole('checkbox', { name: /bannière de ma maison/ })).toBeNull();

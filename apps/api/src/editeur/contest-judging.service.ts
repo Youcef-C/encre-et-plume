@@ -1,9 +1,10 @@
 import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import {
-  CONTEST_PAGE_SIZE,
   type AdminContestCounts,
   type AdminContestDto,
-  type AdminContestsResponse,
+  type AdminListResponse,
+  type OrganizerContestState,
   type ContestBrief,
   type ContestReviewersResponse,
   type ContestStatusAction,
@@ -12,10 +13,32 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { ContestOrganizerService, toDto, type ContestActor } from './contest-organizer.service';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 
 const REVIEWERS_MAX = 100;
 /** AD-9: an editor's contest waiting for the staff's approval. */
 const PENDING = { publishedAt: null, submittedAt: { not: null } };
+export const CONTEST_STATES = ['draft', 'pending', 'live', 'closed', 'results'] as const satisfies readonly OrganizerContestState[];
+export const CONTEST_STATE_LABEL: Record<OrganizerContestState, string> = { draft: 'Brouillon', pending: 'En attente', live: 'En cours', closed: 'Terminé', results: 'Résultats publiés' };
+export const CONTESTS_LIST_SPEC = {
+  sorts: ['title', 'owner', 'deadline', 'entries', 'createdAt'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['state', 'owner', 'deadlineFrom', 'deadlineTo', 'createdFrom', 'createdTo'],
+} as const satisfies AdminListSpec<string, string>;
+export type ContestsListQuery = AdminListQuery<(typeof CONTESTS_LIST_SPEC.sorts)[number], (typeof CONTESTS_LIST_SPEC.filters)[number]>;
+
+/** The derived state as columns (mirrors `stateOf`: draft, pending, results, then live = open, closed = not open). */
+function stateWhere(s: (typeof CONTEST_STATES)[number]): Prisma.ContestWhereInput {
+  const now = new Date();
+  const published = { publishedAt: { not: null }, resultsPublishedAt: null };
+  const open = { active: true, OR: [{ endsAt: null }, { endsAt: { gt: now } }] };
+  if (s === 'draft') return { publishedAt: null, submittedAt: null };
+  if (s === 'pending') return PENDING;
+  if (s === 'results') return { publishedAt: { not: null }, resultsPublishedAt: { not: null } };
+  return s === 'live' ? { ...published, ...open } : { ...published, NOT: open };
+}
+
 /** `judge` any juror; `operate` the owning editor or staff; `manage` appoint jurors (owner, admin, maintainer on platform contests); `staff` staff only. */
 export type JudgingMode = 'judge' | 'operate' | 'manage' | 'staff';
 const isStaff = (role: string) => role === 'admin' || role === 'maintainer';
@@ -58,17 +81,49 @@ export class ContestJudgingService {
 
   // ── staff console ──
 
-  async adminList(cursor?: string, status?: string): Promise<AdminContestsResponse> {
-    const rows = await this.prisma.contest.findMany({
-      ...(status === 'pending' ? { where: PENDING } : {}),
-      orderBy: { id: 'desc' }, take: CONTEST_PAGE_SIZE + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      include: { organizer: { select: { displayName: true } } },
-    });
-    const page = rows.slice(0, CONTEST_PAGE_SIZE);
+  private adminWhere(q: ContestsListQuery): Prisma.ContestWhereInput {
+    const state = oneOf(q.filters.state, CONTEST_STATES, 'state');
+    const owner = oneOf(q.filters.owner, ['platform', 'editor'] as const, 'owner');
+    const deadline = dateRange(q.filters, 'deadline');
+    const created = dateRange(q.filters, 'created');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    const and: Prisma.ContestWhereInput[] = [
+      ...(state ? [{ OR: state.map(stateWhere) }] : []),
+      ...(owner && owner.length === 1 ? [{ organizerId: owner[0] === 'platform' ? null : { not: null } }] : []),
+      ...(deadline ? [{ endsAt: deadline }] : []),
+      ...(created ? [{ createdAt: created }] : []),
+      ...(q.ids ? [{ id: { in: q.ids } }] : []),
+      ...(q.q ? [{ OR: [{ title: contains(q.q) }, { theme: contains(q.q) }, { organizer: { displayName: contains(q.q) } }] }] : []),
+    ];
+    return and.length ? { AND: and } : {};
+  }
+
+  private adminOrder(q: ContestsListQuery): Prisma.ContestOrderByWithRelationInput[] {
+    const by: Prisma.ContestOrderByWithRelationInput =
+      q.sort === 'owner' ? { organizer: { displayName: q.dir } } : q.sort === 'deadline' ? { endsAt: q.dir } : q.sort === 'entries' ? { entries: { _count: q.dir } } : { [q.sort]: q.dir };
+    return [by, { id: 'desc' }];
+  }
+
+  async adminList(q: ContestsListQuery): Promise<AdminListResponse<AdminContestDto>> {
+    const where = this.adminWhere(q);
+    const [rows, total] = await Promise.all([
+      this.prisma.contest.findMany({ where, orderBy: this.adminOrder(q), ...pageArgs(q), include: { organizer: { select: { displayName: true } } } }),
+      this.prisma.contest.count({ where }),
+    ]);
     const counts = new Map(
-      (await this.prisma.contestEntry.groupBy({ by: ['contestId'], where: { contestId: { in: page.map((c) => c.id) } }, _count: { _all: true } })).map((r) => [r.contestId, r._count._all]),
+      (await this.prisma.contestEntry.groupBy({ by: ['contestId'], where: { contestId: { in: rows.map((c) => c.id) } }, _count: { _all: true } })).map((r) => [r.contestId, r._count._all]),
     );
-    return { items: page.map((c) => ({ ...toDto(c, counts.get(c.id) ?? 0), owner: c.organizer?.displayName ?? null })), nextCursor: rows.length > CONTEST_PAGE_SIZE ? page[page.length - 1].id : null };
+    return { items: rows.map((c) => ({ ...toDto(c, counts.get(c.id) ?? 0), owner: c.organizer?.displayName ?? null })), page: q.page, size: q.size, total };
+  }
+
+  adminCount(q: ContestsListQuery): Promise<number> {
+    return this.prisma.contest.count({ where: this.adminWhere(q) });
+  }
+
+  /** CSV rows (a CSV stays a flat, readable record: no brief text, only what the table shows). */
+  async adminExportRows(q: ContestsListQuery, skip: number, take: number): Promise<(string | number | Date | null)[][]> {
+    const rows = await this.prisma.contest.findMany({ where: this.adminWhere(q), orderBy: this.adminOrder(q), skip, take, include: { organizer: { select: { displayName: true } }, _count: { select: { entries: true } } } });
+    return rows.map((c) => [c.title, c.organizer?.displayName ?? 'Plateforme', CONTEST_STATE_LABEL[toDto(c, 0).state], c.endsAt, c._count.entries, c.createdAt, c.publishedAt]);
   }
 
   /** The approval queue's size, for the console's « Concours » badge. */

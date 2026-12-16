@@ -2028,7 +2028,6 @@ import type {
   OrganizerEntriesResponse,
   RankingRequest,
   AdminContestDto,
-  AdminContestsResponse,
   ContestRankingResponse,
   ContestReviewersResponse,
   ContestStatusAction,
@@ -2053,10 +2052,9 @@ export const rankContestEntries = (id: string, b: RankingRequest) =>
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
 
 // AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
-export const getAdminContests = (cursor?: string, status?: 'pending') => {
-  const p = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(status ? { status } : {}) }).toString();
-  return request<AdminContestsResponse>(`/admin/contests${p ? `?${p}` : ''}`);
-};
+/** The pickers' « Voir plus » feed over the paged list: the cursor is the next page number. */
+const asFeed = <T>(r: AdminListResponse<T>) => ({ items: r.items, nextCursor: r.page * r.size < r.total ? String(r.page + 1) : null });
+export const getAdminContests = (cursor?: string) => adminList<AdminContestDto>('/admin/contests', { page: Number(cursor ?? 1), size: 100, filters: {} }).then(asFeed);
 /** AD-9: the approval queue's size (the console's « Concours » badge). */
 export const getAdminContestCounts = () => request<import('@encre-et-plume/shared').AdminContestCounts>('/admin/contests/counts');
 export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
@@ -2085,14 +2083,11 @@ export const removeContestReviewer = (id: string, accountId: string) => request<
 export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/contests/${id}/judging`);
 
 // AD-8: article authoring (staff and verified editors).
-import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
+import type { AdminArticle, AdminArticleItem, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
 
-export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string; mine?: 'true' } = {}): Promise<AdminArticlesResponse> => {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
-  const qs = params.toString();
-  return request<AdminArticlesResponse>(`/admin/articles${qs ? `?${qs}` : ''}`);
-};
+/** « Lier un article existant »: the caller's own articles, as a « Voir plus » feed over the paged list. */
+export const getAdminArticles = (q: { mine?: 'true'; cursor?: string } = {}) =>
+  adminList<AdminArticleItem>('/admin/articles', { page: Number(q.cursor ?? 1), size: 100, filters: q.mine ? { mine: ['true'] } : {} }).then(asFeed);
 export const getAdminArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`);
 export const previewArticle = (body: string): Promise<ArticlePreview> => request<ArticlePreview>('/admin/articles/preview', { method: 'POST', body: JSON.stringify({ body }) });
 export const createArticle = (b: ArticleWriteRequest): Promise<AdminArticle> => request<AdminArticle>('/admin/articles', { method: 'POST', body: JSON.stringify(b) });

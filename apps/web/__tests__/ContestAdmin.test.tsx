@@ -3,13 +3,13 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/admin/concours', useSearchParams: () => new URLSearchParams() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => <a href={href} {...rest}>{children}</a>,
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
-  getAdminContests: vi.fn(), getAdminContest: vi.fn(), getAdminContestCounts: vi.fn(), setAdminContestStatus: vi.fn(), getJudgingContest: vi.fn(), getJudgingEntries: vi.fn(), decideJudgingEntry: vi.fn(),
+  adminList: vi.fn(), adminExportUrl: vi.fn(() => '/export'), getAdminContests: vi.fn(), getAdminContest: vi.fn(), getAdminContestCounts: vi.fn(), setAdminContestStatus: vi.fn(), getJudgingContest: vi.fn(), getJudgingEntries: vi.fn(), decideJudgingEntry: vi.fn(),
   getContestRanking: vi.fn(), setContestVoting: vi.fn(), getJudgingSubmissionOptions: vi.fn(), addJudgingEntry: vi.fn(), getContestReviewers: vi.fn(), addContestReviewer: vi.fn(), removeContestReviewer: vi.fn(), searchPeople: vi.fn(), rankJudgingEntries: vi.fn(),
 }));
 
@@ -41,23 +41,22 @@ describe('AD-9 admin console', () => {
     expect(ADMIN_SECTIONS.find((s) => s.href === '/admin/concours')?.roles).toEqual(['admin', 'maintainer']);
   });
 
-  it('lists every contest with its owner, « Plateforme » for the platform own', async () => {
-    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [contest(), contest({ id: 'c2', title: 'Prix Tsubaki', owner: 'Tsubaki' })], nextCursor: null });
+  it('lists every contest with its owner in a sortable, exportable table', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest(), contest({ id: 'c2', title: 'Prix Tsubaki', owner: 'Tsubaki' })], total: 2, page: 1, size: 25 });
     render(<ContestsClient staff />);
     expect(await screen.findByRole('link', { name: 'Prix de la plateforme' })).toHaveAttribute('href', '/admin/concours/c1');
+    expect(api.adminList).toHaveBeenCalledWith('/admin/contests', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
+    for (const h of ['Titre', 'Organisateur', 'État', 'Date limite', 'Participations']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
     expect(screen.getByText('Plateforme')).toBeInTheDocument();
     expect(screen.getByText('Tsubaki')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '＋ Nouveau concours' })).toBeInTheDocument();
   });
 
-  it('AD-9: the « En attente » filter lists the contests waiting for approval', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [contest({ state: 'pending', publishedAt: null, owner: 'Tsubaki' })], nextCursor: null });
+  it('AD-9: a pending contest shows its « En attente » state (the state filter replaces the old toggle)', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest({ state: 'pending', publishedAt: null, owner: 'Tsubaki' })], total: 1, page: 1, size: 25 });
     render(<ContestsClient staff />);
-    expect(await screen.findByText('En attente', { selector: 'span' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'En attente' }));
-    await waitFor(() => expect(api.getAdminContests).toHaveBeenLastCalledWith(undefined, 'pending'));
-    expect(screen.getByRole('button', { name: 'En attente' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByText('En attente', { selector: 'b' })).toBeInTheDocument();
   });
 
   it('AD-9: a pending editor contest is approved, or refused with a reason', async () => {

@@ -41,11 +41,6 @@ export interface AdminArticle extends AdminArticleItem {
   events: AdminArticleEvent[];
 }
 
-export interface AdminArticlesResponse {
-  items: AdminArticleItem[];
-  nextCursor: string | null;
-}
-
 export interface ArticleWriteRequest {
   title: string;
   category: NewsCategory;
