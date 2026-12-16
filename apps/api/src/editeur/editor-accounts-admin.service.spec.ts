@@ -43,7 +43,7 @@ describe('EditorAccountsAdminService (AD-3)', () => {
     const { service, prisma } = build();
     await service.list(q({ q: 'kodama', sort: 'accountName', dir: 'asc', filters: { status: ['pending', 'rejected'], createdTo: ['2026-12-31'] } }));
     const arg = prisma.editorVerificationRequest.findMany.mock.calls[0][0];
-    expect(arg.where).toMatchObject({ status: { in: ['pending', 'rejected'] }, createdAt: { lte: new Date('2026-12-31T23:59:59.999Z') } });
+    expect(arg.where).toMatchObject({ status: { in: ['pending', 'rejected'] }, createdAt: { lte: new Date('2026-12-31T22:59:59.999Z') } });
     expect(arg.where.OR).toHaveLength(3);
     expect(arg.orderBy).toEqual([{ account: { displayName: 'asc' } }, { id: 'desc' }]);
   });

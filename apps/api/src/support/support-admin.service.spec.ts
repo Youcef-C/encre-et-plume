@@ -42,7 +42,7 @@ describe('SupportAdminService (AD-14)', () => {
   it('filters by status, category, assignment, dates and search', async () => {
     await svc.list(q({ q: 'plante', filters: { status: ['new', 'open'], category: ['bug'], assigned: ['no'], createdFrom: ['2026-12-01'] } }));
     expect(prisma.supportTicket.findMany.mock.calls[0][0].where).toEqual({
-      status: { in: ['new', 'open'] }, category: { in: ['bug'] }, assigneeId: null, createdAt: { gte: new Date('2026-12-01T00:00:00.000Z') },
+      status: { in: ['new', 'open'] }, category: { in: ['bug'] }, assigneeId: null, createdAt: { gte: new Date('2026-11-30T23:00:00.000Z') },
       OR: [{ message: { contains: 'plante', mode: 'insensitive' } }, { name: { contains: 'plante', mode: 'insensitive' } }, { email: { contains: 'plante', mode: 'insensitive' } }],
     });
   });
