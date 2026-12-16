@@ -71,6 +71,14 @@ describe('lift', () => {
     expect(redis.delOrThrow).toHaveBeenCalledWith('suspended:u2');
     expect(email.send).toHaveBeenCalledWith('sanction_lifted', 'a@b.fr', { displayName: 'Aya', level: 'Suspension temporaire', note: 'Erreur' });
   });
+  it('closes the pending appeal of the lifted sanction in the same transaction (single lift and bulk alike)', async () => {
+    const { svc, prisma, tx } = make('admin');
+    prisma.sanction.findUnique.mockResolvedValue({ type: 'warning', userId: 'u2' });
+    tx.sanction.findUnique.mockResolvedValue(row({ type: 'warning', endsAt: null }));
+    await svc.lift('u1', 's1', 'Erreur');
+    // `lifted` (« Sanction levée »), not `closed` (« Appel classé », kept for a sanction that ended on its own).
+    expect(tx.appeal.updateMany).toHaveBeenCalledWith({ where: { sanctionId: 's1', status: 'pending' }, data: expect.objectContaining({ status: 'lifted', decisionNote: 'Erreur', decidedById: 'u1' }) });
+  });
 });
 
 describe('fileAppeal', () => {

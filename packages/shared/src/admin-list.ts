@@ -15,4 +15,7 @@ export interface AdminBulkResult {
 }
 
 export const ADMIN_BULK_MAX = 100;
+/** The one reason a bulk sanction shares across its rows. */
+export const ADMIN_BULK_REASON_MIN = 3;
+export const ADMIN_BULK_REASON_MAX = 500;
 export const CSV_EXPORT_MAX_ROWS = 100_000;

@@ -9,6 +9,8 @@ import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ActionLogService } from '../action-log/action-log.service';
 import { RedisService } from '../redis/redis.service';
+import { AdminUsersBulkService } from './admin-users-bulk.service';
+import { EmailVerificationService } from '../auth/email-verification.service';
 
 const SUMMARY = {
   id: 'cuid-1',
@@ -41,6 +43,8 @@ describe('AccountsController', () => {
   };
 
   let bans: { ban: jest.Mock; unban: jest.Mock };
+  const bulk = { run: jest.fn().mockResolvedValue({ done: 1, failed: [] }) };
+  const verification = { resendForAccount: jest.fn().mockResolvedValue(undefined) };
 
   beforeEach(async () => {
     bans = { ban: jest.fn().mockResolvedValue(undefined), unban: jest.fn().mockResolvedValue(undefined) };
@@ -62,6 +66,8 @@ describe('AccountsController', () => {
       providers: [
         { provide: AccountsService, useValue: service },
         { provide: BansService, useValue: bans },
+        { provide: AdminUsersBulkService, useValue: bulk },
+        { provide: EmailVerificationService, useValue: verification },
         { provide: ActionLogService, useValue: actionLog },
         { provide: RedisService, useValue: { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } },
         // Guards are unit-tested separately; override so they pass here
@@ -139,6 +145,16 @@ describe('AccountsController', () => {
       service.updateRole.mockResolvedValue(SUMMARY);
       await adminUsers.changeRole({ accountId: 'admin-1' } as AuthRequest, 'cuid-1', { role: 'maintainer', reason: 'Équipe' });
       expect(service.updateRole).toHaveBeenCalledWith('cuid-1', 'maintainer', 'admin-1', 'Équipe');
+    });
+    it('AD-6: POST bulk runs as the session account, never a body field', async () => {
+      const dto = { ids: ['u2'], action: 'ban' as const, reason: 'Spam' };
+      expect(await adminUsers.bulk({ accountId: 'admin-1' } as AuthRequest, dto)).toEqual({ done: 1, failed: [] });
+      expect(bulk.run).toHaveBeenCalledWith('admin-1', dto);
+    });
+
+    it('AD-6: POST :id/verification-email resends through the verification service', async () => {
+      await adminUsers.resendVerification('u2');
+      expect(verification.resendForAccount).toHaveBeenCalledWith('u2');
     });
   });
 

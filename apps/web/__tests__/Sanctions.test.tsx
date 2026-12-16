@@ -14,9 +14,8 @@ const api = vi.hoisted(() => ({
   adminList: vi.fn(),
   adminExportUrl: vi.fn((path: string) => `http://api.test${path}/export?`),
   changeUserRole: vi.fn(),
-  banUser: vi.fn(),
-  unbanUser: vi.fn(),
-  sanctionUser: vi.fn(),
+  bulkUsers: vi.fn(),
+  resendUserVerificationEmail: vi.fn(),
   getUserSanctions: vi.fn(),
   liftSanction: vi.fn(),
   getAdminAppeals: vi.fn(),
@@ -246,35 +245,32 @@ describe('staff: users console (AD-13)', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Impossible de charger la suite.');
   });
 
-  it('the sanction dialog issues a suspension with its duration through the sanctions endpoint', async () => {
+  it('the row « Suspendre » issues a suspension with its duration through the AD-6 dialog', async () => {
     const user = userEvent.setup();
-    api.adminList.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null }] });
-    api.sanctionUser.mockResolvedValue(undefined);
+    api.adminList.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null, sanctionTypes: [] }] });
+    api.bulkUsers.mockResolvedValue({ done: 1, failed: [] });
     as(<UsersAdmin />, 'admin');
     await user.click(await screen.findByRole('button', { name: 'Actions' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Sanctionner Hugo Meyer' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sanctionner ce compte' });
-    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
-    await user.click(await screen.findByRole('option', { name: 'Suspension temporaire' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Suspendre Hugo Meyer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Suspendre' });
     await user.click(within(dialog).getByRole('combobox', { name: 'Durée de la suspension' }));
-    await user.click(await screen.findByRole('option', { name: '30 j' }));
+    await user.click(await screen.findByRole('option', { name: '30 jours' }));
     await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Spam');
     await user.click(within(dialog).getByRole('button', { name: 'Suspendre' }));
-    await waitFor(() => expect(api.sanctionUser).toHaveBeenCalledWith('u9', { reason: 'Spam', sourceContext: 'profil', sourceId: 'u9', level: 'suspension', durationHours: 720 }));
-    expect(await screen.findByText('Le compte de Hugo Meyer est suspendu pour 30 j.')).toBeInTheDocument();
+    await waitFor(() => expect(api.bulkUsers).toHaveBeenCalledWith({ ids: ['u9'], action: 'suspend', reason: 'Spam', durationHours: 720 }));
+    expect(await screen.findByText('1 compte traité')).toBeInTheDocument();
   });
 
-  it('a warning goes through the sanctions endpoint without a duration (default level)', async () => {
+  it('the row « Avertir » sends a warning without a duration', async () => {
     const user = userEvent.setup();
-    api.adminList.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null }] });
-    api.sanctionUser.mockResolvedValue(undefined);
+    api.adminList.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null, sanctionTypes: [] }] });
+    api.bulkUsers.mockResolvedValue({ done: 1, failed: [] });
     as(<UsersAdmin />, 'admin');
     await user.click(await screen.findByRole('button', { name: 'Actions' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Sanctionner Hugo Meyer' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sanctionner ce compte' });
+    await user.click(screen.getByRole('menuitem', { name: 'Avertir Hugo Meyer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Avertir' });
     await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Ton');
     await user.click(within(dialog).getByRole('button', { name: 'Avertir' }));
-    await waitFor(() => expect(api.sanctionUser).toHaveBeenCalledWith('u9', expect.objectContaining({ level: 'warning', durationHours: undefined })));
-    expect(api.banUser).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.bulkUsers).toHaveBeenCalledWith({ ids: ['u9'], action: 'warn', reason: 'Ton' }));
   });
 });

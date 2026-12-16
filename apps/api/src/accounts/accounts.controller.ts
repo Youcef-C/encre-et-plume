@@ -1,12 +1,15 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import { ADMIN_USER_STATUS_LABEL, type AccountSearchResponse, type AccountSummary, type AdminUsersResponse, type BirthdateResponse, type UserRole } from '@encre-et-plume/shared';
+import { ADMIN_USER_STATUS_LABEL, type AccountSearchResponse, type AccountSummary, type AdminBulkResult, type AdminUsersResponse, type BirthdateResponse, type UserRole } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { AccountsService, USERS_LIST_SPEC } from './accounts.service';
 import { BansService } from './bans.service';
 import { BanDto, UnbanDto } from './dto/ban.dto';
+import { BulkUsersDto } from './dto/bulk-users.dto';
+import { AdminUsersBulkService } from './admin-users-bulk.service';
+import { EmailVerificationService } from '../auth/email-verification.service';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 import { SetAvatarDto } from './dto/set-avatar.dto';
@@ -98,6 +101,8 @@ export class AdminUsersController {
     private readonly bans: BansService,
     private readonly redis: RedisService,
     private readonly actionLog: ActionLogService,
+    private readonly bulkUsers: AdminUsersBulkService,
+    private readonly verification: EmailVerificationService,
   ) {}
 
   @Get()
@@ -122,6 +127,19 @@ export class AdminUsersController {
           new Date(u.createdAt), u.worksPublished, u.reportsOpen, `/${u.slug}`,
         ]),
     });
+  }
+
+  // AD-6: at most 100 accounts, one shared reason; admins and the actor are skipped and reported.
+  @Post('bulk')
+  @HttpCode(200)
+  bulk(@Req() req: AuthRequest, @Body() dto: BulkUsersDto): Promise<AdminBulkResult> {
+    return this.bulkUsers.run(req.accountId, dto);
+  }
+
+  @Post(':id/verification-email')
+  @HttpCode(204)
+  resendVerification(@Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.verification.resendForAccount(id);
   }
 
   @Patch(':id/role')

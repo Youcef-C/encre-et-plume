@@ -34,6 +34,21 @@ export const ADMIN_USER_STATUS_LABEL: Record<AdminUserStatus, string> = { active
 
 export type AdminUsersResponse = AdminListResponse<AdminUserRow>;
 
+/** POST /admin/users/bulk (AD-6). `reason` is required unless action=role; `role` never grants admin. */
+export const BULK_USER_ACTIONS = ['role', 'warn', 'suspend', 'ban', 'lift'] as const;
+export type BulkUserAction = (typeof BULK_USER_ACTIONS)[number];
+export const BULK_USER_ROLES = ['utilisateur', 'editor', 'maintainer'] as const satisfies readonly UserRole[];
+export interface BulkUsersRequest {
+  ids: string[];
+  action: BulkUserAction;
+  role?: (typeof BULK_USER_ROLES)[number];
+  reason?: string;
+  /** Required for suspend: one of SUSPENSION_DURATIONS. */
+  durationHours?: number;
+  /** Required for lift. */
+  liftType?: 'warning' | 'suspension' | 'ban';
+}
+
 export interface ChangeRoleRequest {
   role: UserRole;
   reason?: string;

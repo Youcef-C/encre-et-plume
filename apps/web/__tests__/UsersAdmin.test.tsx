@@ -8,7 +8,7 @@ import UsersAdmin from '../components/admin/UsersAdmin';
 import AdminNav from '../components/admin/AdminNav';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ adminList: vi.fn(), adminExportUrl: (path: string) => `http://api.test${path}/export?`, changeUserRole: vi.fn(), banUser: vi.fn(), unbanUser: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminExportUrl: (path: string) => `http://api.test${path}/export?`, changeUserRole: vi.fn(), bulkUsers: vi.fn(), getUserSanctions: vi.fn(), liftSanction: vi.fn(), resendUserVerificationEmail: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -34,8 +34,8 @@ beforeEach(() => {
   sp = new URLSearchParams();
   api.adminList.mockReset().mockResolvedValue(PAGE);
   api.changeUserRole.mockReset();
-  api.banUser.mockReset().mockResolvedValue(undefined);
-  api.unbanUser.mockReset().mockResolvedValue(undefined);
+  api.bulkUsers.mockReset().mockResolvedValue({ done: 1, failed: [] });
+  api.liftSanction.mockReset().mockResolvedValue(undefined);
   api.getAdminReportCounts.mockReset().mockResolvedValue({ a_traiter: 3, en_cours: 0, resolu: 0 });
   api.getAdminEditorAccountCounts.mockReset().mockResolvedValue({ pending: 2 });
   api.getAdminContestCounts.mockReset().mockResolvedValue({ pending: 1 });
@@ -215,54 +215,48 @@ describe('UsersAdmin (AD-6 ban)', () => {
     expect(screen.getAllByText('Actif')).toHaveLength(2);
   });
 
-  it('requires a reason, then bans with the profile context', async () => {
+  it('requires a reason, then bans one person through the AD-6 dialog', async () => {
     const user = userEvent.setup();
     renderAs();
     await screen.findByText('Yuki Moreau');
     await menu(user);
-    await user.click(screen.getByRole('menuitem', { name: 'Sanctionner Yuki Moreau' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sanctionner ce compte' });
-    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
-    await user.click(await screen.findByRole('option', { name: 'Bannissement définitif' }));
-    expect(within(dialog).getByText('Contexte : profil')).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Bannir Yuki Moreau' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bannir' });
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Indiquez le motif');
-    expect(api.banUser).not.toHaveBeenCalled();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Indiquez un motif');
+    expect(api.bulkUsers).not.toHaveBeenCalled();
     await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Harcèlement répété');
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
-    await waitFor(() => expect(api.banUser).toHaveBeenCalledWith('u1', { reason: 'Harcèlement répété', sourceContext: 'profil', sourceId: 'u1', confirmAdmin: undefined }));
-    expect(await screen.findByText('Le compte de Yuki Moreau est banni.')).toBeInTheDocument();
+    await waitFor(() => expect(api.bulkUsers).toHaveBeenCalledWith({ ids: ['u1'], action: 'ban', reason: 'Harcèlement répété' }));
+    expect(await screen.findByText('1 compte traité')).toBeInTheDocument();
   });
 
-  it('banning an admin needs the explicit confirmation; one cannot ban oneself', async () => {
+  it('the table never sanctions oneself nor an admin account (an admin ban stays on the profile bar)', async () => {
     const user = userEvent.setup();
     renderAs('u1');
     await screen.findByText('Sam Roche');
     await menu(user, 0);
-    expect(screen.queryByRole('menuitem', { name: 'Sanctionner Yuki Moreau' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Bannir Yuki Moreau' })).not.toBeInTheDocument();
     await user.keyboard('{Escape}');
     await menu(user, 1);
-    await user.click(screen.getByRole('menuitem', { name: 'Sanctionner Sam Roche' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
-    await user.click(await screen.findByRole('option', { name: 'Bannissement définitif' }));
-    await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Abus');
-    expect(within(dialog).getByRole('button', { name: 'Bannir' })).toBeDisabled();
-    await user.click(within(dialog).getByLabelText('Je confirme vouloir bannir un compte admin'));
-    await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
-    await waitFor(() => expect(api.banUser).toHaveBeenCalledWith('u2', expect.objectContaining({ confirmAdmin: true })));
+    expect(screen.queryByRole('menuitem', { name: 'Bannir Sam Roche' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Avertir Sam Roche' })).not.toBeInTheDocument();
   });
 
-  it('flags a banned account with its reason and offers Débannir after a confirmation', async () => {
-    api.adminList.mockResolvedValue({ ...PAGE, items: [{ ...PAGE.items[0], status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z' }] });
+  it('flags a banned account with its reason and offers « Lever la sanction », which warns about the restored content', async () => {
+    api.adminList.mockResolvedValue({ ...PAGE, items: [{ ...PAGE.items[0], status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z', sanctionTypes: ['ban'] }] });
+    api.getUserSanctions.mockResolvedValue({ nextCursor: null, items: [{ id: 's-ban', level: 'ban', reason: 'Harcèlement', startsAt: '2026-12-01T00:00:00.000Z', endsAt: null, active: true, liftedAt: null, liftReason: null, acknowledgedAt: null, appeal: null, actorName: 'Admin', liftedByName: null }] });
     const user = userEvent.setup();
     renderAs();
     expect(await screen.findByText('Harcèlement')).toBeInTheDocument();
     expect(screen.getByText('Banni')).toBeInTheDocument();
     await menu(user);
-    expect(screen.queryByRole('menuitem', { name: 'Sanctionner Yuki Moreau' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('menuitem', { name: 'Débannir Yuki Moreau' }));
-    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Débannir' }));
-    await waitFor(() => expect(api.unbanUser).toHaveBeenCalledWith('u1'));
+    expect(screen.queryByRole('menuitem', { name: 'Bannir Yuki Moreau' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Lever la sanction de Yuki Moreau' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Lever la sanction' });
+    expect(await within(dialog).findByText('Lever un bannissement rétablit les contenus masqués et débloque l’adresse e-mail.')).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Motif de la levée'), 'Erreur');
+    await user.click(within(dialog).getByRole('button', { name: 'Lever' }));
+    await waitFor(() => expect(api.liftSanction).toHaveBeenCalledWith('s-ban', 'Erreur'));
   });
 });

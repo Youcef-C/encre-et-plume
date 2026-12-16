@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
@@ -58,6 +58,14 @@ export class EmailVerificationService {
       this.prisma.account.findUnique({ where, select: { id: true, email: true, displayName: true, emailVerifiedAt: true } }),
     );
     if (!account || account.emailVerifiedAt !== null) return; // ponytail: non-enumeration — silently return
+    await this.issueToken(account);
+  }
+
+  /** AD-6: « Renvoyer l'e-mail de vérification » (admin console). Unlike the public resend, it says why nothing was sent. */
+  async resendForAccount(accountId: string): Promise<void> {
+    const account = await this.prisma.account.findUnique({ where: { id: accountId }, select: { id: true, email: true, displayName: true, emailVerifiedAt: true, deletedAt: true } });
+    if (!account || account.deletedAt) throw new NotFoundException('Compte introuvable.');
+    if (account.emailVerifiedAt) throw new ConflictException('Cette adresse est déjà vérifiée.');
     await this.issueToken(account);
   }
 

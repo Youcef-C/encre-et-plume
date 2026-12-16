@@ -3,20 +3,23 @@
 // AD-1: "Utilisateurs" section of the admin console, on the shared AdminTable (server-side search, sort,
 // filters, pagination, CSV export). A role change always goes through a confirmation dialog; the API is the
 // authority (last-admin guard, admin-only) and a failed change leaves the previous role.
+// AD-6: bulk role and sanction actions on a selection; the row sanctions reuse the same dialogs for one person.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminUserRow, type UserRole } from '@encre-et-plume/shared';
-import { changeUserRole, unbanUser } from '../../lib/api';
+import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminBulkResult, type AdminUserRow, type UserRole } from '@encre-et-plume/shared';
+import { changeUserRole, resendUserVerificationEmail } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { ROLE_LABELS } from '../../lib/role';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
-import ConfirmDialog from '../projet/ConfirmDialog';
 import { MenuItem } from '../OverflowMenu';
 import { CheckIcon } from '../icons';
-import { useBan } from '../moderation/BanDialog';
 import SanctionHistoryDialog from './SanctionHistoryDialog';
-import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
+import AdminTable, { type AdminBulkAction, type AdminColumn, type AdminFilter } from './table/AdminTable';
+import { bulkSummary } from './users/BulkDialog';
+import RoleDialog from './users/RoleDialog';
+import SanctionDialog, { type SanctionAction } from './users/SanctionDialog';
+import LiftDialog from './users/LiftDialog';
 import { fmtDateTime } from '../../lib/sanctions';
 import Toast from '../Toast';
 
@@ -94,13 +97,15 @@ const MenuLink = ({ href, children, label, onClick }: { href: string; children: 
   </Link>
 );
 
+type DialogKind = 'role' | 'lift' | SanctionAction;
+
 export default function UsersAdmin() {
-  const [unbanning, setUnbanning] = useState<AdminUserRow | null>(null);
   const [history, setHistory] = useState<AdminUserRow | null>(null);
+  const [dialog, setDialog] = useState<{ kind: DialogKind; users: AdminUserRow[] } | null>(null);
   const me = useSession().account?.id;
   const [refreshKey, setRefreshKey] = useState(0);
+  // A new key reloads the table and clears its selection (what the bulk `done` does).
   const refresh = () => setRefreshKey((k) => k + 1);
-  const ban = useBan('profil', refresh);
   const [changing, setChanging] = useState<AdminUserRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -129,19 +134,31 @@ export default function UsersAdmin() {
     }
   };
 
-  const unban = async () => {
-    if (!unbanning || saving) return;
-    setSaving(true);
+  const resend = async (u: AdminUserRow) => {
     try {
-      await unbanUser(unbanning.id);
-      say(`Le compte de ${unbanning.displayName} n'est plus banni.`);
-      refresh();
+      await resendUserVerificationEmail(u.id);
+      say('E-mail de vérification envoyé.');
     } catch (err) {
-      say((err as { message?: string }).message ?? 'Le débannissement a échoué.');
-    } finally {
-      setSaving(false);
-      setUnbanning(null);
+      say((err as { message?: string }).message ?? 'L’envoi a échoué.');
     }
+  };
+
+  const open = (kind: DialogKind) => (users: AdminUserRow[]) => setDialog({ kind, users });
+  const finished = (r: AdminBulkResult) => {
+    setDialog(null);
+    say(bulkSummary(r));
+    refresh();
+  };
+  const bulkActions: AdminBulkAction<AdminUserRow>[] = [
+    { label: 'Changer le rôle', intent: 'secondary', onRun: open('role') },
+    { label: 'Avertir', intent: 'secondary', onRun: open('warn') },
+    { label: 'Suspendre', intent: 'secondary', onRun: open('suspend') },
+    { label: 'Bannir', intent: 'danger', onRun: open('ban') },
+    { label: 'Lever les sanctions', intent: 'secondary', onRun: open('lift') },
+  ];
+  const item = (kind: DialogKind, u: AdminUserRow, close: () => void) => () => {
+    close();
+    open(kind)([u]);
   };
 
   return (
@@ -161,17 +178,27 @@ export default function UsersAdmin() {
         empty="Aucun compte ne correspond."
         canExport
         refreshKey={refreshKey}
+        bulkActions={bulkActions}
         rowActions={(u, close) => (
           <>
             <MenuLink href={`/admin/utilisateurs/${u.id}`} label={`Voir la fiche de ${u.displayName}`} onClick={close}>Voir la fiche</MenuLink>
             <MenuLink href={`/${u.slug}`} label={`Voir le profil public de ${u.displayName}`} onClick={close}>Voir le profil public</MenuLink>
             <MenuItem ariaLabel={`Changer le rôle de ${u.displayName}`} onClick={() => { close(); setChanging(u); }}>Changer le rôle</MenuItem>
+            {/* Never oneself nor an admin account (the API skips them too); a banned account has nothing left to sanction. */}
+            {u.id !== me && u.role !== 'admin' && u.status !== 'banned' && (
+              <>
+                <MenuItem ariaLabel={`Avertir ${u.displayName}`} onClick={item('warn', u, close)}>Avertir</MenuItem>
+                <MenuItem ariaLabel={`Suspendre ${u.displayName}`} onClick={item('suspend', u, close)}>Suspendre</MenuItem>
+                <MenuItem accent ariaLabel={`Bannir ${u.displayName}`} onClick={item('ban', u, close)}>Bannir</MenuItem>
+              </>
+            )}
+            {u.id !== me && u.sanctionTypes.length > 0 && (
+              <MenuItem ariaLabel={`Lever la sanction de ${u.displayName}`} onClick={item('lift', u, close)}>Lever la sanction</MenuItem>
+            )}
+            {!u.emailVerified && (
+              <MenuItem ariaLabel={`Renvoyer l’e-mail de vérification à ${u.displayName}`} onClick={() => { close(); void resend(u); }}>Renvoyer l’e-mail de vérification</MenuItem>
+            )}
             <MenuItem ariaLabel={`Historique des sanctions de ${u.displayName}`} onClick={() => { close(); setHistory(u); }}>Historique des sanctions</MenuItem>
-            {u.status === 'banned' ? (
-              <MenuItem ariaLabel={`Débannir ${u.displayName}`} onClick={() => { close(); setUnbanning(u); }}>Débannir</MenuItem>
-            ) : u.id !== me ? (
-              <MenuItem accent ariaLabel={`Sanctionner ${u.displayName}`} onClick={() => { close(); ban.open([{ id: u.id, name: u.displayName, isAdmin: u.role === 'admin' }], u.id); }}>Sanctionner</MenuItem>
-            ) : null}
             <MenuLink href={`/admin/journal/${u.id}`} label={`Journal d'activité de ${u.displayName}`} onClick={close}>Journal</MenuLink>
             <MenuLink href={`/admin/messages/personne/${u.id}`} label={`Conversations de ${u.displayName}`} onClick={close}>Messages</MenuLink>
             <MenuLink href={`/admin/finances/utilisateurs/${u.id}`} label={`Finances de ${u.displayName}`} onClick={close}>Finances</MenuLink>
@@ -181,17 +208,11 @@ export default function UsersAdmin() {
 
       {changing && <RoleConfirmDialog key={changing.id} user={changing} saving={saving} onCancel={() => setChanging(null)} onConfirm={(r) => void confirm(r)} />}
 
-      {ban.element}
       {history && <SanctionHistoryDialog user={history} onClose={() => setHistory(null)} onChanged={refresh} />}
-      {unbanning && (
-        <ConfirmDialog
-          title="Débannir ce compte ?"
-          message={`${unbanning.displayName} retrouve l'accès à son compte, ses contenus masqués par le bannissement sont rétablis et la personne est prévenue par e-mail.`}
-          confirmLabel={saving ? 'Débannissement en cours' : 'Débannir'}
-          confirmIntent="success"
-          onCancel={() => !saving && setUnbanning(null)}
-          onConfirm={() => void unban()}
-        />
+      {dialog?.kind === 'role' && <RoleDialog users={dialog.users} onClose={() => setDialog(null)} onDone={finished} />}
+      {dialog?.kind === 'lift' && <LiftDialog users={dialog.users} onClose={() => setDialog(null)} onDone={finished} />}
+      {(dialog?.kind === 'warn' || dialog?.kind === 'suspend' || dialog?.kind === 'ban') && (
+        <SanctionDialog action={dialog.kind} users={dialog.users} onClose={() => setDialog(null)} onDone={finished} />
       )}
 
       <Toast message={toast} />

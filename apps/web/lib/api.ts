@@ -215,6 +215,16 @@ export const banUser = (userId: string, body: BanRequest): Promise<void> =>
 export const unbanUser = (userId: string, body: UnbanRequest = {}): Promise<void> =>
   request<void>(`/admin/users/${encodeURIComponent(userId)}/unban`, { method: 'POST', body: JSON.stringify(body) });
 
+// AD-6: bulk role and sanction actions (at most ADMIN_BULK_MAX ids, one shared reason; admins and self are skipped and reported).
+import type { AdminBulkResult, BulkUsersRequest } from '@encre-et-plume/shared';
+
+export const bulkUsers = (body: BulkUsersRequest): Promise<AdminBulkResult> =>
+  request<AdminBulkResult>('/admin/users/bulk', { method: 'POST', body: JSON.stringify(body) });
+
+/** 204; 409 « Cette adresse est déjà vérifiée. » */
+export const resendUserVerificationEmail = (userId: string): Promise<void> =>
+  request<void>(`/admin/users/${encodeURIComponent(userId)}/verification-email`, { method: 'POST' });
+
 // ─── Sanctions and appeals (AD-13) ───────────────────────────────────────────
 import type {
   AdminAppealsResponse,
