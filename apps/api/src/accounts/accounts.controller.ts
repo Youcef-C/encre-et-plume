@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import { ADMIN_USER_STATUS_LABEL, type AccountSearchResponse, type AccountSummary, type AdminBulkResult, type AdminUsersResponse, type BirthdateResponse, type UserRole } from '@encre-et-plume/shared';
+import { ADMIN_USER_STATUS_LABEL, type AccountSearchResponse, type AccountSummary, type AdminBulkResult, type AdminUserDetail, type AdminUsersResponse, type BirthdateResponse, type UserRole } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -127,6 +127,11 @@ export class AdminUsersController {
           new Date(u.createdAt), u.worksPublished, u.reportsOpen, `/${u.slug}`,
         ]),
     });
+  }
+
+  @Get(':id')
+  detail(@Param('id', ParseUUIDPipe) id: string): Promise<AdminUserDetail> {
+    return this.accountsService.userDetail(id);
   }
 
   // AD-6: at most 100 accounts, one shared reason; admins and the actor are skipped and reported.

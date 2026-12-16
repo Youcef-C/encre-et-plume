@@ -28,6 +28,15 @@ export interface AdminUserRow {
   suspendedUntil: string | null;
 }
 
+/** GET /admin/users/:id (AD-1): the user page. `works` and `projects` hold at most 50 each, newest first. */
+export interface AdminUserDetail extends AdminUserRow {
+  emailVerifiedAt: string | null;
+  activeSanctions: { id: string; type: 'warning' | 'suspension' | 'ban'; reason: string; endsAt: string | null }[];
+  counts: { worksPublished: number; projects: number; followers: number; reportsFiled: number; reportsReceived: number; sanctions: number };
+  works: { id: string; title: string; slug: string; publishedAt: string | null }[];
+  projects: { id: string; title: string; slug: string | null }[];
+}
+
 export const ADMIN_USER_STATUSES = ['active', 'warned', 'suspended', 'banned'] as const;
 export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
 export const ADMIN_USER_STATUS_LABEL: Record<AdminUserStatus, string> = { active: 'Actif', warned: 'Averti', suspended: 'Suspendu', banned: 'Banni' };

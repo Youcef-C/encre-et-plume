@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse, AdminUserRow, AdminUserStatus } from '@encre-et-plume/shared';
+import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse, AdminUserRow, AdminUserStatus, AdminUserDetail } from '@encre-et-plume/shared';
 import { ACCOUNT_SEARCH_MAX, ADMIN_USER_STATUSES, USER_ROLES, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
@@ -8,7 +8,7 @@ import { BlocksService } from '../blocks/blocks.service';
 import { Prisma, type Account } from '@prisma/client';
 import { activeSanction } from './sanction';
 import { pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
-import { OPEN_REPORT_STATUSES } from '../reports/received-reports';
+import { OPEN_REPORT_STATUSES, receivedReportsWhere } from '../reports/received-reports';
 
 const SEARCH_QUERY_MAX = 100; // bound the input at the trust boundary
 
@@ -261,6 +261,35 @@ export class AccountsService {
     const { skip, take } = pageArgs(q);
     const [items, total] = await Promise.all([this.usersRange(q, skip, take), this.countUsers(q)]);
     return { items, total, page: q.page, size: q.size };
+  }
+
+  /** AD-1: the user page: the table row plus the lists and counts behind its tabs (works and projects: 50 newest). */
+  async userDetail(id: string): Promise<AdminUserDetail> {
+    const [row] = await this.usersRange({ sort: 'createdAt', dir: 'desc', page: 1, size: 25, filters: {}, ids: [id] }, 0, 1);
+    if (!row) throw new NotFoundException('Compte introuvable.');
+    const [acc, active, works, projects, followers, reportsFiled, received, sanctions, nProjects] = await Promise.all([
+      this.prisma.account.findUnique({ where: { id }, select: { emailVerifiedAt: true } }),
+      this.prisma.sanction.findMany({
+        where: { userId: id, OR: [{ type: 'ban', liftedAt: null }, { type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] },
+        orderBy: { startsAt: 'desc' },
+        select: { id: true, type: true, reason: true, endsAt: true },
+      }),
+      this.prisma.workCreator.findMany({ where: { accountId: id, retiredAt: null }, orderBy: { work: { createdAt: 'desc' } }, take: 50, select: { work: { select: { id: true, title: true, slug: true, publishedAt: true } } } }),
+      this.prisma.project.findMany({ where: { ownerId: id }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, title: true, slug: true } }),
+      this.prisma.follow.count({ where: { creatorId: id } }),
+      this.prisma.report.count({ where: { reporterId: id } }),
+      receivedReportsWhere(this.prisma, id).then((where) => this.prisma.report.count({ where })),
+      this.prisma.sanction.count({ where: { userId: id } }),
+      this.prisma.project.count({ where: { ownerId: id } }),
+    ]);
+    return {
+      ...row,
+      emailVerifiedAt: acc?.emailVerifiedAt?.toISOString() ?? null,
+      activeSanctions: active.map((s) => ({ id: s.id, type: s.type as AdminUserDetail['activeSanctions'][number]['type'], reason: s.reason, endsAt: s.endsAt?.toISOString() ?? null })),
+      counts: { worksPublished: row.worksPublished, projects: nProjects, followers, reportsFiled, reportsReceived: received, sanctions },
+      works: works.map(({ work: w }) => ({ id: w.id, title: w.title, slug: w.slug, publishedAt: w.publishedAt?.toISOString() ?? null })),
+      projects,
+    };
   }
 
   /**

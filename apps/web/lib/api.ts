@@ -2221,3 +2221,8 @@ export const adminExportUrl = (path: string, p: AdminListParams, ids?: string[])
 /** `POST <path>/bulk`: the server loops over the single-item path and reports each failure. */
 export const adminBulk = (path: string, body: object): Promise<AdminBulkResult> =>
   request<AdminBulkResult>(`${path}/bulk`, { method: 'POST', body: JSON.stringify(body) });
+
+/** AD-1: the user page. */
+import type { AdminUserDetail } from '@encre-et-plume/shared';
+
+export const getAdminUserDetail = (id: string): Promise<AdminUserDetail> => request<AdminUserDetail>(`/admin/users/${encodeURIComponent(id)}`);

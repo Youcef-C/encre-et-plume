@@ -195,6 +195,45 @@ describe('AccountsService', () => {
     });
   });
 
+  describe('AD-1: userDetail', () => {
+    const mockDetail = () => {
+      jest.spyOn(service, 'usersRange').mockResolvedValue([{ id: 'cuid-1', displayName: 'Yuki Moreau', email: 'yuki@test.com', role: 'utilisateur', slug: 'yuki-moreau', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z', status: 'warned', emailVerified: true, publisherVerified: false, worksPublished: 1, reportsOpen: 2, sanctionTypes: ['warning'], banReason: null, bannedAt: null, suspendedUntil: null }]);
+      Object.assign(prisma, {
+        account: { ...prisma.account, findUnique: jest.fn().mockResolvedValue({ emailVerifiedAt: new Date('2026-01-02') }) },
+        sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's1', type: 'warning', reason: 'Spam', endsAt: null }]), count: jest.fn().mockResolvedValue(4) },
+        workCreator: { findMany: jest.fn().mockResolvedValue([{ work: { id: 'w1', title: 'Kuro', slug: 'kuro', publishedAt: new Date('2026-02-01') } }]) },
+        project: { findMany: jest.fn().mockResolvedValue([{ id: 'p1', title: 'Brouillon', slug: null }]), count: jest.fn().mockResolvedValue(1) },
+        follow: { count: jest.fn().mockResolvedValue(7) },
+        report: { count: jest.fn().mockResolvedValueOnce(3).mockResolvedValueOnce(5) },
+        comment: { findMany: jest.fn().mockResolvedValue([]) },
+        review: { findMany: jest.fn().mockResolvedValue([]) },
+        message: { findMany: jest.fn().mockResolvedValue([]) },
+        illustration: { findMany: jest.fn().mockResolvedValue([]) },
+      });
+    };
+
+    it('adds the counts, the active sanctions, the works and the projects to the row', async () => {
+      mockDetail();
+      const d = await service.userDetail('cuid-1');
+      expect(d).toMatchObject({
+        id: 'cuid-1',
+        status: 'warned',
+        emailVerifiedAt: '2026-01-02T00:00:00.000Z',
+        activeSanctions: [{ id: 's1', type: 'warning', reason: 'Spam', endsAt: null }],
+        counts: { worksPublished: 1, projects: 1, followers: 7, reportsFiled: 3, reportsReceived: 5, sanctions: 4 },
+        works: [{ id: 'w1', title: 'Kuro', slug: 'kuro', publishedAt: '2026-02-01T00:00:00.000Z' }],
+        projects: [{ id: 'p1', title: 'Brouillon', slug: null }],
+      });
+      const q = (prisma as unknown as { project: { findMany: jest.Mock } }).project.findMany.mock.calls[0][0];
+      expect(q.take).toBe(50);
+    });
+
+    it('404 « Compte introuvable. » for an unknown or deleted account', async () => {
+      jest.spyOn(service, 'usersRange').mockResolvedValue([]);
+      await expect(service.userDetail('nope')).rejects.toThrow(new NotFoundException('Compte introuvable.'));
+    });
+  });
+
   describe('DR-10: isAdult derivation', () => {
     it('returns isAdult: null when birthdate is not on file', async () => {
       prisma.account.findUnique.mockResolvedValue(BASE_ACCOUNT);
