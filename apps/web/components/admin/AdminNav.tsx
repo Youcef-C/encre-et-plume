@@ -51,41 +51,37 @@ export default function AdminNav() {
       window.removeEventListener(EDITOR_ACCOUNTS_CHANGED, load);
     };
   }, [wantsEditors, pathname]);
+  const current = sections.find((s) => pathname === s.href || pathname.startsWith(`${s.href}/`));
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [pathname]);
   return (
-    <nav
-      aria-label="Sections de l'administration"
-      style={{ display: 'flex', flexWrap: 'wrap', gap: 4, borderBottom: '2px solid var(--ink)', marginBottom: 24 }}
-    >
-      {sections.map(({ href, label, badge }) => {
-        const active = pathname === href || pathname.startsWith(`${href}/`);
-        return (
-          <Link
-            key={href}
-            href={href}
-            aria-current={active ? 'page' : undefined}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              minHeight: 44,
-              padding: '0 16px',
-              fontSize: 13,
-              fontWeight: 700,
-              textDecoration: 'none',
-              color: active ? 'var(--paper)' : 'var(--ink)',
-              background: active ? 'var(--ink)' : 'transparent',
-              borderRadius: '4px 4px 0 0',
-            }}
-          >
-            {label}
-            {(badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : badge === 'contests' ? pendingContests : 0) ? (
-              <span style={{ marginLeft: 8, fontSize: 11 }}>
-                <b>{badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : pendingContests}</b>
-                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{' à traiter'}</span>
-              </span>
-            ) : null}
-          </Link>
-        );
-      })}
+    <nav aria-label="Sections de l’administration" className="adm-nav" data-open={open}>
+      <button
+        type="button"
+        className="adm-nav-toggle"
+        aria-expanded={open}
+        aria-controls="adm-nav-list"
+        onClick={() => setOpen((o) => !o)}
+      >
+        Sections{current ? ` : ${current.label}` : ''}
+      </button>
+      <div id="adm-nav-list" className="adm-nav-list">
+        {sections.map(({ href, label, badge }) => {
+          const active = pathname === href || pathname.startsWith(`${href}/`);
+          const n = badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : badge === 'contests' ? pendingContests : 0;
+          return (
+            <Link key={href} href={href} aria-current={active ? 'page' : undefined} className="adm-nav-link">
+              <span>{label}</span>
+              {n ? (
+                <span style={{ fontSize: 11 }}>
+                  <b>{n}</b>
+                  <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{' à traiter'}</span>
+                </span>
+              ) : null}
+            </Link>
+          );
+        })}
+      </div>
     </nav>
   );
 }

@@ -19,6 +19,8 @@ export interface AdminColumn<T> {
   key: string;
   label: string;
   sortable?: boolean;
+  /** Optional cap (px) for this column's cells; default 260 from the stylesheet. */
+  maxWidth?: number;
   render: (row: T) => ReactNode;
 }
 
@@ -43,11 +45,14 @@ const YESNO = [
 // The visible box stays 14 px; the wrapping label is the 44x44 hit area.
 function Check(props: React.ComponentProps<typeof OnBrandCheckbox>) {
   return (
-    <label style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44, cursor: 'pointer' }}>
+    <label className="adm-check" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
       <OnBrandCheckbox {...props} />
     </label>
   );
 }
+
+/** Plain-text cell content doubles as its own tooltip (cells are one line with an ellipsis). */
+const textOf = (n: ReactNode) => (typeof n === 'string' || typeof n === 'number' ? String(n) : undefined);
 
 export default function AdminTable<T extends { id: string }>(props: {
   path: string;
@@ -75,6 +80,8 @@ export default function AdminTable<T extends { id: string }>(props: {
   const st = useAdminListState(props.ignoreKeys);
   const params = props.fixed ? { ...st.params, filters: { ...st.params.filters, ...Object.fromEntries(Object.entries(props.fixed).map(([k, v]) => [k, [v]])) } } : st.params;
   const [selected, setSelected] = useState<string[]>([]);
+  // Row context menu (right click, ContextMenu key, Shift+F10): one shared menu at a viewport point.
+  const [ctx, setCtx] = useState<{ row: T; x: number; y: number; el: HTMLElement } | null>(null);
 
   const paramsKey = JSON.stringify(params);
   const list = useFetchState(
@@ -138,20 +145,22 @@ export default function AdminTable<T extends { id: string }>(props: {
       );
     const options = f.kind === 'yesno' ? YESNO : (f.options ?? []);
     return (
-      <OnBrandSelect
-        key={f.key}
-        style={{ minHeight: 44 }}
-        aria-label={f.label}
-        value={filterValue(f.key)[0] ?? ''}
-        onChange={(e) => st.setFilter(f.key, e.target.value ? [e.target.value] : [])}
-      >
-        <option value="">{f.kind === 'yesno' ? 'Tous' : f.label}</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </OnBrandSelect>
+      <span key={f.key} className="adm-date">
+        <span aria-hidden>{f.label} :</span>
+        <OnBrandSelect
+          style={{ minHeight: 44 }}
+          aria-label={f.label}
+          value={filterValue(f.key)[0] ?? ''}
+          onChange={(e) => st.setFilter(f.key, e.target.value ? [e.target.value] : [])}
+        >
+          <option value="">Tous</option>
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </OnBrandSelect>
+      </span>
     );
   }
 
@@ -184,6 +193,7 @@ export default function AdminTable<T extends { id: string }>(props: {
     body = <div className="adm-state">{props.empty}</div>;
   } else {
     body = (
+      <div className="adm-scroll">
       <table className="adm-table">
         <thead>
           <tr>
@@ -222,12 +232,35 @@ export default function AdminTable<T extends { id: string }>(props: {
                 )}
               </th>
             ))}
-            {rowActions && <th style={{ width: 48 }} aria-label="Actions" />}
+            {rowActions && <th scope="col" className="adm-act" style={{ width: 72 }}>Actions</th>}
           </tr>
         </thead>
         <tbody>
           {items.map((row) => (
-            <tr key={row.id}>
+            <tr
+              key={row.id}
+              tabIndex={rowActions ? 0 : undefined}
+              onContextMenu={
+                rowActions
+                  ? (e) => {
+                      // Links and inputs keep the browser's own menu.
+                      if ((e.target as HTMLElement).closest('a,input,textarea,select')) return;
+                      e.preventDefault();
+                      setCtx({ row, x: e.clientX, y: e.clientY, el: e.currentTarget });
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                rowActions
+                  ? (e) => {
+                      if (e.target !== e.currentTarget || !(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setCtx({ row, x: r.left + 24, y: r.top + r.height / 2, el: e.currentTarget });
+                    }
+                  : undefined
+              }
+            >
               {selectable && (
                 <td>
                   <Check
@@ -240,7 +273,7 @@ export default function AdminTable<T extends { id: string }>(props: {
                 </td>
               )}
               {columns.map((c, i) => (
-                <td key={c.key} data-label={c.label}>
+                <td key={c.key} className="adm-cell" data-label={c.label} title={textOf(c.render(row))} style={c.maxWidth ? { maxWidth: c.maxWidth } : undefined}>
                   {i === 0 && rowHref ? (
                     <Link href={rowHref(row)} style={{ color: 'inherit', fontWeight: 700 }}>
                       {c.render(row)}
@@ -251,7 +284,7 @@ export default function AdminTable<T extends { id: string }>(props: {
                 </td>
               ))}
               {rowActions && (
-                <td>
+                <td className="adm-act">
                   <OverflowMenu label="Actions">{(close) => rowActions(row, close)}</OverflowMenu>
                 </td>
               )}
@@ -259,6 +292,7 @@ export default function AdminTable<T extends { id: string }>(props: {
           ))}
         </tbody>
       </table>
+      </div>
     );
   }
 
@@ -334,6 +368,18 @@ export default function AdminTable<T extends { id: string }>(props: {
         )}
       </div>
       {body}
+      {rowActions && (
+        <OverflowMenu
+          label="Actions"
+          anchorPoint={ctx ? { x: ctx.x, y: ctx.y } : null}
+          onDismiss={(restore) => {
+            if (restore) ctx?.el.focus();
+            setCtx(null);
+          }}
+        >
+          {(close) => (ctx ? rowActions(ctx.row, close) : null)}
+        </OverflowMenu>
+      )}
       <div className="adm-foot">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           Lignes par page
