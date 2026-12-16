@@ -47,15 +47,18 @@ export async function runAdminExport(
   },
 ): Promise<void> {
   const cap = x.maxRows ?? CSV_EXPORT_MAX_ROWS;
-  const key = `rl:admin-export:${req.accountId}`;
-  let count: number;
-  try {
-    count = await deps.redis.incrOrThrow(key); // fail closed
-  } catch {
-    throw new HttpException('Service temporairement indisponible. Réessayez plus tard.', 429);
+  // Same rule as AuthController.rateLimit: never honored in production.
+  if (!(process.env['DISABLE_RATE_LIMIT'] === 'true' && process.env['NODE_ENV'] !== 'production')) {
+    const key = `rl:admin-export:${req.accountId}`;
+    let count: number;
+    try {
+      count = await deps.redis.incrOrThrow(key); // fail closed
+    } catch {
+      throw new HttpException('Service temporairement indisponible. Réessayez plus tard.', 429);
+    }
+    if (count === 1) await deps.redis.expire(key, EXPORT_WINDOW_SECS);
+    if (count > EXPORT_LIMIT) throw new HttpException('Trop d’exports. Réessayez dans quelques minutes.', 429);
   }
-  if (count === 1) await deps.redis.expire(key, EXPORT_WINDOW_SECS);
-  if (count > EXPORT_LIMIT) throw new HttpException('Trop d’exports. Réessayez dans quelques minutes.', 429);
 
   const rows = Math.min(x.total, cap);
   await deps.actionLog.recordOrFail({

@@ -39,6 +39,15 @@ describe('runAdminExport', () => {
     expect(t.res.setHeader).toHaveBeenCalledWith('Content-Disposition', expect.stringMatching(/^attachment; filename="utilisateurs-\d{4}-\d\d-\d\d\.csv"$/));
     expect(t.res.end).toHaveBeenCalled();
   });
+  it('stops on a short chunk when total over-counts', async () => {
+    const t = setup();
+    const fetchChunk = jest.fn()
+      .mockResolvedValueOnce(Array.from({ length: 1000 }, () => ['x', 1]))
+      .mockResolvedValueOnce([['a', 1], ['b', 2], ['c', 3]]);
+    await runAdminExport(t as never, t.req, t.res as never, { ...base, total: 5000, fetchChunk });
+    expect(fetchChunk).toHaveBeenCalledTimes(2);
+    expect(t.out).toHaveLength(1 + 1003);
+  });
   it('truncates at the cap', async () => {
     const t = setup();
     const fetchChunk = jest.fn(async (_s: number, take: number) => Array.from({ length: take }, (_, i) => [i, 0]));
@@ -69,5 +78,27 @@ describe('runAdminExport', () => {
     await runAdminExport(f as never, f.req, f.res as never, { ...base, total: 0, fetchChunk: jest.fn() });
     expect(f.redis.incrOrThrow).toHaveBeenCalledWith('rl:admin-export:acc');
     expect(f.redis.expire).toHaveBeenCalledWith('rl:admin-export:acc', 600);
+  });
+  describe('DISABLE_RATE_LIMIT', () => {
+    const saved = { d: process.env['DISABLE_RATE_LIMIT'], n: process.env['NODE_ENV'] };
+    afterEach(() => {
+      for (const [k, v] of [['DISABLE_RATE_LIMIT', saved.d], ['NODE_ENV', saved.n]] as const) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    });
+    it('is skipped outside production', async () => {
+      process.env['DISABLE_RATE_LIMIT'] = 'true';
+      process.env['NODE_ENV'] = 'test';
+      const t = setup(99);
+      await runAdminExport(t as never, t.req, t.res as never, { ...base, total: 0, fetchChunk: jest.fn() });
+      expect(t.redis.incrOrThrow).not.toHaveBeenCalled();
+      expect(t.res.end).toHaveBeenCalled();
+    });
+    it('is never honored in production', async () => {
+      process.env['DISABLE_RATE_LIMIT'] = 'true';
+      process.env['NODE_ENV'] = 'production';
+      const t = setup(99);
+      await expect(runAdminExport(t as never, t.req, t.res as never, { ...base, total: 0, fetchChunk: jest.fn() })).rejects.toMatchObject({ status: 429 });
+    });
   });
 });
