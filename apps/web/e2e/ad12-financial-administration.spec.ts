@@ -144,14 +144,14 @@ test('AD12-E4 « Remboursements »: a pending request approved for part of its a
 });
 
 for (const width of [375, 768, 1280]) {
-  test(`AD12-E5 no horizontal overflow at ${width}px; tap targets at least 44px`, async ({ page }) => {
+  test(`AD12-E5 no horizontal overflow at ${width}px; tap targets at least 44px below 1024px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await as(page, 'admin');
     await page.goto('/admin/finances');
     await expect(page.getByRole('region', { name: 'Transactions' })).toBeVisible();
     expect(await noHorizontalOverflow(page)).toBe(true);
     const box = await page.getByRole('region', { name: 'Transactions' }).getByRole('row').nth(1).getByRole('button', { name: /Actions/ }).boundingBox();
-    expect(box!.height).toBeGreaterThanOrEqual(44);
+    if (width < 1024) expect(box!.height).toBeGreaterThanOrEqual(44); // 1280px keeps the dense rows
   });
 }
 

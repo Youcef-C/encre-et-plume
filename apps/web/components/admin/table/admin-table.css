@@ -24,6 +24,8 @@
 /* Actions column: pinned to the right edge of the scroll area so the trigger is always visible. */
 .adm-table thead .adm-act { background: var(--paper); }
 .adm-table .adm-act { position: sticky; right: 0; background: var(--surface); border-left: 1px solid var(--line); overflow: visible; }
+/* The row menu trigger is a 44px target (its inline 36px is overridden); only dense desktop shrinks it below. */
+.adm-table .adm-act button[aria-haspopup] { min-height: 44px !important; min-width: 44px !important; }
 @media (min-width: 1024px) and (pointer: fine) {
   /* Dense desktop rows (about 40px); touch widths keep the 44px tap targets. */
   .adm-table .adm-check, .adm-table .adm-sort { min-width: 28px; min-height: 28px; }

@@ -345,6 +345,16 @@ describe('AdminTable', () => {
     });
   });
 
+  it('the row menu trigger is a 44px target, shrinking only on dense desktop (fine pointer, 1024px+)', () => {
+    const css = readFileSync(`${__dirname}/../components/admin/table/admin-table.css`, 'utf8');
+    const base = css.indexOf('.adm-table .adm-act button[aria-haspopup] { min-height: 44px !important; min-width: 44px !important; }');
+    const dense = css.indexOf('.adm-table .adm-act button[aria-haspopup] { min-height: 28px !important');
+    const media = css.lastIndexOf('@media (min-width: 1024px) and (pointer: fine)', dense);
+    expect(base).toBeGreaterThan(-1);
+    expect(media).toBeGreaterThan(base); // the dense rule is inside its media query and wins by order
+    expect(dense).toBeGreaterThan(media);
+  });
+
   it('hovers rows with a theme token, pointer only with rowHref', async () => {
     const css = readFileSync(`${__dirname}/../components/admin/table/admin-table.css`, 'utf8');
     expect(css).toMatch(/tbody tr:hover > td[^{]*\{ background: var\(--surface2\)/);
