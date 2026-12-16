@@ -21,6 +21,7 @@ const conv = (over: Partial<OversightConversationItem> = {}): OversightConversat
   ],
   participantCount: 2,
   project: null,
+  createdAt: '2026-12-01T10:00:00.000Z',
   lastMessageAt: '2026-12-14T10:00:00.000Z',
   messageCount: 12,
   ...over,
@@ -87,7 +88,7 @@ describe('Surveillance des messages (AD-11)', () => {
     // the person and the motive are fixed filters; the table's own state starts empty
     expect(api.adminList).toHaveBeenCalledWith('/admin/conversations', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: { participantId: ['u9'], motive: ['securite'] } });
     expect(screen.getByText('Motif : Sécurité des personnes')).toBeInTheDocument();
-    for (const h of ['Conversation', 'Type', 'Messages', 'Membres', 'Dernière activité']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    for (const h of ['Conversation', 'Type', 'Messages', 'Membres', 'Créée le', 'Dernière activité']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
     const [dm] = screen.getAllByRole('link', { name: /Yuki Moreau, Léa Martin/ });
     expect(dm).toHaveAttribute('href', '/admin/messages/c-dm?motif=securite'); // the purpose travels with the read
     expect(screen.getByRole('link', { name: /Projet : Lames de Brume/ })).toHaveAttribute('href', '/admin/messages/c-proj?motif=securite');
@@ -96,6 +97,8 @@ describe('Surveillance des messages (AD-11)', () => {
     expect(row).toHaveTextContent('12');
     expect(within(row).getByText(/14 décembre 2026/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Dernière activité/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Créée le/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Messages/ })).not.toBeInTheDocument(); // counts are not sortable
     expect(screen.getByRole('link', { name: 'Exporter' })).toHaveAttribute('href', '/admin/conversations/export');
     expect(api.adminExportUrl).toHaveBeenCalledWith('/admin/conversations', expect.objectContaining({ filters: { participantId: ['u9'], motive: ['securite'] } }));
     expect(screen.getByRole('link', { name: 'Changer de personne' })).toHaveAttribute('href', '/admin/messages');

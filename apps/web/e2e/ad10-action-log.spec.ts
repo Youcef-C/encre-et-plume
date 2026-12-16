@@ -74,7 +74,7 @@ test("a maintainer finds a person and reads their log in the console's « Journa
   await page.getByLabel('Rechercher une personne').fill('Hugo');
   await page.getByRole('link', { name: /Hugo Meyer/ }).click();
   await expect(page).toHaveURL(/\/admin\/journal\/u9$/);
-  const table = page.getByRole('region', { name: "Journal d'activité de Hugo Meyer" });
+  const table = page.getByRole('region', { name: "Journal d'activité de Hugo Meyer", exact: true });
   await expect(table.getByRole('cell', { name: 'Appel déposé' })).toBeVisible();
   await expect(table.getByRole('cell', { name: 'Connexion' })).toBeVisible();
 });

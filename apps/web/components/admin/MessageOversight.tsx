@@ -148,7 +148,9 @@ export function PersonConversations({ id, motive, reportId }: { id: string; moti
   );
 }
 
-const CONVERSATION_FILTERS: AdminFilter[] = [{ key: 'type', label: 'Type', kind: 'multi', options: CONVERSATION_TYPES.map((v) => ({ value: v, label: OVERSIGHT_TYPE_LABEL[v] })) }];
+const CONVERSATION_FILTERS: AdminFilter[] = [{ key: 'type', label: 'Type', kind: 'multi', options: CONVERSATION_TYPES.map((v) => ({ value: v, label: OVERSIGHT_TYPE_LABEL[v] })) },
+  { key: 'created', label: 'Création', kind: 'daterange' },
+];
 
 // Every read of the list states its purpose: `fixed` sends the person and the motive, `ignoreKeys` keeps the URL's
 // `motif` / `signalement` (the links' own names for them) out of the table's filters.
@@ -158,8 +160,9 @@ function PersonConversationList({ id, purpose }: { id: string; purpose: Oversigh
   const columns: AdminColumn<OversightConversationItem>[] = [
     { key: 'title', label: 'Conversation', render: (c) => <Parts items={[titleOf(c), c.project ? `Projet : ${c.project.title}` : null]} /> },
     { key: 'type', label: 'Type', sortable: true, render: (c) => OVERSIGHT_TYPE_LABEL[c.type] },
-    { key: 'messageCount', label: 'Messages', sortable: true, render: (c) => c.messageCount },
-    { key: 'participantCount', label: 'Membres', sortable: true, render: (c) => c.participantCount },
+    { key: 'messageCount', label: 'Messages', render: (c) => c.messageCount },
+    { key: 'participantCount', label: 'Membres', render: (c) => c.participantCount },
+    { key: 'createdAt', label: 'Créée le', sortable: true, render: (c) => fmtDateTime(c.createdAt) },
     { key: 'lastMessageAt', label: 'Dernière activité', sortable: true, render: (c) => <time dateTime={c.lastMessageAt}>{fmtDateTime(c.lastMessageAt)}</time> },
   ];
   return (

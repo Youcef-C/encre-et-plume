@@ -16,7 +16,7 @@ const as = (page: Page, role: string) => page.route('**/auth/me', (route) => rou
 const conv = (over: Record<string, unknown> = {}) => ({
   id: 'c-dm', type: 'dm', name: null,
   participants: [{ id: 'u9', displayName: 'Yuki Moreau' }, { id: 'u7', displayName: 'Léa Martin' }],
-  participantCount: 2, project: null, lastMessageAt: '2026-12-14T10:00:00.000Z', messageCount: 2, ...over,
+  participantCount: 2, project: null, createdAt: '2026-12-01T10:00:00.000Z', lastMessageAt: '2026-12-14T10:00:00.000Z', messageCount: 2, ...over,
 });
 const SALON = conv({ id: 'c-salon', type: 'salon', name: 'Le Comptoir', participants: [], participantCount: 312, messageCount: 900 });
 const THREAD = {
@@ -64,7 +64,7 @@ test('a maintainer finds a person, states the motive, opens one of their convers
   await page.getByRole('option', { name: 'Sécurité des personnes' }).click();
   await expect(page.getByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeVisible();
   expect(seen.at(-1)?.searchParams.get('motive')).toBe('securite');
-  await expect(page.getByRole('region', { name: 'Conversations' })).toContainText('Projet : Lames de Brume');
+  await expect(page.getByRole('region', { name: 'Conversations', exact: true })).toContainText('Projet : Lames de Brume');
 
   await page.getByRole('link', { name: /Yuki Moreau, Léa Martin/ }).first().click();
   await expect(page).toHaveURL(/\/admin\/messages\/c-dm\?motif=securite$/);

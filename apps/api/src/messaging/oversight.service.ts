@@ -14,7 +14,7 @@ import {
   type OversightThreadResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
-import { oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 import { ActionLogService, type ActionLogEntry } from '../action-log/action-log.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { SIGNED_URL_TTL } from '../media/media.service';
@@ -30,10 +30,11 @@ type Read = { conversationId: string } | { personId: string };
 
 /** AD-1: the conversations of one person (or the public salon). Never a browse-all list: see `scope`. */
 export const OVERSIGHT_LIST_SPEC = {
-  sorts: ['lastMessageAt', 'messageCount', 'participantCount', 'type'],
+  // No sort on the message or member counts: Prisma would count across the whole child table on every click.
+  sorts: ['lastMessageAt', 'createdAt', 'type'],
   defaultSort: 'lastMessageAt',
   defaultDir: 'desc',
-  filters: ['participantId', 'type', 'motive', 'reportId'],
+  filters: ['participantId', 'type', 'motive', 'reportId', 'createdFrom', 'createdTo'],
 } as const satisfies AdminListSpec<string, string>;
 export type OversightListQuery = AdminListQuery<(typeof OVERSIGHT_LIST_SPEC.sorts)[number], (typeof OVERSIGHT_LIST_SPEC.filters)[number]>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,6 +46,7 @@ const CONVERSATION_SELECT = {
   name: true,
   projectId: true,
   lastMessageAt: true,
+  createdAt: true,
   participants: {
     where: { conversation: { type: { not: 'salon' } } },
     orderBy: { createdAt: 'asc' },
@@ -96,10 +98,12 @@ export class OversightService {
       // Who someone talks to is personal data too: listing it is logged like a thread read.
       await this.logged({ actorId: staffId, action: 'message_oversight_view', targetType: 'account', targetId: p.id, metadata: purpose });
     }
+    const created = dateRange(q.filters, 'created');
     const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
     const where: Prisma.ConversationWhereInput = {
       ...(types ? { type: { in: types } } : {}),
       ...(participantId ? { participants: { some: { accountId: participantId } } } : {}),
+      ...(created ? { createdAt: created } : {}),
       ...(q.ids ? { id: { in: q.ids } } : {}),
       ...(q.q ? { OR: [{ name: contains(q.q) }, { participants: { some: { account: { displayName: contains(q.q) } } } }] } : {}),
     };
@@ -107,8 +111,7 @@ export class OversightService {
   }
 
   private order(q: OversightListQuery): Prisma.ConversationOrderByWithRelationInput[] {
-    const by = q.sort === 'messageCount' ? { messages: { _count: q.dir } } : q.sort === 'participantCount' ? { participants: { _count: q.dir } } : { [q.sort]: q.dir };
-    return [by, { id: 'desc' }];
+    return [{ [q.sort]: q.dir }, { id: 'desc' }];
   }
 
   async list(staffId: string, q: OversightListQuery): Promise<OversightConversationsResponse> {
@@ -257,6 +260,7 @@ export class OversightService {
       participants: r.participants.map((p) => ({ id: p.accountId, displayName: p.account.displayName })),
       participantCount: r._count.participants,
       project: r.projectId && title.has(r.projectId) ? { id: r.projectId, title: title.get(r.projectId)! } : null,
+      createdAt: r.createdAt.toISOString(),
       lastMessageAt: r.lastMessageAt.toISOString(),
       messageCount: r._count.messages,
     }));

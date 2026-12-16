@@ -23,8 +23,8 @@ describe('OversightController (AD-11)', () => {
   });
 
   it('the viewer is the session; the list query is the AD-1 contract, filters stay strings', async () => {
-    await ctl.list({ accountId: 'staff-1' } as AuthRequest, { participantId: ID, type: 'group', page: '2', size: '50', motive: 'securite', sort: 'messageCount' });
-    expect(svc.list).toHaveBeenCalledWith('staff-1', expect.objectContaining({ page: 2, size: 50, sort: 'messageCount', filters: { participantId: [ID], type: ['group'], motive: ['securite'] } }));
+    await ctl.list({ accountId: 'staff-1' } as AuthRequest, { participantId: ID, type: 'group', page: '2', size: '50', motive: 'securite', sort: 'createdAt' });
+    expect(svc.list).toHaveBeenCalledWith('staff-1', expect.objectContaining({ page: 2, size: 50, sort: 'createdAt', filters: { participantId: [ID], type: ['group'], motive: ['securite'] } }));
     expect(() => ctl.list({ accountId: 's' } as AuthRequest, { limit: '10' })).toThrow(BadRequestException);
     await ctl.thread({ accountId: 'staff-1' } as AuthRequest, ID, { page: '3', motive: 'signalement', reportId: ID });
     expect(svc.thread).toHaveBeenCalledWith('staff-1', ID, { page: 3, limit: undefined, motive: 'signalement', reportId: ID });

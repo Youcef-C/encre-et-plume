@@ -24,6 +24,7 @@ const DM = {
   type: 'dm',
   name: null,
   projectId: null,
+  createdAt: at('2026-12-01T10:00:00Z'),
   lastMessageAt: at('2026-12-14T10:00:00Z'),
   participants: [
     { accountId: '0190aaaa-0000-7000-8000-00000000a001', account: { displayName: 'Yuki Moreau' } },
@@ -32,7 +33,7 @@ const DM = {
   _count: { messages: 12, participants: 2 },
 };
 const PROJECT_CHAT = { ...DM, id: 'c-proj', type: 'group', name: null, projectId: 'proj-1', _count: { messages: 40, participants: 2 } };
-const SALON = { id: 'c-salon', type: 'salon', name: 'Le Comptoir', projectId: null, lastMessageAt: at('2026-12-14T11:00:00Z'), participants: [], _count: { messages: 900, participants: 312 } };
+const SALON = { id: 'c-salon', type: 'salon', name: 'Le Comptoir', projectId: null, createdAt: at('2026-12-02T11:00:00Z'), lastMessageAt: at('2026-12-14T11:00:00Z'), participants: [], _count: { messages: 900, participants: 312 } };
 
 function make() {
   const prisma = {
@@ -77,19 +78,19 @@ describe('OversightService (AD-11)', () => {
       actionLog.recordOrFail.mockImplementation(async () => void order.push('log'));
       prisma.conversation.findMany.mockImplementation(async () => (order.push('read'), [DM, PROJECT_CHAT]));
 
-      const res = await service.list('staff-1', ql({ participantId: '0190aaaa-0000-7000-8000-00000000a001', page: '2', size: '50', motive: 'securite', sort: 'messageCount', dir: 'asc' }));
+      const res = await service.list('staff-1', ql({ participantId: '0190aaaa-0000-7000-8000-00000000a001', page: '2', size: '50', motive: 'securite', sort: 'createdAt', dir: 'asc' }));
 
       expect(order).toEqual(['log', 'read']);
       expect(actionLog.recordOrFail).toHaveBeenCalledWith({ actorId: 'staff-1', action: 'message_oversight_view', targetType: 'account', targetId: '0190aaaa-0000-7000-8000-00000000a001', metadata: { motive: 'securite' } });
       const where = { participants: { some: { accountId: '0190aaaa-0000-7000-8000-00000000a001' } } };
-      expect(prisma.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, orderBy: [{ messages: { _count: 'asc' } }, { id: 'desc' }], skip: 50, take: 50 }));
+      expect(prisma.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, orderBy: [{ createdAt: 'asc' }, { id: 'desc' }], skip: 50, take: 50 }));
       expect(prisma.conversation.count).toHaveBeenCalledWith({ where });
       // the CS-8 project titles in one query for the page (no N+1)
       expect(prisma.project.findMany).toHaveBeenCalledTimes(1);
       expect(prisma.project.findMany).toHaveBeenCalledWith({ where: { id: { in: ['proj-1'] } }, select: { id: true, title: true } });
       expect(res).toEqual({
         items: [
-          { id: 'c-dm', type: 'dm', name: null, participants: [{ id: '0190aaaa-0000-7000-8000-00000000a001', displayName: 'Yuki Moreau' }, { id: 'p-lea', displayName: 'Léa Martin' }], participantCount: 2, project: null, lastMessageAt: '2026-12-14T10:00:00.000Z', messageCount: 12 },
+          { id: 'c-dm', type: 'dm', name: null, participants: [{ id: '0190aaaa-0000-7000-8000-00000000a001', displayName: 'Yuki Moreau' }, { id: 'p-lea', displayName: 'Léa Martin' }], participantCount: 2, project: null, createdAt: '2026-12-01T10:00:00.000Z', lastMessageAt: '2026-12-14T10:00:00.000Z', messageCount: 12 },
           expect.objectContaining({ id: 'c-proj', type: 'group', project: { id: 'proj-1', title: 'Lames de Brume' }, messageCount: 40 }),
         ],
         page: 2,
@@ -120,7 +121,7 @@ describe('OversightService (AD-11)', () => {
       expect(prisma.conversation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { type: { in: ['salon'] } }, orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }], skip: 0, take: 25 }));
       // members are loaded only for a DM or a group
       expect(prisma.conversation.findMany.mock.calls[0][0].select.participants.where).toEqual({ conversation: { type: { not: 'salon' } } });
-      expect(res.items).toEqual([{ id: 'c-salon', type: 'salon', name: 'Le Comptoir', participants: [], participantCount: 312, project: null, lastMessageAt: '2026-12-14T11:00:00.000Z', messageCount: 900 }]);
+      expect(res.items).toEqual([{ id: 'c-salon', type: 'salon', name: 'Le Comptoir', participants: [], participantCount: 312, project: null, createdAt: '2026-12-02T11:00:00.000Z', lastMessageAt: '2026-12-14T11:00:00.000Z', messageCount: 900 }]);
       expect(res.person).toBeNull();
     });
   });
@@ -129,14 +130,24 @@ describe('OversightService (AD-11)', () => {
     const PERSON = '0190aaaa-0000-7000-8000-00000000a001';
     it('sorts map to Prisma orderBy; an unknown sort or filter value is a 400', async () => {
       const { service, prisma } = make();
-      await service.list('staff-1', ql({ participantId: PERSON, motive: 'securite', sort: 'participantCount', dir: 'desc' }));
-      expect(prisma.conversation.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ orderBy: [{ participants: { _count: 'desc' } }, { id: 'desc' }] }));
+      await service.list('staff-1', ql({ participantId: PERSON, motive: 'securite', sort: 'createdAt', dir: 'desc' }));
+      expect(prisma.conversation.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }));
+      // counting sorts would scan the whole child table
+      expect(() => ql({ sort: 'messageCount' })).toThrow(BadRequestException);
+      expect(() => ql({ sort: 'participantCount' })).toThrow(BadRequestException);
       await service.list('staff-1', ql({ participantId: PERSON, motive: 'securite', sort: 'type', dir: 'asc' }));
       expect(prisma.conversation.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ orderBy: [{ type: 'asc' }, { id: 'desc' }] }));
       expect(() => ql({ sort: 'body' })).toThrow(BadRequestException);
       await expect(service.list('staff-1', ql({ participantId: 'yuki' }))).rejects.toBeInstanceOf(BadRequestException);
       await expect(service.list('staff-1', ql({ participantId: PERSON, type: 'everything', motive: 'securite' }))).rejects.toBeInstanceOf(BadRequestException);
       await expect(service.list('staff-1', ql({ participantId: PERSON, motive: 'curiosite' }))).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('the created range filters on Paris days; a bad date is a 400', async () => {
+      const { service, prisma } = make();
+      await service.list('staff-1', ql({ participantId: PERSON, motive: 'securite', createdFrom: '2026-12-01', createdTo: '2026-12-02' }));
+      expect(prisma.conversation.findMany.mock.calls[0][0].where.createdAt).toEqual({ gte: new Date('2026-11-30T23:00:00.000Z'), lte: new Date('2026-12-02T22:59:59.999Z') });
+      await expect(service.list('staff-1', ql({ participantId: PERSON, motive: 'securite', createdFrom: 'hier' }))).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('the search matches the name or a member name; a selection narrows to its ids', async () => {

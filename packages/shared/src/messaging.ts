@@ -331,6 +331,7 @@ export interface OversightConversationItem {
   participantCount: number;
   /** CS-8: the project a project chat belongs to. */
   project: { id: string; title: string } | null;
+  createdAt: string;
   lastMessageAt: string;
   messageCount: number;
 }
