@@ -7,19 +7,24 @@ import { RedactionController } from './redaction.controller';
 import { RedactionService } from './redaction.service';
 
 describe('PE-7 editorial desk', () => {
-  it('is open to the maintainer role only', () => {
+  it('declares the maintainer role (admins pass every role gate)', () => {
     expect(Reflect.getMetadata(ROLES_KEY, RedactionController)).toEqual(['maintainer']);
   });
 
-  it.each(['admin', 'utilisateur', 'editor'])('RolesGuard answers 403 for %s and lets the maintainer through', async (role) => {
-    const ctx = {
-      getHandler: () => RedactionController.prototype.overview,
-      getClass: () => RedactionController,
-      switchToHttp: () => ({ getRequest: () => ({ accountId: 'a' }) }),
-    } as unknown as ExecutionContext;
-    const guard = (r: string) => new RolesGuard(new Reflector(), { account: { findUniqueOrThrow: jest.fn().mockResolvedValue({ role: r, verified: true }) } } as never);
+  const ctx = {
+    getHandler: () => RedactionController.prototype.overview,
+    getClass: () => RedactionController,
+    switchToHttp: () => ({ getRequest: () => ({ accountId: 'a' }) }),
+  } as unknown as ExecutionContext;
+  const guard = (r: string) => new RolesGuard(new Reflector(), { account: { findUniqueOrThrow: jest.fn().mockResolvedValue({ role: r, verified: true }) } } as never);
+
+  it.each(['utilisateur', 'editor'])('RolesGuard answers 403 for %s and lets the maintainer through', async (role) => {
     await expect(guard(role).canActivate(ctx)).rejects.toBeInstanceOf(ForbiddenException);
     await expect(guard('maintainer').canActivate(ctx)).resolves.toBe(true);
+  });
+
+  it('Task 22: an admin holds every staff power, the moderation desk included', async () => {
+    await expect(guard('admin').canActivate(ctx)).resolves.toBe(true);
   });
 
   it('counts public works through the visibility rule, the week window and the revoked ones apart', async () => {

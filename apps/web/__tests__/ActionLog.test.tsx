@@ -163,7 +163,7 @@ describe('Journal d’activité (AD-10, staff view)', () => {
     expect(within(section).getByRole('button', { name: 'Date' })).toBeInTheDocument();
     expect(within(section).getByRole('button', { name: 'Action' })).toBeInTheDocument();
     expect(within(section).getByRole('link', { name: 'Compte' })).toHaveAttribute('href', '/lea-martin');
-    expect(within(section).getByText('Membre → Rédaction', { exact: false })).toBeInTheDocument();
+    expect(within(section).getByText('Membre → Modération', { exact: false })).toBeInTheDocument();
     expect(within(section).getByRole('link', { name: 'Exporter' })).toHaveAttribute('href', '/admin/users/u9/action-log/export');
     const rows = within(section).getAllByRole('row').slice(1);
     await user.click(within(rows[1]!).getByText('Détails'));

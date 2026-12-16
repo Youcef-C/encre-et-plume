@@ -142,7 +142,7 @@ describe('Header — role-gated links', () => {
     renderHeader({ account: { ...mockAccount, role: 'editor', verified: true } });
     await openMenu(user);
     expect(await screen.findByRole('menuitem', { name: /espace édition/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /espace modération/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
     // PE-4: editors propose contracts from their space; « Mes contrats » is the talent side.
     expect(screen.queryByRole('menuitem', { name: 'Mes contrats' })).not.toBeInTheDocument();
@@ -155,22 +155,22 @@ describe('Header — role-gated links', () => {
     expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
   });
 
-  it('shows "Espace rédaction" link only for maintainer role', async () => {
+  it('shows "Espace modération" link only for maintainer role', async () => {
     const user = userEvent.setup();
     renderHeader({ account: { ...mockAccount, role: 'maintainer' } });
     await openMenu(user);
-    expect(await screen.findByRole('menuitem', { name: /espace rédaction/i })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: /espace modération/i })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
   });
 
-  it('shows "Panneau admin" link only for admin role', async () => {
+  it('Task 22: an admin holds every staff power, so sees all three staff spaces', async () => {
     const user = userEvent.setup();
     renderHeader({ account: { ...mockAccount, role: 'admin' } });
     await openMenu(user);
-    expect(await screen.findByRole('menuitem', { name: /panneau admin/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: /panneau admin/i })).toHaveAttribute('href', '/admin');
+    expect(screen.getByRole('menuitem', { name: /espace édition/i })).toHaveAttribute('href', '/espace-editeur');
+    expect(screen.getByRole('menuitem', { name: /espace modération/i })).toHaveAttribute('href', '/espace-redaction');
   });
 
   it('shows no role-gated links for utilisateur', async () => {
@@ -178,7 +178,7 @@ describe('Header — role-gated links', () => {
     renderHeader({ account: mockAccount });
     await openMenu(user);
     expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /espace modération/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
   });
 });
@@ -218,6 +218,16 @@ describe('Header — demo role switcher', () => {
     expect(await screen.findByRole('menuitem', { name: /panneau admin/i })).toBeInTheDocument();
   });
 
+  it('a real admin simulating « Modération » sees only the moderation space (the switcher still works as before)', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: { ...mockAccount, role: 'admin' } });
+    await openMenu(user);
+    await user.click(screen.getByRole('button', { name: /^modération$/i }));
+    expect(await screen.findByRole('menuitem', { name: /espace modération/i })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
+  });
+
   it('clicking "Membre" switcher hides all gated links', async () => {
     const user = userEvent.setup();
     renderHeader({ account: { ...mockAccount, role: 'admin' } });
@@ -239,7 +249,7 @@ describe('Header — demo role switcher', () => {
 
     // All four switcher buttons are present and focusable
     const lecteur = screen.getByRole('button', { name: /^membre$/i });
-    const redacteur = screen.getByRole('button', { name: /^rédaction$/i });
+    const redacteur = screen.getByRole('button', { name: /^modération$/i });
     const editeur = screen.getByRole('button', { name: /^édition$/i });
     const admin = screen.getByRole('button', { name: /^admin$/i });
 
@@ -649,14 +659,14 @@ describe('Header — F-5 area badges', () => {
   });
 
   it('Signalements badge not shown for maintainer (no "Panneau admin" link host)', async () => {
-    // Maintainer has "Espace rédaction" link, not "Panneau admin".
+    // Maintainer has "Espace modération" link, not "Panneau admin".
     // The signalements badge lives on the admin link, so no badge surface exists for maintainer.
     // The backend already gates signalements=0 for non-admin/maintainer; the nav badge
     // upgrade path is to add a dedicated signalements entry when the admin surface expands.
     const user = userEvent.setup();
     renderHeaderWithCounts({ ...mockAccount, role: 'maintainer' }, { signalements: 2 });
     await user.click(screen.getByRole('button', { name: /menu de/i }));
-    await screen.findByRole('menuitem', { name: /espace rédaction/i });
+    await screen.findByRole('menuitem', { name: /espace modération/i });
     expect(screen.queryByRole('img', { name: /signalements/i })).not.toBeInTheDocument();
   });
 });

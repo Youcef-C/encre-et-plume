@@ -119,7 +119,7 @@ export default function AdminTable<T extends { id: string }>(props: {
   const sortable = columns.filter((c) => c.sortable);
 
   const fmtDate = (d: string) => d.split('-').reverse().join('/');
-  // One chip per active filter ("Rôle : Édition, Rédaction"); the badge counts the same list.
+  // One chip per active filter ("Rôle : Édition, Modération"); the badge counts the same list.
   const active = filters.flatMap((f) => {
     let text = '';
     if (f.kind === 'daterange') {

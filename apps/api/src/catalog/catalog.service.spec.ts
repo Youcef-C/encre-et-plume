@@ -333,8 +333,8 @@ describe('CatalogService', () => {
       expect(await service.getEditorPicks()).toEqual([{ id: 'p1', workSlug: 'quai-nord', blurb: 'a' }, { id: 'p3', workSlug: 'fil-de-sel', blurb: 'c' }]);
       const q = prisma.editorPick.findMany.mock.calls[0][0];
       expect(q.take).toBeLessThanOrEqual(24);
-      // A vitrine is a verified editor's: a demoted, unverified or erased account's picks leave the rail.
-      expect(q.where.OR).toEqual([{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }]);
+      // A vitrine is a verified editor's (or an admin's, Task 22): a demoted, unverified or erased account's picks leave the rail.
+      expect(q.where.OR).toEqual([{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }]);
     });
   });
 
@@ -359,7 +359,7 @@ describe('CatalogService', () => {
       const result = await service.getEditorPicks();
 
       expect(prisma.editorPick.findMany).toHaveBeenCalledWith({
-        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }] },
+        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }] },
         orderBy: [{ order: 'asc' }, { id: 'desc' }],
         take: 24,
         select: { id: true, blurb: true, work: { select: { slug: true } } },

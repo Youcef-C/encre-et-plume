@@ -38,7 +38,7 @@ const article = (over: Partial<NewsArticle> = {}): NewsArticle => ({
   body: '',
   bodyHtml: '<p><strong>Chapeau</strong></p><blockquote>Une citation</blockquote>',
   readMinutes: 4,
-  author: { id: 'u1', displayName: 'Rédaction Encre & Plume', avatar: null, profileSlug: 'redaction' },
+  author: { id: 'u1', displayName: 'Modération Encre & Plume', avatar: null, profileSlug: 'redaction' },
   contest: null,
   ...over,
 });
@@ -103,7 +103,7 @@ describe('ArticleClient', () => {
     vi.mocked(api.getNewsArticle).mockResolvedValue(article());
     const { container } = render(<ArticleClient id="a1" />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Live de sortie' })).toBeInTheDocument();
-    expect(screen.getByText('Rédaction Encre & Plume')).toBeInTheDocument();
+    expect(screen.getByText('Modération Encre & Plume')).toBeInTheDocument();
     expect(screen.getByText(/4 min de lecture/)).toBeInTheDocument();
     expect(screen.getByText('Événement')).toBeInTheDocument();
     expect(container.querySelector('.ep-news-body blockquote')?.textContent).toBe('Une citation');

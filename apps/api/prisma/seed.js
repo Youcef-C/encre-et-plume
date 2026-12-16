@@ -305,7 +305,7 @@ const EDITOR_PICKS = [
 // PUB-8: « Actualités ». Bodies are rich text, stored as the sanitizer's HTML (AD-8, src/richtext): a fresh seed needs no conversion.
 // The first one links the seeded contest so the « Concours lié » sidebar has data; the last one is a
 // draft that must never reach the public feed.
-const NEWS_AUTHOR = { email: 'redaction@seed.encre-et-plume.local', displayName: 'Rédaction Encre & Plume', profileSlug: 'redaction-encre-et-plume' };
+const NEWS_AUTHOR = { email: 'redaction@seed.encre-et-plume.local', displayName: 'Modération Encre & Plume', profileSlug: 'redaction-encre-et-plume' };
 const ARTICLES = [
   {
     id: FID['pub8-article-1'], category: 'concours', daysAgo: 2, contestId: FID['dr2-contest-1'], readMinutes: 3,

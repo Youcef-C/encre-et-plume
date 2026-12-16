@@ -64,6 +64,24 @@ describe('RolesGuard', () => {
     await expect(guard.canActivate(makeContext('id-editor-unverified'))).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it.each([['editor'], ['maintainer'], ['utilisateur']])('Task 22: an admin holds every staff power, so passes @Roles("%s")', async (role) => {
+    reflector.getAllAndOverride.mockReturnValue([role]);
+    prisma.account.findUniqueOrThrow.mockResolvedValue({ role: 'admin', verified: false });
+    await expect(guard.canActivate(makeContext('id-admin'))).resolves.toBe(true);
+  });
+
+  it('Task 22: a maintainer is still refused on @Roles("admin")', async () => {
+    reflector.getAllAndOverride.mockReturnValue(['admin']);
+    prisma.account.findUniqueOrThrow.mockResolvedValue({ role: 'maintainer', verified: false });
+    await expect(guard.canActivate(makeContext('id-maintainer'))).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('a missing session account is still refused (no row, no pass)', async () => {
+    reflector.getAllAndOverride.mockReturnValue(['editor']);
+    prisma.account.findUniqueOrThrow.mockRejectedValue(new Error('No Account found'));
+    await expect(guard.canActivate(makeContext('ghost'))).rejects.toThrow();
+  });
+
   it('allows maintainer on @Roles("maintainer", "admin") (multi-role allow-list)', async () => {
     reflector.getAllAndOverride.mockReturnValue(['maintainer', 'admin']);
     prisma.account.findUniqueOrThrow.mockResolvedValue({ role: 'maintainer', verified: false });

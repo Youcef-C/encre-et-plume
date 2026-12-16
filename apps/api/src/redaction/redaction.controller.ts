@@ -5,7 +5,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RedactionService } from './redaction.service';
 
-/** PE-7: the editorial desk, `maintainer` only (403 for every other role; the guard re-reads the role from the DB). */
+/** PE-7: the moderation desk, `maintainer` (and admin, who passes every role gate); 403 for every other role, the guard re-reads the role from the DB. */
 @Controller('redaction')
 @UseGuards(SessionGuard, RolesGuard)
 @Roles('maintainer')

@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionContext } from '../lib/session';
 import type { AccountSummary, UserRole } from '@encre-et-plume/shared';
-import { RoleSimulationProvider, useEffectiveRole, canReach, demoRolesEnabled } from '../lib/role';
+import { RoleSimulationProvider, useEffectiveRole, canReach, demoRolesEnabled, ROLE_LABELS } from '../lib/role';
 
 const base: AccountSummary = {
   id: 'a1',
@@ -135,5 +135,24 @@ describe('canReach', () => {
 
   it('a simulated editor (demo builds only) skips the verified flag', () => {
     expect(canReach('editor', 'editor', base)).toBe(true);
+  });
+
+  it('Task 22: an admin holds every staff power, so reaches every staff space', () => {
+    const admin = { ...base, role: 'admin' as UserRole };
+    expect(canReach('editor', 'admin', admin)).toBe(true);
+    expect(canReach('maintainer', 'admin', admin)).toBe(true);
+    expect(canReach(['admin', 'maintainer'], 'admin', admin)).toBe(true);
+  });
+
+  it('Task 22: a real admin simulating another role (demo) is gated as that role', () => {
+    const admin = { ...base, role: 'admin' as UserRole };
+    expect(canReach('editor', 'maintainer', admin)).toBe(false);
+    expect(canReach('maintainer', 'utilisateur', admin)).toBe(false);
+  });
+});
+
+describe('ROLE_LABELS', () => {
+  it('Task 22: the editorial role is shown as « Modération » (the stored key stays maintainer)', () => {
+    expect(ROLE_LABELS.maintainer).toBe('Modération');
   });
 });

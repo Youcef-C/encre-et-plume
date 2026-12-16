@@ -1,5 +1,5 @@
 /**
- * PE-7 · Rédaction. API mocked (page.route), like ad7-platform-stats.spec.ts. Not run by the stream (shared ports).
+ * PE-7 · Modération (was Rédaction). API mocked (page.route), like ad7-platform-stats.spec.ts. Not run by the stream (shared ports).
  */
 import { test, expect, type Page } from '@playwright/test';
 
@@ -22,8 +22,8 @@ async function as(page: Page, role: 'maintainer' | 'utilisateur') {
 test('a maintainer reads the desk and reaches the moderation consoles', async ({ page }) => {
   await as(page, 'maintainer');
   await page.goto('/espace-redaction');
-  await expect(page.getByRole('heading', { level: 1, name: 'Espace rédaction' })).toBeVisible();
-  const figures = page.getByLabel('Chiffres de la rédaction');
+  await expect(page.getByRole('heading', { level: 1, name: 'Espace modération' })).toBeVisible();
+  const figures = page.getByLabel('Chiffres de la modération');
   await expect(figures.getByText('Signalements à traiter')).toBeVisible();
   await expect(figures.getByText('87')).toBeVisible();
   await expect(page.getByRole('link', { name: /Signalements/ })).toHaveAttribute('href', '/admin/signalements');
@@ -32,7 +32,7 @@ test('a maintainer reads the desk and reaches the moderation consoles', async ({
 test('another role gets the not-found page, not the desk', async ({ page }) => {
   await as(page, 'utilisateur');
   await page.goto('/espace-redaction');
-  await expect(page.getByRole('heading', { name: 'Espace rédaction' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Espace modération' })).toHaveCount(0);
 });
 
 test('an API failure shows a retry', async ({ page }) => {

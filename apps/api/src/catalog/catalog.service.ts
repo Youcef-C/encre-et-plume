@@ -90,7 +90,7 @@ export class CatalogService {
    */
   async getEditorPicks(): Promise<EditorPickItem[]> {
     const picks = await this.prisma.editorPick.findMany({
-      where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine
+      where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine (Task 22: or an admin's)
       orderBy: [{ order: 'asc' }, { id: 'desc' }],
       take: EDITOR_PICKS_RAIL * 2, // slack for the duplicates dropped below
       select: { id: true, blurb: true, work: { select: { slug: true } } },

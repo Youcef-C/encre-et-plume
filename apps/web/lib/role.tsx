@@ -13,18 +13,19 @@ export function demoRolesEnabled(): boolean {
   return flag ? flag === '1' : process.env.NODE_ENV !== 'production';
 }
 
-/** F-2: may this session reach the staff space that needs `required` (one role, or any of a list)? Editor spaces also need the
- *  admin-set verified flag (AD-3); a simulated editor skips it, which only a demo build allows. */
+/** F-2: may this session reach the staff space that needs `required` (one role, or any of a list)? An admin reaches every one
+ *  (Task 22: admins hold every staff power, like the API's RolesGuard). Editor spaces also need the admin-set verified flag
+ *  (AD-3); a simulated editor skips it, which only a demo build allows. */
 export function canReach(required: UserRole | readonly UserRole[], effectiveRole: UserRole, account: AccountSummary | null): boolean {
   const allowed: readonly UserRole[] = typeof required === 'string' ? [required] : required;
-  if (!account || !allowed.includes(effectiveRole)) return false;
+  if (!account || (effectiveRole !== 'admin' && !allowed.includes(effectiveRole))) return false;
   return effectiveRole !== 'editor' || effectiveRole !== account.role || account.verified === true;
 }
 
 /** Gender-neutral role labels (inclusive-writing rule); the stored keys stay the F-2 values. */
 export const ROLE_LABELS: Record<UserRole, string> = {
   utilisateur: 'Membre',
-  maintainer: 'Rédaction',
+  maintainer: 'Modération',
   editor: 'Édition',
   admin: 'Admin',
 };

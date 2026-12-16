@@ -27,7 +27,7 @@ import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto'
 import { rightsAllowWhere } from '../projects/rights';
 import { SetVitrineDto } from './dto/vitrine.dto';
 
-/** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
+/** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB; an admin passes too),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
  *  to ask for verification opt out, with an empty `@Roles()`; the service re-checks role from the DB. */
 @Controller('editeur')

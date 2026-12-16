@@ -55,7 +55,7 @@ test('changing a role asks for confirmation then persists', async ({ page }) => 
   await page.getByRole('menuitem', { name: 'Changer le rôle de Yuki Moreau' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('combobox', { name: 'Nouveau rôle de Yuki Moreau' }).click();
-  await page.getByRole('option', { name: 'Rédaction' }).click();
+  await page.getByRole('option', { name: 'Modération' }).click();
   expect(patched).toBeNull();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
   await expect.poll(() => patched).toEqual({ role: 'maintainer' });

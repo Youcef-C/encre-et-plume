@@ -127,7 +127,7 @@ describe('UsersAdmin (AD-1)', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Confirmer' })).toBeDisabled(); // same role
-    await pickRole(user, dialog, 'Yuki Moreau', 'Rédaction');
+    await pickRole(user, dialog, 'Yuki Moreau', 'Modération');
     expect(api.changeUserRole).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
 
@@ -190,7 +190,7 @@ describe('UsersAdmin (AD-1)', () => {
     await menu(user, 1);
     await user.click(screen.getByRole('menuitem', { name: 'Changer le rôle de Sam Roche' }));
     dialog = await screen.findByRole('dialog');
-    await pickRole(user, dialog, 'Sam Roche', 'Rédaction');
+    await pickRole(user, dialog, 'Sam Roche', 'Modération');
     expect(within(dialog).getByRole('button', { name: 'Confirmer' })).toHaveClass('ep-btn-danger');
   });
 

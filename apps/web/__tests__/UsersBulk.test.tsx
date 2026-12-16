@@ -141,8 +141,8 @@ describe('bulk actions (AD-6)', () => {
     const dialog = await bulk(user, 'Changer le rôle');
     await user.click(within(dialog).getByRole('combobox', { name: 'Nouveau rôle' }));
     const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
-    expect(options).toEqual(['Membre', 'Édition', 'Rédaction']);
-    await user.click(screen.getByRole('option', { name: 'Rédaction' }));
+    expect(options).toEqual(['Membre', 'Édition', 'Modération']);
+    await user.click(screen.getByRole('option', { name: 'Modération' }));
     await user.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
     await waitFor(() => expect(api.bulkUsers).toHaveBeenCalledWith({ ids: ['u1', 'u3'], action: 'role', role: 'maintainer' }));
   });
