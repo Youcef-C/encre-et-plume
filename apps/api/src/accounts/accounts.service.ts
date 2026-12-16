@@ -39,7 +39,9 @@ function yesNo(vals: string[] | undefined, k: string): boolean | undefined {
 function ymd(vals: string[] | undefined, k: string): string | undefined {
   if (!vals) return undefined;
   const v = vals[0] ?? '';
-  if (vals.length !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) bad(`Valeur invalide : ${k}`);
+  const d = new Date(`${v}T00:00:00Z`);
+  // Out-of-range parts give an Invalid Date; 2026-02-30 rolls over, so it must round-trip to the same day.
+  if (vals.length !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) bad(`Valeur invalide : ${k}`);
   return v;
 }
 /** The instant a Paris calendar day starts (Paris midnight is never inside a DST gap). */

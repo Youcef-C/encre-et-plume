@@ -175,6 +175,9 @@ describe('AccountsService', () => {
       ['emailVerified', ['maybe']],
       ['publisherVerified', ['yes', 'no']],
       ['createdFrom', ['2026-02-31']],
+      ['createdFrom', ['2026-13-01']],
+      ['createdFrom', ['2026-00-10']],
+      ['createdTo', ['2026-01-32']],
       ['createdTo', ['yesterday']],
     ])('rejects an unknown %s value with a 400', async (key, vals) => {
       await expect(service.listUsers(query({}, { [key]: vals }))).rejects.toBeInstanceOf(BadRequestException);
