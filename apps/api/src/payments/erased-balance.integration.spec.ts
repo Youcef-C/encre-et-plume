@@ -20,6 +20,10 @@ import { forfeitErasedBalances } from './erased-balance';
 import { unpaidShares } from './payouts';
 import { reconcile } from './reconciliation';
 import { AdminFinanceService } from './admin-finance.service';
+import { ADJUSTMENTS_SPEC, DISPUTES_SPEC, FREEZES_SPEC, REFUND_REQUESTS_SPEC, TX_SPEC } from './admin-finance.service';
+/** A parsed list query for a finance spec (what the controller's parseAdminListQuery hands the service). */
+const L = (spec: { defaultSort: string; defaultDir: string }, filters: Record<string, string[]> = {}, over: object = {}) =>
+  ({ sort: spec.defaultSort, dir: spec.defaultDir, page: 1, size: 25, filters, ...over }) as never;
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -162,7 +166,7 @@ describe('MR-6 × F-14: an erased account\'s unpaid balance goes to the platform
 
   it('shows in the AD-12 « Ajustements » view as the platform\'s move, with its motif in French', async () => {
     if (!dbAvailable) return;
-    const { items } = await finance().adjustments({ creatorId: ids.OLD });
+    const { items } = await finance().adjustments(L(ADJUSTMENTS_SPEC, { creatorId: [ids.OLD] }));
     expect(items).toEqual(
       expect.arrayContaining([expect.objectContaining({ amountCents: -1200, reason: ERASED_BALANCE_FORFEIT_LABEL, admin: 'Encre & Plume', creator: { id: ids.OLD, displayName: ANONYMIZED_DISPLAY_NAME, deleted: true } })]),
     );
@@ -171,13 +175,13 @@ describe('MR-6 × F-14: an erased account\'s unpaid balance goes to the platform
 
   it('every AD-12 row that names an erased account says so (shown as plain text: it has no financial summary)', async () => {
     if (!dbAvailable) return;
-    const freezes = await finance().freezes({});
+    const freezes = await finance().freezes(L(FREEZES_SPEC));
     expect(freezes.items.find((f) => f.creator.id === ids.FROZEN)?.creator).toEqual({ id: ids.FROZEN, displayName: ANONYMIZED_DISPLAY_NAME, deleted: true });
-    const payouts = await finance().transactions({ type: 'payout', userId: ids.OLD, from: monthsAgo(16).toISOString() });
+    const payouts = await finance().transactions(L(TX_SPEC, { type: ['payout'], userId: [ids.OLD], atFrom: [monthsAgo(16).toISOString().slice(0, 10)] }));
     expect(payouts.items.map((t) => t.to)).toEqual([expect.objectContaining({ kind: 'account', id: ids.OLD, deleted: true })]);
     // A live account carries no flag.
     await prisma.balanceAdjustment.create({ data: { creatorId: ids.ADMIN, amountCents: 100, reason: 'Écart de rapprochement', adminId: ids.ADMIN } });
-    expect((await finance().adjustments({ creatorId: ids.ADMIN })).items[0].creator).toEqual({ id: ids.ADMIN, displayName: `Forfeit admin ${tag}` });
+    expect((await finance().adjustments(L(ADJUSTMENTS_SPEC, { creatorId: [ids.ADMIN] }))).items[0].creator).toEqual({ id: ids.ADMIN, displayName: `Forfeit admin ${tag}` });
   });
 
   it('the reserved motif is the platform\'s alone: an admin adjustment with it is refused, nothing written', async () => {

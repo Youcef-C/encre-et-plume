@@ -1,61 +1,11 @@
-import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min, NotEquals } from 'class-validator';
-import { ADJUSTMENT_MAX_CENTS, DISPUTE_STATUSES, FINANCE_REASON_MAX, FINANCE_TX_STATUSES, FINANCE_TX_TYPES } from '@encre-et-plume/shared';
-import type { DisputeStatus, FinanceTxStatus, FinanceTxType, RefundRequestStatus } from '@encre-et-plume/shared';
+import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min, NotEquals } from 'class-validator';
+import { ADJUSTMENT_MAX_CENTS, FINANCE_REASON_MAX } from '@encre-et-plume/shared';
 
 // AD-12: shape only (the global ValidationPipe, whitelist). Caps that depend on the data (a refund's remainder) are the
 // services'; a blank motif is refused there too (after trim).
 
 const MOTIF = { message: 'Le motif est obligatoire.' };
 const KEY = { message: "Clé d'idempotence invalide." };
-
-export class FinancePageQueryDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page?: number;
-}
-
-export class FinanceTransactionsQueryDto extends FinancePageQueryDto {
-  @IsOptional()
-  @IsIn(FINANCE_TX_TYPES)
-  type?: FinanceTxType;
-
-  @IsOptional()
-  @IsIn(FINANCE_TX_STATUSES)
-  status?: FinanceTxStatus;
-
-  @IsOptional()
-  @IsUUID()
-  userId?: string;
-
-  @IsOptional()
-  @IsISO8601()
-  from?: string;
-
-  @IsOptional()
-  @IsISO8601()
-  to?: string;
-}
-
-export class RefundRequestsQueryDto extends FinancePageQueryDto {
-  @IsOptional()
-  @IsIn(['pending', 'approved', 'denied'])
-  status?: RefundRequestStatus;
-}
-
-export class DisputesQueryDto extends FinancePageQueryDto {
-  @IsOptional()
-  @IsIn([...DISPUTE_STATUSES, 'open'])
-  status?: DisputeStatus | 'open';
-}
-
-export class AdjustmentsQueryDto extends FinancePageQueryDto {
-  @IsOptional()
-  @IsUUID()
-  creatorId?: string;
-}
 
 export class FinanceActionDto {
   @IsUUID('all', KEY)

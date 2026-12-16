@@ -1,10 +1,17 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { Dispute, FinanceAudit, Payout } from '@prisma/client';
+import { Prisma, type Dispute, type FinanceAudit, type Payout } from '@prisma/client';
 import {
   ERASED_BALANCE_FORFEIT,
   ERASED_BALANCE_FORFEIT_LABEL,
   FINANCE_DEFAULT_WINDOW_DAYS,
+  DISPUTE_STATUSES,
   FINANCE_PAGE_SIZE,
+  FINANCE_TX_STATUSES,
+  FINANCE_TX_STATUS_LABEL,
+  FINANCE_TX_TYPES,
+  FINANCE_TX_TYPE_LABEL,
+  DISPUTE_STATUS_LABEL,
+  REFUND_REASONS,
   FINANCE_SELF_ACTION_MESSAGE,
   PAYOUTS_FROZEN_MESSAGE,
   REFUND_REASON_LABEL,
@@ -34,7 +41,6 @@ import {
   type FinanceSubscription,
   type FinanceTimelineEntry,
   type FinanceTransaction,
-  type FinanceTransactionsQuery,
   type FinanceTransactionsResponse,
   type FinanceTxStatus,
   type FinanceTxType,
@@ -53,6 +59,7 @@ import { QueueService } from '../queue/queue.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../email/email.service';
 import { ActionLogService } from '../action-log/action-log.service';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 import { RECONCILIATION_KEY } from '../observability/metrics.service';
 import { RefundsService } from './refunds.service';
 import { PayoutsService } from './payouts.service';
@@ -67,6 +74,34 @@ const OPEN_DISPUTE: DisputeStatus[] = ['received', 'evidence_required'];
 const DAY_MS = 24 * 3600 * 1000;
 /** A section's opening is logged once per admin in this window (AD-10 « access to this tab is itself logged »). */
 const VIEW_DEDUPE_MS = 15 * 60 * 1000;
+
+/** AD-1: the finance lists (sorts and filters are allowlists; nothing the client sends reaches SQL as text). */
+export const TX_SPEC = { sorts: ['date', 'amount', 'type', 'status'], defaultSort: 'date', defaultDir: 'desc', filters: ['type', 'status', 'userId', 'atFrom', 'atTo'] } as const satisfies AdminListSpec<string, string>;
+export const REFUND_REQUESTS_SPEC = { sorts: ['createdAt', 'decidedAt', 'status', 'amount', 'requester'], defaultSort: 'createdAt', defaultDir: 'asc', filters: ['status', 'reason', 'createdFrom', 'createdTo'] } as const satisfies AdminListSpec<string, string>;
+export const DISPUTES_SPEC = { sorts: ['createdAt', 'status', 'amount', 'dueBy'], defaultSort: 'createdAt', defaultDir: 'desc', filters: ['status', 'createdFrom', 'createdTo'] } as const satisfies AdminListSpec<string, string>;
+export const FREEZES_SPEC = { sorts: ['frozenAt', 'creator'], defaultSort: 'frozenAt', defaultDir: 'desc', filters: [] } as const satisfies AdminListSpec<string, string>;
+export const ADJUSTMENTS_SPEC = { sorts: ['createdAt', 'amount', 'creator'], defaultSort: 'createdAt', defaultDir: 'desc', filters: ['creatorId', 'createdFrom', 'createdTo'] } as const satisfies AdminListSpec<string, string>;
+type Q<S extends AdminListSpec<string, string>> = AdminListQuery<S['sorts'][number], S['filters'][number]>;
+export type TxQuery = Q<typeof TX_SPEC>;
+export type RefundRequestsQuery = Q<typeof REFUND_REQUESTS_SPEC>;
+export type DisputesQuery = Q<typeof DISPUTES_SPEC>;
+export type FreezesQuery = Q<typeof FREEZES_SPEC>;
+export type AdjustmentsQuery = Q<typeof ADJUSTMENTS_SPEC>;
+
+/** A fixed SQL fragment per allowlisted sort key (the only text spliced into the UNION query). */
+const TX_ORDER: Record<TxQuery['sort'], string> = { date: 't.at', amount: 't.amount', type: 't.type', status: 't.status' };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A single-value uuid filter (400 otherwise). */
+function oneUuid(vals: string[] | undefined, key: string): string | undefined {
+  if (!vals) return undefined;
+  if (vals.length !== 1 || !UUID.test(vals[0]!)) throw new BadRequestException(`Filtre invalide : ${key}`);
+  return vals[0];
+}
+/** The CSV amount: euros, as a number. */
+const eur = (cents: number) => cents / 100;
+const contains = (q: string) => ({ contains: q, mode: 'insensitive' as const });
+const likeOf = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+
 export type FinanceSection = 'transactions' | 'refund_requests' | 'disputes' | 'payouts' | 'adjustments';
 
 /** One row of the unified ledger read (raw SQL), before its parties are named. */
@@ -102,10 +137,6 @@ const entry = (at: Date, kind: FinanceTimelineEntry['kind'], o: Partial<Omit<Fin
 /** An admin action in a timeline; « Compte supprimé » once that admin's account was erased (F-14 nulls the actor). */
 const audited = (a: FinanceAudit & { actor: { displayName: string } | null }) =>
   entry(a.createdAt, a.action as AdminFinanceAction, { amountCents: a.amountCents, note: a.reason, actor: a.actor?.displayName ?? 'Compte supprimé' });
-const paged = (page?: number) => {
-  const p = Math.max(1, page ?? 1);
-  return { page: p, skip: (p - 1) * PAGE, take: PAGE };
-};
 const ACTOR = { actor: { select: { displayName: true } } } as const;
 /** A person named in a row; an erased one (F-14) is flagged: the web shows it as text, it has no financial summary. */
 const PERSON = { select: { id: true, displayName: true, deletedAt: true } } as const;
@@ -143,42 +174,68 @@ export class AdminFinanceService {
    * is never after its creation, so `createdAt >= from` keeps every row of the window).
    * ponytail: OFFSET paging inside the window; per-ledger keyset paging if a window outgrows an admin page.
    */
-  async transactions(q: FinanceTransactionsQuery): Promise<FinanceTransactionsResponse> {
-    const { page, skip } = paged(q.page);
-    const from = q.from ? new Date(q.from) : new Date(Date.now() - FINANCE_DEFAULT_WINDOW_DAYS * DAY_MS);
-    const to = q.to ? new Date(q.to) : null;
-    const rows = await this.prisma.$queryRaw<TxRow[]>`
+  async transactions(q: TxQuery): Promise<FinanceTransactionsResponse> {
+    const { skip, take } = pageArgs(q);
+    const rows = await this.txRows(q, skip, take);
+    return { items: await this.named(rows), page: q.page, size: q.size, total: rows[0]?.total ?? 0, reconciliation: await this.reconciliation() };
+  }
+
+  /** The CSV of the same list (same window, filters and order). */
+  async transactionsExport(q: TxQuery) {
+    const total = (await this.txRows(q, 0, 1))[0]?.total ?? 0;
+    return {
+      total,
+      fetchChunk: async (skip: number, take: number): Promise<(string | number | Date | null)[][]> => {
+        const items = await this.named(await this.txRows(q, skip, take));
+        return items.map((t) => [new Date(t.at), FINANCE_TX_TYPE_LABEL[t.type], t.from?.name ?? 'Encre & Plume', t.to?.name ?? 'Encre & Plume', eur(t.amountCents), FINANCE_TX_STATUS_LABEL[t.status]]);
+      },
+    };
+  }
+
+  private async txRows(q: TxQuery, skip: number, take: number): Promise<TxRow[]> {
+    const types = oneOf(q.filters.type, FINANCE_TX_TYPES, 'type') ?? null;
+    const statuses = oneOf(q.filters.status, FINANCE_TX_STATUSES, 'status') ?? null;
+    const userId = oneUuid(q.filters.userId, 'userId') ?? null;
+    const range = dateRange(q.filters, 'at');
+    const from = range?.gte ?? new Date(Date.now() - FINANCE_DEFAULT_WINDOW_DAYS * DAY_MS);
+    const to = range?.lte ?? null;
+    const like = q.q ? likeOf(q.q) : null;
+    const ids = q.ids ?? null;
+    const dir = q.dir === 'asc' ? 'ASC' : 'DESC';
+    const order = Prisma.raw(`${TX_ORDER[q.sort]} ${dir}, t.id ${dir}`);
+    return this.prisma.$queryRaw<TxRow[]>`
       WITH t AS (
         SELECT p.id, p.kind AS type, CASE WHEN p.status = 'paid' THEN 'succeeded' ELSE p.status END AS status,
           COALESCE(p."paidAt", p."createdAt") AS at, p."amountCents" AS amount, p."payerId" AS "fromId",
           p.scope AS "toScope", p."scopeId" AS "toId", p.id AS "paymentId",
-          p."payerId", p.scope, p."scopeId", NULL::uuid AS "creatorId"
-        FROM "Payment" p WHERE p."createdAt" >= ${from}::timestamp
+          p."payerId", p.scope, p."scopeId", NULL::uuid AS "creatorId", a."displayName" AS who
+        FROM "Payment" p LEFT JOIN "Account" a ON a.id = p."payerId" WHERE p."createdAt" >= ${from}::timestamp
         UNION ALL
         SELECT r.id, 'refund', r.status, r."createdAt", r."amountCents", NULL, 'profile', p."payerId", p.id,
-          p."payerId", p.scope, p."scopeId", NULL
-        FROM "Refund" r JOIN "Payment" p ON p.id = r."paymentId" WHERE r."createdAt" >= ${from}::timestamp
+          p."payerId", p.scope, p."scopeId", NULL, a."displayName"
+        FROM "Refund" r JOIN "Payment" p ON p.id = r."paymentId" LEFT JOIN "Account" a ON a.id = p."payerId" WHERE r."createdAt" >= ${from}::timestamp
         UNION ALL
         SELECT o.id, 'payout',
           CASE WHEN o.status = 'processing' THEN 'pending' WHEN o.status = 'held' THEN 'held' WHEN o.status = 'paid' AND o."bankFailedAt" IS NULL THEN 'succeeded' ELSE 'failed' END,
           o."requestedAt", o."netCents", NULL, 'profile', o."creatorId", NULL,
-          NULL, NULL, NULL, o."creatorId"
-        FROM "Payout" o WHERE o."requestedAt" >= ${from}::timestamp
+          NULL, NULL, NULL, o."creatorId", a."displayName"
+        FROM "Payout" o LEFT JOIN "Account" a ON a.id = o."creatorId" WHERE o."requestedAt" >= ${from}::timestamp
       )
       SELECT t.id, t.type, t.status, t.at, t.amount, t."fromId", t."toScope", t."toId", t."paymentId", COUNT(*) OVER()::int AS total
       FROM t
-      WHERE (${q.type ?? null}::text IS NULL OR t.type = ${q.type ?? null}::text)
-        AND (${q.status ?? null}::text IS NULL OR t.status = ${q.status ?? null}::text)
+      WHERE (${types}::text[] IS NULL OR t.type = ANY(${types}::text[]))
+        AND (${statuses}::text[] IS NULL OR t.status = ANY(${statuses}::text[]))
         AND t.at >= ${from}::timestamp
         AND (${to}::timestamp IS NULL OR t.at <= ${to}::timestamp)
-        AND (${q.userId ?? null}::uuid IS NULL
-          OR t."payerId" = ${q.userId ?? null}::uuid
-          OR t."creatorId" = ${q.userId ?? null}::uuid
-          OR (t.scope = 'profile' AND t."scopeId" = ${q.userId ?? null}::uuid)
-          OR (t.scope = 'project' AND t."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${q.userId ?? null}::uuid)))
-      ORDER BY t.at DESC, t.id DESC
-      LIMIT ${PAGE} OFFSET ${skip}`;
-    return { items: await this.named(rows), page, pageSize: PAGE, total: rows[0]?.total ?? 0, reconciliation: await this.reconciliation() };
+        AND (${ids}::uuid[] IS NULL OR t.id = ANY(${ids}::uuid[]))
+        AND (${like}::text IS NULL OR t.who ILIKE ${like}::text)
+        AND (${userId}::uuid IS NULL
+          OR t."payerId" = ${userId}::uuid
+          OR t."creatorId" = ${userId}::uuid
+          OR (t.scope = 'profile' AND t."scopeId" = ${userId}::uuid)
+          OR (t.scope = 'project' AND t."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${userId}::uuid)))
+      ORDER BY ${order}
+      LIMIT ${take} OFFSET ${skip}`;
   }
 
   /** GET /admin/finance/payments/:id — the drawer: PSP ids, receipt, refunds, disputes, timeline with the admins' names. */
@@ -320,18 +377,38 @@ export class AdminFinanceService {
     return { refundRequests, disputes };
   }
 
-  /** GET /admin/finance/refund-requests — the MR-7 queue: pending oldest first, decided newest first. */
-  async refundRequests(adminId: string, q: { status?: RefundRequestStatus; page?: number }): Promise<AdminRefundRequestsResponse> {
-    const status = q.status ?? 'pending';
-    const { page, skip, take } = paged(q.page);
-    const where = { status };
-    const order = status === 'pending' ? 'asc' : 'desc';
+  private refundRequestsWhere(q: RefundRequestsQuery): Prisma.RefundRequestWhereInput {
+    const status = oneOf(q.filters.status, ['pending', 'approved', 'denied'] as const, 'status') ?? ['pending'];
+    const reason = oneOf(q.filters.reason, REFUND_REASONS, 'reason');
+    const created = dateRange(q.filters, 'created');
+    return {
+      status: { in: status },
+      ...(reason ? { reason: { in: reason } } : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ requester: { displayName: contains(q.q) } }, { payment: { description: contains(q.q) } }] } : {}),
+    };
+  }
+
+  private refundRequestsOrder(q: RefundRequestsQuery): Prisma.RefundRequestOrderByWithRelationInput[] {
+    const by: Record<RefundRequestsQuery['sort'], Prisma.RefundRequestOrderByWithRelationInput> = {
+      createdAt: { createdAt: q.dir },
+      decidedAt: { decidedAt: q.dir },
+      status: { status: q.dir },
+      amount: { payment: { amountCents: q.dir } },
+      requester: { requester: { displayName: q.dir } },
+    };
+    return [by[q.sort], { id: q.dir }];
+  }
+
+  /** GET /admin/finance/refund-requests — the MR-7 queue: « En attente » unless a status filter says otherwise. */
+  async refundRequests(adminId: string, q: RefundRequestsQuery): Promise<AdminRefundRequestsResponse> {
+    const where = this.refundRequestsWhere(q);
     const [rows, total] = await Promise.all([
       this.prisma.refundRequest.findMany({
         where,
-        orderBy: [{ createdAt: order }, { id: order }],
-        skip,
-        take,
+        orderBy: this.refundRequestsOrder(q),
+        ...pageArgs(q),
         include: { payment: true, requester: PERSON, decidedBy: { select: { displayName: true } } },
       }),
       this.prisma.refundRequest.count({ where }),
@@ -359,53 +436,158 @@ export class AdminFinanceService {
         },
         ownMoney: own.has(r.paymentId),
       })),
-      page,
-      pageSize: PAGE,
+      page: q.page,
+      size: q.size,
       total,
     };
   }
 
-  /** GET /admin/finance/disputes — the chargeback worklist (`open`: still to fight), newest first. */
-  async disputes(q: { status?: DisputeStatus | 'open'; page?: number }): Promise<FinanceDisputesResponse> {
-    const { page, skip, take } = paged(q.page);
-    const where = q.status ? { status: q.status === 'open' ? { in: OPEN_DISPUTE } : q.status } : {};
+  async refundRequestsExport(q: RefundRequestsQuery) {
+    const where = this.refundRequestsWhere(q);
+    return {
+      total: await this.prisma.refundRequest.count({ where }),
+      fetchChunk: async (skip: number, take: number): Promise<(string | number | Date | null)[][]> => {
+        const rows = await this.prisma.refundRequest.findMany({ where, orderBy: this.refundRequestsOrder(q), skip, take, include: { payment: true, requester: PERSON, decidedBy: { select: { displayName: true } } } });
+        return rows.map((r) => [
+          r.createdAt,
+          person(r.requester).deleted ? 'Compte supprimé' : r.requester.displayName,
+          r.payment.description,
+          eur(r.payment.amountCents),
+          REFUND_REASON_LABEL[r.reason as RefundReason] ?? r.reason,
+          r.status === 'pending' ? 'En attente' : r.status === 'approved' ? 'Approuvée' : 'Refusée',
+          r.decidedAt,
+          r.decidedBy?.displayName ?? null,
+          r.decisionNote,
+        ]);
+      },
+    };
+  }
+
+  private disputesWhere(q: DisputesQuery): Prisma.DisputeWhereInput {
+    const picked = oneOf(q.filters.status, [...DISPUTE_STATUSES, 'open'] as const, 'status');
+    // « open » (the default) is every dispute still to fight.
+    const status = picked ? [...new Set(picked.flatMap((s) => (s === 'open' ? OPEN_DISPUTE : [s])))] : OPEN_DISPUTE;
+    const created = dateRange(q.filters, 'created');
+    return {
+      status: { in: status },
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ pspDisputeId: contains(q.q) }, { payment: { description: contains(q.q) } }, { payment: { payer: { displayName: contains(q.q) } } }] } : {}),
+    };
+  }
+
+  private disputesOrder(q: DisputesQuery): Prisma.DisputeOrderByWithRelationInput[] {
+    const by: Record<DisputesQuery['sort'], Prisma.DisputeOrderByWithRelationInput> = {
+      createdAt: { createdAt: q.dir },
+      status: { status: q.dir },
+      amount: { amountCents: q.dir },
+      dueBy: { dueBy: { sort: q.dir, nulls: 'last' } },
+    };
+    return [by[q.sort], { id: q.dir }];
+  }
+
+  /** GET /admin/finance/disputes — the chargeback worklist (still to fight by default), newest first. */
+  async disputes(q: DisputesQuery): Promise<FinanceDisputesResponse> {
+    const where = this.disputesWhere(q);
     const [rows, total] = await Promise.all([
-      this.prisma.dispute.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip,
-        take,
-        include: { payment: { include: { payer: PERSON } } },
-      }),
+      this.prisma.dispute.findMany({ where, orderBy: this.disputesOrder(q), ...pageArgs(q), include: { payment: { include: { payer: PERSON } } } }),
       this.prisma.dispute.count({ where }),
     ]);
-    return { items: await this.toDisputes(rows), page, pageSize: PAGE, total };
+    return { items: await this.toDisputes(rows), page: q.page, size: q.size, total };
+  }
+
+  async disputesExport(q: DisputesQuery) {
+    const where = this.disputesWhere(q);
+    return {
+      total: await this.prisma.dispute.count({ where }),
+      fetchChunk: async (skip: number, take: number): Promise<(string | number | Date | null)[][]> => {
+        const rows = await this.prisma.dispute.findMany({ where, orderBy: this.disputesOrder(q), skip, take, include: { payment: { include: { payer: PERSON } } } });
+        return rows.map((d) => [
+          d.createdAt,
+          person(d.payment.payer).deleted ? 'Compte supprimé' : d.payment.payer.displayName,
+          d.payment.description,
+          d.pspDisputeId,
+          eur(d.amountCents),
+          DISPUTE_STATUS_LABEL[d.status as DisputeStatus] ?? d.status,
+          d.reason,
+          d.dueBy,
+          d.resolvedAt,
+        ]);
+      },
+    };
+  }
+
+  private freezesWhere(q: FreezesQuery): Prisma.PayoutFreezeWhereInput {
+    return {
+      ...(q.ids ? { accountId: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ reason: contains(q.q) }, { account: { displayName: contains(q.q) } }] } : {}),
+    };
+  }
+
+  private freezesOrder(q: FreezesQuery): Prisma.PayoutFreezeOrderByWithRelationInput[] {
+    return [q.sort === 'creator' ? { account: { displayName: q.dir } } : { frozenAt: q.dir }, { accountId: q.dir }];
   }
 
   /** GET /admin/finance/payout-freezes — every creator whose payouts are frozen. */
-  async freezes(q: { page?: number }): Promise<PayoutFreezesResponse> {
-    const { page, skip, take } = paged(q.page);
+  async freezes(q: FreezesQuery): Promise<PayoutFreezesResponse> {
+    const where = this.freezesWhere(q);
     const [rows, total] = await Promise.all([
-      this.prisma.payoutFreeze.findMany({
-        orderBy: [{ frozenAt: 'desc' }, { accountId: 'desc' }],
-        skip,
-        take,
-        include: { frozenBy: { select: { displayName: true } }, account: PERSON },
-      }),
-      this.prisma.payoutFreeze.count(),
+      this.prisma.payoutFreeze.findMany({ where, orderBy: this.freezesOrder(q), ...pageArgs(q), include: { frozenBy: { select: { displayName: true } }, account: PERSON } }),
+      this.prisma.payoutFreeze.count({ where }),
     ]);
-    return { items: rows.map(toFreeze), page, pageSize: PAGE, total };
+    return { items: rows.map(toFreeze), page: q.page, size: q.size, total };
+  }
+
+  async freezesExport(q: FreezesQuery) {
+    const where = this.freezesWhere(q);
+    return {
+      total: await this.prisma.payoutFreeze.count({ where }),
+      fetchChunk: async (skip: number, take: number): Promise<(string | Date | null)[][]> => {
+        const rows = await this.prisma.payoutFreeze.findMany({ where, orderBy: this.freezesOrder(q), skip, take, include: { frozenBy: { select: { displayName: true } }, account: PERSON } });
+        return rows.map((f) => [f.frozenAt, person(f.account).deleted ? 'Compte supprimé' : f.account.displayName, f.reason, f.frozenBy?.displayName ?? null]);
+      },
+    };
+  }
+
+  private adjustmentsWhere(q: AdjustmentsQuery): Prisma.BalanceAdjustmentWhereInput {
+    const creatorId = oneUuid(q.filters.creatorId, 'creatorId');
+    const created = dateRange(q.filters, 'created');
+    return {
+      ...(creatorId ? { creatorId } : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ reason: contains(q.q) }, { creator: { displayName: contains(q.q) } }] } : {}),
+    };
+  }
+
+  private adjustmentsOrder(q: AdjustmentsQuery): Prisma.BalanceAdjustmentOrderByWithRelationInput[] {
+    const by: Record<AdjustmentsQuery['sort'], Prisma.BalanceAdjustmentOrderByWithRelationInput> = {
+      createdAt: { createdAt: q.dir },
+      amount: { amountCents: q.dir },
+      creator: { creator: { displayName: q.dir } },
+    };
+    return [by[q.sort], { id: q.dir }];
   }
 
   /** GET /admin/finance/adjustments — every manual adjustment (or one creator's), newest first. */
-  async adjustments(q: { creatorId?: string; page?: number }): Promise<BalanceAdjustmentsResponse> {
-    const { page, skip, take } = paged(q.page);
-    const where = q.creatorId ? { creatorId: q.creatorId } : {};
+  async adjustments(q: AdjustmentsQuery): Promise<BalanceAdjustmentsResponse> {
+    const where = this.adjustmentsWhere(q);
     const [rows, total] = await Promise.all([
-      this.prisma.balanceAdjustment.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip, take, include: ADJ_INCLUDE }),
+      this.prisma.balanceAdjustment.findMany({ where, orderBy: this.adjustmentsOrder(q), ...pageArgs(q), include: ADJ_INCLUDE }),
       this.prisma.balanceAdjustment.count({ where }),
     ]);
-    return { items: rows.map(toAdjustment), page, pageSize: PAGE, total };
+    return { items: rows.map(toAdjustment), page: q.page, size: q.size, total };
+  }
+
+  async adjustmentsExport(q: AdjustmentsQuery) {
+    const where = this.adjustmentsWhere(q);
+    return {
+      total: await this.prisma.balanceAdjustment.count({ where }),
+      fetchChunk: async (skip: number, take: number): Promise<(string | number | Date | null)[][]> => {
+        const rows = await this.prisma.balanceAdjustment.findMany({ where, orderBy: this.adjustmentsOrder(q), skip, take, include: ADJ_INCLUDE });
+        return rows.map(toAdjustment).map((a, i) => [rows[i]!.createdAt, a.creator.deleted ? 'Compte supprimé' : a.creator.displayName, eur(a.amountCents), a.reason, a.admin]);
+      },
+    };
   }
 
   // ── Actions (each: one transaction with its audit row; replays write nothing) ──────────────────────
@@ -709,7 +891,7 @@ function toAdjustment(a: { id: string; amountCents: number; reason: string; crea
 }
 
 function toFreeze(f: { reason: string; frozenAt: Date; frozenBy: { displayName: string } | null; account: { id: string; displayName: string; deletedAt: Date | null } }): PayoutFreezeDto {
-  return { creator: person(f.account), reason: f.reason, frozenBy: f.frozenBy?.displayName ?? null, frozenAt: f.frozenAt.toISOString() };
+  return { id: f.account.id, creator: person(f.account), reason: f.reason, frozenBy: f.frozenBy?.displayName ?? null, frozenAt: f.frozenAt.toISOString() };
 }
 
 /** Motif obligatoire on every action. */

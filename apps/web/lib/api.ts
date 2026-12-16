@@ -2118,37 +2118,21 @@ export const addSupportTicketNote = (id: string, body: string): Promise<AdminSup
 // ─── AD-12 « Finances » (admin only; the API re-checks the role) ─────────────────────────────────────
 import type {
   AdminRefundBody,
-  AdminRefundRequestsResponse,
   ApproveRefundRequestBody,
   BalanceAdjustmentBody,
-  BalanceAdjustmentsResponse,
   DenyRefundRequestBody,
-  DisputeStatus,
   FinanceActionResult,
   FinanceCounts,
-  FinanceDisputesResponse,
   FinancePaymentDetail,
   FinancePayoutDetail,
   FinanceReasonBody,
-  FinanceTransactionsQuery,
-  FinanceTransactionsResponse,
   FinanceUserSummary,
-  PayoutFreezesResponse,
   PayoutProjection,
-  RefundRequestStatus,
   UpdateDisputeBody,
 } from '@encre-et-plume/shared';
 
-const query = (q: Record<string, string | number | undefined>) => {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '' && !(k === 'page' && v === 1)) params.set(k, String(v));
-  const s = params.toString();
-  return s ? `?${s}` : '';
-};
 const post = <T>(path: string, body: unknown, method = 'POST') => request<T>(path, { method, body: JSON.stringify(body) });
 
-export const getFinanceTransactions = (q: FinanceTransactionsQuery): Promise<FinanceTransactionsResponse> =>
-  request(`/admin/finance/transactions${query({ ...q })}`);
 export const getFinanceCounts = (): Promise<FinanceCounts> => request('/admin/finance/counts');
 export const getFinancePayment = (id: string): Promise<FinancePaymentDetail> => request(`/admin/finance/payments/${encodeURIComponent(id)}`);
 export const getFinancePayout = (id: string): Promise<FinancePayoutDetail> => request(`/admin/finance/payouts/${encodeURIComponent(id)}`);
@@ -2156,23 +2140,16 @@ export const downloadAdminReceipt = (id: string, receiptNumber: string): Promise
   downloadPdf(`/admin/finance/payments/${encodeURIComponent(id)}/receipt`, `recu-${receiptNumber}.pdf`);
 export const refundPaymentAsAdmin = (id: string, b: AdminRefundBody): Promise<FinanceActionResult> => post(`/admin/finance/payments/${encodeURIComponent(id)}/refund`, b);
 export const getFinanceUserSummary = (id: string): Promise<FinanceUserSummary> => request(`/admin/finance/users/${encodeURIComponent(id)}/summary`);
-export const getFinanceRefundRequests = (q: { status?: RefundRequestStatus; page?: number }): Promise<AdminRefundRequestsResponse> =>
-  request(`/admin/finance/refund-requests${query(q)}`);
 export const approveRefundRequest = (id: string, b: ApproveRefundRequestBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/refund-requests/${encodeURIComponent(id)}/approve`, b);
 export const denyRefundRequest = (id: string, b: DenyRefundRequestBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/refund-requests/${encodeURIComponent(id)}/deny`, b);
-export const getFinanceDisputes = (q: { status?: DisputeStatus | 'open'; page?: number }): Promise<FinanceDisputesResponse> =>
-  request(`/admin/finance/disputes${query(q)}`);
 export const updateFinanceDispute = (id: string, b: UpdateDisputeBody): Promise<FinanceActionResult> => post(`/admin/finance/disputes/${encodeURIComponent(id)}`, b, 'PATCH');
 export const getPayoutProjection = (): Promise<PayoutProjection> => request('/admin/finance/payout-projection');
-export const getPayoutFreezes = (page?: number): Promise<PayoutFreezesResponse> => request(`/admin/finance/payout-freezes${query({ page })}`);
 export const freezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-freeze`, b);
 export const unfreezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-unfreeze`, b);
-export const getBalanceAdjustments = (q: { creatorId?: string; page?: number }): Promise<BalanceAdjustmentsResponse> =>
-  request(`/admin/finance/adjustments${query(q)}`);
 export const adjustBalance = (creatorId: string, b: BalanceAdjustmentBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/adjustments`, b);
 export const cancelSubscriptionAsAdmin = (id: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>

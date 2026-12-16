@@ -18,6 +18,10 @@ import { RefundsService } from './refunds.service';
 import { AdminFinanceService } from './admin-finance.service';
 import { applyPaymentEvent } from './ledger';
 import { ActionLogService } from '../action-log/action-log.service';
+import { ADJUSTMENTS_SPEC, DISPUTES_SPEC, FREEZES_SPEC, REFUND_REQUESTS_SPEC, TX_SPEC } from './admin-finance.service';
+/** A parsed list query for a finance spec (what the controller's parseAdminListQuery hands the service). */
+const L = (spec: { defaultSort: string; defaultDir: string }, filters: Record<string, string[]> = {}, over: object = {}) =>
+  ({ sort: spec.defaultSort, dir: spec.defaultDir, page: 1, size: 25, filters, ...over }) as never;
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -200,7 +204,7 @@ describe('AD-12 refunds: the MR-7 machinery, capped server-side, idempotent', ()
   it('a request is approved (partial amount) or denied (motif sent), each once; the queue lists what waits', async () => {
     if (!dbAvailable) return;
     const req = await prisma.refundRequest.create({ data: { paymentId: ids.pay_p2, requesterId: ids.F, reason: 'paid_by_mistake' } });
-    const pending = await service.refundRequests(ids.ADMIN, { status: 'pending' });
+    const pending = await service.refundRequests(ids.ADMIN, L(REFUND_REQUESTS_SPEC, { status: ['pending'] }));
     expect(pending.items.find((r) => r.id === req.id)).toMatchObject({ requester: { id: ids.F }, payment: { id: ids.pay_p2, refundableCents: 3000 } });
     expect((await service.counts()).refundRequests).toBeGreaterThanOrEqual(1);
     const k = key();
@@ -249,7 +253,7 @@ describe('AD-12 disputes: rows written by the charge.dispute.* events', () => {
     expect(row.resolvedAt).not.toBeNull();
     await expect(service.updateDispute(ids.ADMIN, row.id, { note: 'Trop tard', idempotencyKey: key() })).rejects.toBeInstanceOf(ConflictException);
 
-    const list = await service.disputes({});
+    const list = await service.disputes(L(DISPUTES_SPEC, { status: ['received', 'evidence_required', 'won', 'lost'] }));
     const mine = list.items.find((d) => d.id === row.id)!;
     expect(mine).toMatchObject({ status: 'lost', heldCents: 3000, payment: { id: ids.pay_p2, payer: { id: ids.F } } }); // the approved refund was not settled yet
     expect(mine.timeline.map((t) => t.kind)).toEqual(expect.arrayContaining(['dispute_opened', 'dispute_updated', 'dispute_lost']));
@@ -260,7 +264,7 @@ describe('AD-12 transactions: one read across payments, refunds and payouts', ()
   it('filters by person, type and status, paginated, newest first, with the parties named', async () => {
     if (!dbAvailable) return;
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const all = await service.transactions({ userId: ids.C });
+    const all = await service.transactions(L(TX_SPEC, { userId: [ids.C] }));
     expect(all.items.map((t) => t.type)).toEqual(expect.arrayContaining(['donation', 'refund', 'payout']));
     expect(all.items.every((t, i) => i === 0 || all.items[i - 1].at >= t.at)).toBe(true);
     const donation = all.items.find((t) => t.id === ids.pay_p1)!;
@@ -268,14 +272,57 @@ describe('AD-12 transactions: one read across payments, refunds and payouts', ()
     const payout = all.items.find((t) => t.type === 'payout')!;
     expect(payout).toMatchObject({ from: null, to: { id: ids.C, payoutsFrozen: false }, paymentId: null });
 
-    const onlyRefunds = await service.transactions({ userId: ids.F, type: 'refund' });
+    const onlyRefunds = await service.transactions(L(TX_SPEC, { userId: [ids.F], type: ['refund'] }));
     expect(onlyRefunds.items.length).toBeGreaterThanOrEqual(1);
     expect(onlyRefunds.items.every((t) => t.type === 'refund' && t.from === null && t.to?.id === ids.F)).toBe(true);
-    const pending = await service.transactions({ userId: ids.F, status: 'pending' });
+    const pending = await service.transactions(L(TX_SPEC, { userId: [ids.F], status: ['pending'] }));
     expect(pending.items.every((t) => t.status === 'pending')).toBe(true);
     expect(pending.total).toBe(pending.items.length);
-    const none = await service.transactions({ userId: ids.C, from: new Date(Date.now() + DAY).toISOString() });
+    const none = await service.transactions(L(TX_SPEC, { userId: [ids.C], atFrom: [new Date(Date.now() + 2 * DAY).toISOString().slice(0, 10)] }));
     expect(none).toMatchObject({ items: [], total: 0 });
+  });
+});
+
+describe('AD-1 queue, disputes, freezes and adjustments lists', () => {
+  it('refund requests default to « En attente »; an unknown status, reason or sort is a 400; every sort runs', async () => {
+    if (!dbAvailable) return;
+    const def = await service.refundRequests(ids.ADMIN, L(REFUND_REQUESTS_SPEC));
+    expect(def.items.every((r) => r.status === 'pending')).toBe(true);
+    await expect(service.refundRequests(ids.ADMIN, L(REFUND_REQUESTS_SPEC, { status: ['paid'] }))).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.refundRequests(ids.ADMIN, L(REFUND_REQUESTS_SPEC, { reason: ['x'] }))).rejects.toBeInstanceOf(BadRequestException);
+    for (const sort of REFUND_REQUESTS_SPEC.sorts) await expect(service.refundRequests(ids.ADMIN, L(REFUND_REQUESTS_SPEC, { status: ['pending', 'approved', 'denied'] }, { sort, dir: 'desc' }))).resolves.toBeDefined();
+    const exp = await service.refundRequestsExport(L(REFUND_REQUESTS_SPEC, { status: ['pending', 'approved', 'denied'] }));
+    expect((await exp.fetchChunk(0, 1000))[0]).toHaveLength(9);
+  });
+
+  it('disputes default to the ones still to fight; « open » is the same; every sort runs; the export has one row each', async () => {
+    if (!dbAvailable) return;
+    const def = await service.disputes(L(DISPUTES_SPEC));
+    expect(def.items.every((d) => d.status === 'received' || d.status === 'evidence_required')).toBe(true);
+    expect((await service.disputes(L(DISPUTES_SPEC, { status: ['open'] }))).total).toBe(def.total);
+    await expect(service.disputes(L(DISPUTES_SPEC, { status: ['maybe'] }))).rejects.toBeInstanceOf(BadRequestException);
+    for (const sort of DISPUTES_SPEC.sorts) await expect(service.disputes(L(DISPUTES_SPEC, {}, { sort, dir: 'asc' }))).resolves.toBeDefined();
+    const all = L(DISPUTES_SPEC, { status: ['received', 'evidence_required', 'won', 'lost'] });
+    const exp = await service.disputesExport(all);
+    expect(await exp.fetchChunk(0, 1000)).toHaveLength(exp.total);
+  });
+
+  it('adjustments sort by amount, filter by person, refuse a malformed person; freezes sort by person', async () => {
+    if (!dbAvailable) return;
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: -300, reason: 'Trop-perçu AD1', idempotencyKey: key() });
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: 500, reason: 'Écart AD1', idempotencyKey: key() });
+    const asc = await service.adjustments(L(ADJUSTMENTS_SPEC, { creatorId: [ids.C] }, { sort: 'amount', dir: 'asc' }));
+    const amounts = asc.items.map((a) => a.amountCents);
+    expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
+    expect(asc.items.every((a) => a.creator.id === ids.C)).toBe(true);
+    expect((await service.adjustments(L(ADJUSTMENTS_SPEC, {}, { q: 'trop-perçu ad1' }))).items.map((a) => a.reason)).toEqual(['Trop-perçu AD1']);
+    await expect(service.adjustments(L(ADJUSTMENTS_SPEC, { creatorId: ['nobody'] }))).rejects.toBeInstanceOf(BadRequestException);
+    const exp = await service.adjustmentsExport(L(ADJUSTMENTS_SPEC, { creatorId: [ids.C] }));
+    const rows = await exp.fetchChunk(0, 1000);
+    expect(rows).toHaveLength(exp.total);
+    expect(rows.find((r) => r[3] === 'Trop-perçu AD1')).toEqual([expect.any(Date), expect.any(String), -3, 'Trop-perçu AD1', 'AD12 admin']);
+    await expect(service.freezes(L(FREEZES_SPEC, {}, { sort: 'creator', dir: 'asc' }))).resolves.toBeDefined();
+    expect((await service.freezesExport(L(FREEZES_SPEC))).total).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -320,7 +367,7 @@ describe('AD-12 fix round 1: no self-service (another admin must act)', () => {
     // Round 2: the console is told, so it offers no action on it (a work credit counts: the server knows it, the page cannot).
     expect((await service.paymentDetail(ids.ADMIN, made.toMyWork)).ownMoney).toBe(true);
     expect((await service.paymentDetail(ids.ADMIN, ids.pay_p1)).ownMoney).toBe(false);
-    const queue = await service.refundRequests(ids.ADMIN, { status: 'pending' });
+    const queue = await service.refundRequests(ids.ADMIN, L(REFUND_REQUESTS_SPEC, { status: ['pending'] }));
     expect(queue.items.find((r) => r.id === req.id)?.ownMoney).toBe(true);
     await expect(service.approve(ids.ADMIN, req.id, { idempotencyKey: key() })).rejects.toThrow(self);
     await expect(service.deny(ids.ADMIN, req.id, { note: 'Non', idempotencyKey: key() })).rejects.toThrow(self);
@@ -447,8 +494,8 @@ describe('AD-12 fix round 1: disputes, the window and the access log', () => {
     const old = await prisma.payment.create({
       data: { payerId: ids.F, kind: 'donation', refId: randomUUID(), scope: 'profile', scopeId: ids.C, amountCents: 700, status: 'paid', receiptNumber: await receiptNumber(), providerRef: `pi_ad12_old_${tag}`, paidAt: ago(100), createdAt: ago(100), description: 'Don : ancien', issuer: RECEIPT_ISSUER },
     });
-    expect((await service.transactions({ userId: ids.F })).items.map((t) => t.id)).not.toContain(old.id);
-    expect((await service.transactions({ userId: ids.F, from: ago(120).toISOString() })).items.map((t) => t.id)).toContain(old.id);
+    expect((await service.transactions(L(TX_SPEC, { userId: [ids.F] }))).items.map((t) => t.id)).not.toContain(old.id);
+    expect((await service.transactions(L(TX_SPEC, { userId: [ids.F], atFrom: [ago(120).toISOString().slice(0, 10)] }))).items.map((t) => t.id)).toContain(old.id);
   });
 
   it('opening a section is logged once per 15 minutes; a receipt download is logged before the PDF is served', async () => {

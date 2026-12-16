@@ -19,29 +19,27 @@ import {
   type FinancePaymentDetail,
   type FinancePayoutDetail,
   type FinanceTransaction,
-  type FinanceTxStatus,
-  type FinanceTxType,
+  type FinanceTransactionsResponse,
   type ReconciliationReport,
 } from '@encre-et-plume/shared';
-import { downloadAdminReceipt, getFinancePayment, getFinancePayout, getFinanceTransactions, refundPaymentAsAdmin } from '../../../lib/api';
+import { downloadAdminReceipt, getFinancePayment, getFinancePayout, refundPaymentAsAdmin } from '../../../lib/api';
 import { apiErrorMessage } from '../../../lib/apiError';
 import { useFetchState } from '../../../lib/useFetchState';
 import { useSession } from '../../../lib/session';
 import { useModalDialog } from '../../../lib/useModalDialog';
-import OnBrandSelect from '../../form/OnBrandSelect';
+import { MenuItem } from '../../OverflowMenu';
+import AdminTable, { type AdminColumn, type AdminFilter } from '../table/AdminTable';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
 import { WarningIcon } from '../../icons';
 import { PersonSearch } from '../ActionLogAdmin';
-import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, Timeline, TxStatus, euros, financeChanged, fmtDay, fmtTime } from './shared';
+import { FinanceActionDialog, ListState, PersonLink, Pill, Timeline, TxStatus, euros, financeChanged, fmtDay, fmtTime } from './shared';
 
 const TOAST_MS = 4000;
 const party = (p: FinanceTransaction['from']) => p?.name ?? 'Encre & Plume';
 const refundable = (t: FinanceTransaction) => t.paymentId === t.id && (t.status === 'succeeded' || t.status === 'partially_refunded');
 /** One's own money (paid or received as an account) is another admin's to act on: the server refuses it too. */
 export const isMine = (t: FinanceTransaction, me: string | undefined) => !!me && (t.from?.id === me || (t.to?.kind === 'account' && t.to.id === me));
-/** The list opens on the last 90 days (the server's default window too). */
-const windowStart = () => new Date(Date.now() - FINANCE_DEFAULT_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
 
 export function useToast() {
   const [toast, setToast] = useState<string | null>(null);
@@ -55,69 +53,48 @@ export function useToast() {
   return { toast, say };
 }
 
+const FILTERS: AdminFilter[] = [
+  { key: 'type', label: 'Type', kind: 'multi', options: FINANCE_TX_TYPES.map((t) => ({ value: t, label: FINANCE_TX_TYPE_LABEL[t] })) },
+  { key: 'status', label: 'Statut', kind: 'multi', options: FINANCE_TX_STATUSES.map((t) => ({ value: t, label: FINANCE_TX_STATUS_LABEL[t] })) },
+  { key: 'at', label: 'Période', kind: 'daterange' },
+];
+
+const COLUMNS: AdminColumn<FinanceTransaction>[] = [
+  { key: 'date', label: 'Date', sortable: true, render: (t) => fmtDay(t.at) },
+  { key: 'type', label: 'Type', sortable: true, render: (t) => FINANCE_TX_TYPE_LABEL[t.type] },
+  {
+    key: 'party',
+    label: 'De / À',
+    render: (t) => (
+      <>
+        <Parts items={[party(t.from), `→ ${party(t.to)}`]} />
+        {t.to?.payoutsFrozen && (
+          <>
+            {' '}
+            <Pill>Versements gelés</Pill>
+          </>
+        )}
+      </>
+    ),
+  },
+  { key: 'amount', label: 'Montant', sortable: true, render: (t) => euros(t.amountCents) },
+  { key: 'status', label: 'Statut', sortable: true, render: (t) => <TxStatus status={t.status} /> },
+];
+
 export default function TransactionsView() {
   const userId = useSearchParams().get('userId') ?? undefined;
-  const [type, setType] = useState<FinanceTxType | ''>('');
-  const [status, setStatus] = useState<FinanceTxStatus | ''>('');
-  const [from, setFrom] = useState(windowStart);
   const me = useSession().account?.id;
-  const [to, setTo] = useState('');
-  const [page, setPage] = useState(1);
   const [open, setOpen] = useState<FinanceTransaction | null>(null);
   const [refunding, setRefunding] = useState<FinanceTransaction | null>(null);
+  const [reconciliation, setReconciliation] = useState<ReconciliationReport | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const { toast, say } = useToast();
-
-  const { state, data, retry } = useFetchState(
-    () =>
-      getFinanceTransactions({
-        type: type || undefined,
-        status: status || undefined,
-        userId,
-        from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
-        to: to ? new Date(`${to}T23:59:59.999`).toISOString() : undefined,
-        page,
-      }),
-    [type, status, from, to, userId, page],
-  );
-  const reset = <T,>(set: (v: T) => void) => (v: T) => {
-    set(v);
-    setPage(1);
-  };
+  const retry = () => setRefresh((n) => n + 1);
+  const label = (t: FinanceTransaction) => `${FINANCE_TX_TYPE_LABEL[t.type]} du ${fmtDay(t.at)}, ${euros(t.amountCents)}`;
 
   return (
     <div>
-      {data?.reconciliation && <Reconciliation report={data.reconciliation} />}
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        <OnBrandSelect aria-label="Filtrer par type" value={type} onChange={(e) => reset(setType)(e.target.value as FinanceTxType | '')} style={{ flex: '1 1 160px', minHeight: 44 }}>
-          <option value="">Tous les types</option>
-          {FINANCE_TX_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {FINANCE_TX_TYPE_LABEL[t]}
-            </option>
-          ))}
-        </OnBrandSelect>
-        <OnBrandSelect aria-label="Filtrer par statut" value={status} onChange={(e) => reset(setStatus)(e.target.value as FinanceTxStatus | '')} style={{ flex: '1 1 160px', minHeight: 44 }}>
-          <option value="">Tous les statuts</option>
-          {FINANCE_TX_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {FINANCE_TX_STATUS_LABEL[s]}
-            </option>
-          ))}
-        </OnBrandSelect>
-        <label style={{ flex: '1 1 150px', fontSize: 12, fontWeight: 700 }}>
-          Du
-          <input type="date" className="ep-input" value={from} max={to || undefined} onChange={(e) => reset(setFrom)(e.target.value)} aria-describedby="fin-window-hint" style={{ display: 'block', width: '100%', minHeight: 44, marginTop: 2 }} />
-        </label>
-        <label style={{ flex: '1 1 150px', fontSize: 12, fontWeight: 700 }}>
-          Au
-          <input type="date" className="ep-input" value={to} min={from || undefined} onChange={(e) => reset(setTo)(e.target.value)} style={{ display: 'block', width: '100%', minHeight: 44, marginTop: 2 }} />
-        </label>
-      </div>
-
-      <p id="fin-window-hint" style={{ margin: '-6px 0 12px', fontSize: 12, color: 'var(--muted)' }}>
-        Sans date de début : les {FINANCE_DEFAULT_WINDOW_DAYS} derniers jours.
-      </p>
+      {reconciliation && <Reconciliation report={reconciliation} />}
 
       {userId ? (
         <p className="ep-card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', margin: '0 0 14px' }}>
@@ -138,70 +115,34 @@ export default function TransactionsView() {
         </details>
       )}
 
-      {state === 'error' ? (
-        <ListState state="error" label="les transactions" empty="" retry={retry} />
-      ) : state === 'loading' || !data ? (
-        <ListState state="loading" label="les transactions" empty="" retry={retry} />
-      ) : data.items.length === 0 ? (
-        <ListState state="empty" label="les transactions" empty="Aucune transaction." retry={retry} />
-      ) : (
-        <div className="ep-card" style={{ overflow: 'hidden' }}>
-          <table className="ep-rev-table" role="table" aria-label="Transactions">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" scope="col">Date</th>
-                <th role="columnheader" scope="col">Type</th>
-                <th role="columnheader" scope="col">De / À</th>
-                <th role="columnheader" scope="col">Montant</th>
-                <th role="columnheader" scope="col">Statut</th>
-                <th role="columnheader" scope="col">
-                  <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              {data.items.map((t) => (
-                <tr key={`${t.type}-${t.id}`} role="row">
-                  <td role="cell" data-label="Date" style={{ whiteSpace: 'nowrap' }}>
-                    {fmtDay(t.at)}
-                  </td>
-                  <td role="cell" data-label="Type">
-                    {FINANCE_TX_TYPE_LABEL[t.type]}
-                  </td>
-                  <td role="cell" data-label="De / À" className="ep-rev-td-name">
-                    <Parts items={[party(t.from), `→ ${party(t.to)}`]} />
-                    {t.to?.payoutsFrozen && (
-                      <>
-                        {' '}
-                        <Pill>Versements gelés</Pill>
-                      </>
-                    )}
-                  </td>
-                  <td role="cell" data-label="Montant" className="ep-rev-td-mine" style={{ whiteSpace: 'nowrap' }}>
-                    {euros(t.amountCents)}
-                  </td>
-                  <td role="cell" data-label="Statut">
-                    <TxStatus status={t.status} />
-                  </td>
-                  <td role="cell" data-label="">
-                    <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                      <button type="button" className="ep-btn-secondary" aria-label={`Détails : ${FINANCE_TX_TYPE_LABEL[t.type]} du ${fmtDay(t.at)}, ${euros(t.amountCents)}`} onClick={() => setOpen(t)} style={{ minHeight: 44, padding: '0 14px' }}>
-                        Détails
-                      </button>
-                      {refundable(t) && !isMine(t, me) && (
-                        <button type="button" className="ep-btn-danger-outline" aria-label={`Rembourser : ${FINANCE_TX_TYPE_LABEL[t.type]} du ${fmtDay(t.at)}, ${euros(t.amountCents)}`} onClick={() => setRefunding(t)} style={{ minHeight: 44, padding: '0 14px' }}>
-                          Rembourser
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {data && <Pager page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />}
+      <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--muted)' }}>Sans date de début : les {FINANCE_DEFAULT_WINDOW_DAYS} derniers jours.</p>
+
+      <AdminTable<FinanceTransaction>
+        path="/admin/finance/transactions"
+        title="Transactions"
+        countLabel={(n) => (n === 1 ? '1 transaction' : `${n} transactions`)}
+        columns={COLUMNS}
+        filters={FILTERS}
+        searchPlaceholder="Rechercher une personne"
+        fixed={userId ? { userId } : undefined}
+        ignoreKeys={['userId']}
+        refreshKey={refresh}
+        onLoaded={(r) => setReconciliation((r as FinanceTransactionsResponse).reconciliation)}
+        rowActions={(t, close) => (
+          <>
+            <MenuItem ariaLabel={`Détails : ${label(t)}`} onClick={() => { close(); setOpen(t); }}>
+              Détails
+            </MenuItem>
+            {refundable(t) && !isMine(t, me) && (
+              <MenuItem accent ariaLabel={`Rembourser : ${label(t)}`} onClick={() => { close(); setRefunding(t); }}>
+                Rembourser
+              </MenuItem>
+            )}
+          </>
+        )}
+        empty="Aucune transaction."
+        canExport
+      />
 
       {open && <TransactionDrawer row={open} onClose={() => setOpen(null)} onChanged={retry} say={say} />}
       {refunding && (
