@@ -10,6 +10,8 @@
    Values are the redesign's `data-variant="clair"` / `"sombre"` custom properties, verbatim. */
 :root {
   --paper: #ececec;
+  /* Owner 2026-12-17: the body paper is a quiet vertical gradient from --paper to this deeper, warmer stop. */
+  --paper-2: #e2e1dd;
   --surface: #ffffff;
   --surface2: #f7f7f7;
   --rail: #e3e3e2;
@@ -76,6 +78,7 @@
   :root[data-theme="system"] {
     color-scheme: dark;
     --paper: #1b1b1d;
+    --paper-2: #141415;
     --surface: #232325;
     --surface2: #2a2a2c;
     --rail: #202022;
@@ -206,8 +209,10 @@ body {
 
 body {
   font-family: var(--font-body);
-  /* Redesign: flat grey paper, no halftone. */
+  /* Redesign: grey paper, no halftone; a quiet gradient to --paper-2 (owner 2026-12-17), fixed so long pages never band. */
   background-color: var(--paper);
+  background-image: linear-gradient(180deg, var(--paper), var(--paper-2));
+  background-attachment: fixed;
   color: var(--ink);
   /* Sticky footer: column layout + main flex:1 pushes LegalFooter to the bottom on short pages */
   min-height: 100dvh;

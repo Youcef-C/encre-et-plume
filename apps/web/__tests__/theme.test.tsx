@@ -54,4 +54,15 @@ describe('ThemeProvider — follows the system setting', () => {
     expect(dark).toMatch(/:root\[data-theme="system"\]\s*\{[^}]*--paper: #1b1b1d;/);
     expect(css).not.toMatch(/:root\[data-theme="dark"\]/);
   });
+
+  it('the body paper is a quiet gradient from --paper to --paper-2, a second stop in each theme (owner 2026-12-17)', () => {
+    const css = readFileSync(join(__dirname, '../app/globals.css'), 'utf8');
+    const light = css.slice(css.indexOf(':root {'), css.indexOf('@media (prefers-color-scheme: dark)'));
+    const dark = css.slice(css.indexOf('@media (prefers-color-scheme: dark)'));
+    expect(light).toMatch(/--paper-2: #[0-9a-f]{6};/);
+    expect(dark).toMatch(/:root\[data-theme="system"\]\s*\{[^}]*--paper-2: #[0-9a-f]{6};/);
+    const body = [...css.matchAll(/\nbody \{[^}]*\}/g)].map((m) => m[0]).join('\n');
+    expect(body).toMatch(/background-image: linear-gradient\([^)]*var\(--paper\)[^)]*var\(--paper-2\)\)/);
+    expect(body).toMatch(/background-attachment: fixed/);
+  });
 });
