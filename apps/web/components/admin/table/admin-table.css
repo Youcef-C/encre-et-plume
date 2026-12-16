@@ -9,9 +9,14 @@
 .adm-sort:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .adm-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 12px; font-size: 13px; }
 .adm-state { padding: 32px 16px; text-align: center; color: var(--muted2); font-size: 14px; }
+.adm-mobile-only { display: none; }
+.adm-bar { gap: 12px; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.adm-table-wrap[aria-busy="true"] .adm-table { opacity: 0.6; }
+.adm-table-wrap .ep-btn-compact, .adm-table-wrap .ep-input, .adm-sort { min-height: 44px; min-width: 44px; }
 .adm-date { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
 
 @media (max-width: 767px) {
+  .adm-mobile-only { display: flex; }
   .adm-table thead { display: none; }
   .adm-table, .adm-table tbody, .adm-table tr, .adm-table td { display: block; width: 100%; }
   .adm-table tr { border-bottom: 1px solid var(--line); padding: 8px 0; }

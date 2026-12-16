@@ -105,4 +105,42 @@ describe('AdminTable', () => {
     expect(screen.getByText('Ces filtres ne sont pas valides.')).toBeInTheDocument();
     expect(replace).toHaveBeenLastCalledWith('/admin/users', { scroll: false });
   });
+
+  it('keeps the sort button mounted and focused while the next page loads', async () => {
+    render(ui());
+    await screen.findByText('a@x.fr');
+    adminList.mockReturnValue(new Promise(() => {}));
+    const btn = screen.getByRole('button', { name: 'Courriel' });
+    btn.focus();
+    fireEvent.click(btn);
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /Courriel/ })).toBe(btn);
+    expect(btn).toHaveFocus();
+  });
+
+  it('writes select, yesno and daterange filters and resets the page', async () => {
+    sp = new URLSearchParams('page=3');
+    const f = [
+      { key: 'state', label: 'Statut', kind: 'select', options: [{ value: 'open', label: 'Ouvert' }] },
+      { key: 'verified', label: 'Vérifié', kind: 'yesno' },
+      { key: 'created', label: 'Création', kind: 'daterange' },
+    ];
+    render(ui({ filters: f }));
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Statut' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Ouvert' }));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?state=open', { scroll: false });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Vérifié' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Oui' }));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?verified=true', { scroll: false });
+    fireEvent.change(screen.getByLabelText('Création du'), { target: { value: '2026-01-02' } });
+    fireEvent.change(screen.getByLabelText('Création au'), { target: { value: '2026-02-03' } });
+    // the mocked URL is not re-rendered between steps, so each write is checked on its own
+    expect(replace.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining([
+      '/admin/users?verified=true',
+      '/admin/users?createdFrom=2026-01-02',
+    ]));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?createdTo=2026-02-03', { scroll: false });
+    expect(replace.mock.calls.every((c) => !c[0].includes('page='))).toBe(true);
+  });
 });

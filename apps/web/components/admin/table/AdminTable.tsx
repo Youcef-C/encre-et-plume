@@ -3,7 +3,7 @@
 // AD-1: the shared admin management table (server-side search, sort, filters, pagination, bulk actions,
 // CSV export). All state is in the URL (see useAdminListState); the server contract is admin-list.ts.
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ADMIN_LIST_SIZES } from '@encre-et-plume/shared';
 import { adminExportUrl, adminList } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
@@ -64,7 +64,11 @@ export default function AdminTable<T extends { id: string }>(props: {
     () => adminList<T>(path, params),
     [path, paramsKey, props.refreshKey],
   );
-  const items = list.data?.items ?? [];
+  // Keep the previous page on screen while the next one loads, so header controls stay mounted and focused.
+  const lastData = useRef(list.data);
+  if (list.data) lastData.current = list.data;
+  const shown = list.data ?? lastData.current;
+  const items = shown?.items ?? [];
 
   // Selection never outlives the query that produced it.
   useEffect(() => setSelected([]), [paramsKey, props.refreshKey]);
@@ -78,7 +82,8 @@ export default function AdminTable<T extends { id: string }>(props: {
 
   const filterValue = (key: string) => params.filters[key] ?? [];
   const hasCols = Boolean(bulkActions.length) || props.canExport;
-  const pages = list.data ? Math.max(1, Math.ceil(list.data.total / list.data.size)) : 1;
+  const pages = shown ? Math.max(1, Math.ceil(shown.total / shown.size)) : 1;
+  const sortable = columns.filter((c) => c.sortable);
 
   function filterControl(f: AdminFilter) {
     if (f.kind === 'multi')
@@ -143,7 +148,7 @@ export default function AdminTable<T extends { id: string }>(props: {
         )}
       </div>
     );
-  } else if (list.state === 'loading') {
+  } else if (!shown) {
     body = <div className="adm-state" role="status">Chargement…</div>;
   } else if (items.length === 0) {
     body = <div className="adm-state">{props.empty}</div>;
@@ -228,10 +233,10 @@ export default function AdminTable<T extends { id: string }>(props: {
   }
 
   return (
-    <section className="adm-table-wrap" aria-label={props.title}>
+    <section className="adm-table-wrap" aria-label={props.title} aria-busy={list.state === 'loading'}>
       <div className="adm-table-bar">
         <h2 style={{ fontSize: 16, margin: 0 }}>{props.title}</h2>
-        {list.data && <span style={{ color: 'var(--muted2)', fontSize: 13 }}>{props.countLabel(list.data.total)}</span>}
+        {shown && <span style={{ color: 'var(--muted2)', fontSize: 13 }}>{props.countLabel(shown.total)}</span>}
         <input
           type="search"
           className="ep-input"
@@ -271,6 +276,31 @@ export default function AdminTable<T extends { id: string }>(props: {
           )}
         </div>
       )}
+      <div className="adm-mobile-only adm-bar">
+        {sortable.length > 0 && (
+          <OnBrandSelect
+            aria-label="Trier par"
+            value={params.sort ? `${params.sort}:${params.dir ?? 'asc'}` : ''}
+            onChange={(e) => {
+              const [k, d] = e.target.value.split(':');
+              st.setSort(k || null, d);
+            }}
+          >
+            <option value="">Trier par</option>
+            {sortable.flatMap((c) => [
+              <option key={c.key + 'a'} value={`${c.key}:asc`}>{`${c.label} (croissant)`}</option>,
+              <option key={c.key + 'd'} value={`${c.key}:desc`}>{`${c.label} (décroissant)`}</option>,
+            ])}
+          </OnBrandSelect>
+        )}
+        {bulkActions.length > 0 && items.length > 0 && (
+          <OnBrandCheckbox
+            label="Tout sélectionner sur cette page"
+            checked={allOn}
+            onChange={() => setSelected(allOn ? [] : items.map((r) => r.id))}
+          />
+        )}
+      </div>
       {body}
       <div className="adm-foot">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>

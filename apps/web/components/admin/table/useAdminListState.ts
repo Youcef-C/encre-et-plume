@@ -78,6 +78,18 @@ export function useAdminListState() {
       n.delete('page');
     });
 
+  const setSort = (key: string | null, dir = 'asc') =>
+    write((n) => {
+      if (key) {
+        n.set('sort', key);
+        n.set('dir', dir);
+      } else {
+        n.delete('sort');
+        n.delete('dir');
+      }
+      n.delete('page');
+    });
+
   const reset = () => {
     setQ('');
     setDebouncedQ('');
@@ -97,6 +109,7 @@ export function useAdminListState() {
         n.delete('page');
       }),
     toggleSort,
+    setSort,
     reset,
   };
 }
