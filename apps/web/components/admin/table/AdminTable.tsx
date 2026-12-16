@@ -224,7 +224,7 @@ export default function AdminTable<T extends { id: string }>(props: {
   } else {
     body = (
       <div className="adm-scroll">
-      <table className="adm-table">
+      <table className={rowHref ? 'adm-table adm-clickable' : 'adm-table'}>
         <thead className="adm-head">
           <tr>
             {selectable && (

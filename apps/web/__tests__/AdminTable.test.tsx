@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 let sp = new URLSearchParams();
@@ -342,5 +343,20 @@ describe('AdminTable', () => {
       expect(container.querySelector('.adm-table-bar [aria-label="Lignes par page"]')).toBeNull();
       expect(container.querySelector('thead')).toHaveClass('adm-head');
     });
+  });
+
+  it('hovers rows with a theme token, pointer only with rowHref', async () => {
+    const css = readFileSync(`${__dirname}/../components/admin/table/admin-table.css`, 'utf8');
+    expect(css).toMatch(/tbody tr:hover > td[^{]*\{ background: var\(--surface2\)/);
+    expect(css).toMatch(/tbody tr:focus-within > td[^{]*\{ background: var\(--surface2\)/);
+    expect(css).toMatch(/td\.adm-act[^{]*\{ background: var\(--surface2\)/);
+    expect(css).toMatch(/\.adm-clickable tbody tr \{ cursor: pointer/);
+    const { container, unmount } = render(ui());
+    await screen.findByText('a@x.fr');
+    expect(container.querySelector('table')).not.toHaveClass('adm-clickable');
+    unmount();
+    const r = render(ui({ rowHref: (x: Row) => `/u/${x.id}` }));
+    await screen.findByText('a@x.fr');
+    expect(r.container.querySelector('table')).toHaveClass('adm-clickable');
   });
 });
