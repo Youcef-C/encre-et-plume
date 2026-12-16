@@ -51,6 +51,11 @@ export class ReportsAdminController {
     return this.service.counts();
   }
 
+  @Get('person/:id')
+  person(@Param('id', ParseUUIDPipe) id: string): Promise<{ displayName: string }> {
+    return this.service.person(id);
+  }
+
   @Get(':id')
   detail(@Param('id', ParseUUIDPipe) id: string): Promise<AdminReportDetail> {
     return this.service.detail(id);

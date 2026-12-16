@@ -137,6 +137,13 @@ describe('ReportsAdminService', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  it('names the person behind a reporter or target filter, 404 when gone', async () => {
+    const { svc, prisma } = make();
+    prisma.account.findFirst.mockResolvedValueOnce({ displayName: 'Aya' });
+    expect(await svc.person('a1')).toEqual({ displayName: 'Aya' });
+    await expect(svc.person('a2')).rejects.toThrow(NotFoundException);
+  });
+
   it('counts the three groups, resolved + dismissed together', async () => {
     const { svc } = make();
     expect(await svc.counts()).toEqual({ a_traiter: 3, en_cours: 0, resolu: 3 });

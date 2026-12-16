@@ -6,10 +6,11 @@ import type { AccountSummary } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 import ReportsAdmin from '../components/admin/ReportsAdmin';
 
-const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'), getAdminReport: vi.fn(), actOnReport: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'), getAdminReport: vi.fn(), getAdminReportPerson: vi.fn(), actOnReport: vi.fn() }));
 vi.mock('../lib/api', () => api);
 let search = '';
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/admin/signalements', useSearchParams: () => new URLSearchParams(search) }));
+const replace = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }), usePathname: () => '/admin/signalements', useSearchParams: () => new URLSearchParams(search) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...rest}>
@@ -28,6 +29,8 @@ beforeEach(() => {
   api.adminList.mockReset().mockResolvedValue(LIST);
   api.getAdminReport.mockReset().mockResolvedValue(DETAIL);
   api.actOnReport.mockReset();
+  api.getAdminReportPerson.mockReset().mockResolvedValue({ displayName: 'Aya Kimura' });
+  replace.mockReset();
 });
 
 describe('ReportsAdmin (AD-2)', () => {
@@ -132,6 +135,28 @@ describe('ReportsAdmin (AD-2)', () => {
     await screen.findByText('« Néon Sutra »');
     expect(api.adminList).toHaveBeenCalledWith('/admin/reports', expect.objectContaining({ filters: { reporter: ['u1'], target: ['u2'] } }));
     search = '';
+  });
+
+  it('shows a removable notice naming the person behind ?target, and removing it clears only that key', async () => {
+    search = 'target=0190aaaa-0000-7000-8000-000000000002&status=a_traiter';
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    expect(await screen.findByText('Signalements reçus par Aya Kimura')).toBeInTheDocument();
+    expect(api.getAdminReportPerson).toHaveBeenCalledWith('0190aaaa-0000-7000-8000-000000000002');
+    await user.click(screen.getByRole('button', { name: 'Retirer ce filtre' }));
+    expect(replace).toHaveBeenCalledWith('/admin/signalements?status=a_traiter', { scroll: false });
+    search = '';
+  });
+
+  it('names the reporter too, and shows no notice without the keys', async () => {
+    search = 'reporter=0190aaaa-0000-7000-8000-000000000001';
+    const { unmount } = render(<ReportsAdmin />);
+    expect(await screen.findByText('Signalements faits par Aya Kimura')).toBeInTheDocument();
+    unmount();
+    search = '';
+    render(<ReportsAdmin />);
+    await screen.findByText('« Néon Sutra »');
+    expect(screen.queryByRole('button', { name: 'Retirer ce filtre' })).not.toBeInTheDocument();
   });
 
   it('the row menu offers « Examiner »', async () => {

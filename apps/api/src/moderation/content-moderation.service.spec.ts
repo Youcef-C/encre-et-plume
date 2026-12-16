@@ -198,17 +198,37 @@ describe('ContentModerationService.bulk (AD-1)', () => {
     const { svc } = make();
     const spy = jest.spyOn(svc, 'setStatus').mockResolvedValueOnce({} as never).mockRejectedValueOnce(new ConflictException('Déjà fait.')).mockResolvedValueOnce({} as never);
     const res = await svc.bulk('staff', 'hidden', ' Plagiat ', ids.map((id) => ({ type: 'work' as const, id })));
-    expect(spy.mock.calls.map((c) => [c[1], c[2], c[3]])).toEqual(ids.map((id) => ['work', id, { action: 'revoke', motif: 'Plagiat' }]));
+    expect(spy.mock.calls.map((c) => [c[1], c[2], c[3], c[4]])).toEqual(ids.map((id) => ['work', id, { action: 'revoke', motif: 'Plagiat' }, { skipCaches: true }]));
     expect(res).toEqual({ done: 2, failed: [{ id: ids[1], reason: 'Déjà fait.' }] });
+  });
+
+  it('drops the caches once for the items that changed, not once per item; the single path still drops per call', async () => {
+    const { svc, redis } = make();
+    const spy = jest.spyOn(svc, 'dropCaches');
+    await svc.bulk('staff', 'hidden', 'Spam', ids.map((id) => ({ type: 'work' as const, id })));
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith('work', ids);
+    expect(redis.delByPattern.mock.calls.filter((c) => c[0] === 'home:*')).toHaveLength(1);
+    spy.mockClear();
+    await svc.setStatus('staff', 'work', 'w1', { action: 'revoke', motif: 'x' });
+    expect(spy).toHaveBeenCalledWith('work', ['w1']);
+  });
+
+  it('drops nothing when no item changed', async () => {
+    const { svc } = make();
+    jest.spyOn(svc, 'setStatus').mockRejectedValue(new ConflictException('x'));
+    const spy = jest.spyOn(svc, 'dropCaches');
+    await svc.bulk('staff', 'hidden', 'Spam', [{ type: 'work', id: ids[0] }]);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('visible restores; a blank reason is a 400 and touches nothing', async () => {
     const { svc } = make();
     const spy = jest.spyOn(svc, 'setStatus').mockResolvedValue({} as never);
     await svc.bulk('staff', 'visible', 'Erreur', [{ type: 'illustration', id: ids[0] }]);
-    expect(spy).toHaveBeenCalledWith('staff', 'illustration', ids[0], { action: 'restore', motif: 'Erreur' });
+    expect(spy).toHaveBeenCalledWith('staff', 'illustration', ids[0], { action: 'restore', motif: 'Erreur' }, { skipCaches: true });
     spy.mockClear();
-    expect(() => svc.bulk('staff', 'hidden', '  ', [{ type: 'work', id: ids[0] }])).toThrow(BadRequestException);
+    await expect(svc.bulk('staff', 'hidden', '  ', [{ type: 'work', id: ids[0] }])).rejects.toThrow(BadRequestException);
     expect(spy).not.toHaveBeenCalled();
   });
 });

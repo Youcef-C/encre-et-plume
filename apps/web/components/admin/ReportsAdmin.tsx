@@ -6,6 +6,7 @@
 // a failed action leaves the row in its prior status and toasts.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   ADMIN_REPORT_FILTERS,
   ADMIN_REPORT_FILTER_LABEL,
@@ -22,7 +23,7 @@ import {
   type ReportBulkAction,
   type ReportStatus,
 } from '@encre-et-plume/shared';
-import { actOnReport, adminBulk, getAdminReport } from '../../lib/api';
+import { actOnReport, adminBulk, getAdminReport, getAdminReportPerson } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
@@ -82,6 +83,31 @@ const FILTERS: AdminFilter[] = [
   { key: 'reason', label: 'Motif', kind: 'multi', options: REPORT_REASONS.map((r) => ({ value: r, label: REPORT_REASON_LABEL[r] })) },
 ];
 
+/** The `reporter` / `target` URL keys (from a user page) as a visible, removable notice. */
+function ScopeNotice({ param, prefix }: { param: 'target' | 'reporter'; prefix: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const sp = useSearchParams();
+  const id = sp.get(param);
+  const person = useFetchState(() => (id ? getAdminReportPerson(id) : Promise.resolve(null)), [id]);
+  if (!id) return null;
+  const remove = () => {
+    const next = new URLSearchParams(sp.toString());
+    next.delete(param);
+    next.delete('page');
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+  return (
+    <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: '10px 16px', marginBottom: 12, border: '1px dashed var(--ink)', borderRadius: 4 }}>
+      <b>{`${prefix} ${person.data?.displayName ?? (person.state === 'error' ? 'un compte introuvable' : '…')}`}</b>
+      <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={remove}>
+        Retirer ce filtre
+      </button>
+    </div>
+  );
+}
+
 export default function ReportsAdmin() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [bulk, setBulk] = useState<{ action: ReportBulkAction; rows: AdminReportItem[]; done: () => void } | null>(null);
@@ -127,6 +153,9 @@ export default function ReportsAdmin() {
       <h2 id="admin-reports-title" className="ep-page-title" style={{ fontSize: 28, marginBottom: 14 }}>
         Signalements
       </h2>
+
+      <ScopeNotice param="target" prefix="Signalements reçus par" />
+      <ScopeNotice param="reporter" prefix="Signalements faits par" />
 
       <AdminTable<AdminReportItem>
         path={PATH}

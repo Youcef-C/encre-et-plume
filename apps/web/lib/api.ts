@@ -1859,6 +1859,9 @@ import type {
   EditorDecisionRequest,
 } from '@encre-et-plume/shared';
 
+export const getAdminReportPerson = (id: string): Promise<{ displayName: string }> =>
+  request<{ displayName: string }>(`/admin/reports/person/${encodeURIComponent(id)}`);
+
 export const getAdminReportCounts = (): Promise<AdminReportCounts> => request<AdminReportCounts>('/admin/reports/counts');
 
 export const getAdminReport = (id: string): Promise<AdminReportDetail> =>

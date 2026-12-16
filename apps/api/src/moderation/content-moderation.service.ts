@@ -65,13 +65,13 @@ export class ContentModerationService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async setStatus(actorId: string, type: ContentType, id: string, dto: ContentStatusRequest): Promise<ContentStatusResponse> {
+  async setStatus(actorId: string, type: ContentType, id: string, dto: ContentStatusRequest, opts: { skipCaches?: boolean } = {}): Promise<ContentStatusResponse> {
     const motif = dto.motif?.trim() || null;
     const hide = dto.action === 'revoke';
     if (hide && !motif) throw new BadRequestException('Indiquez le motif de la révocation.');
     if (!(await this.target(type, id))) throw new NotFoundException(NOT_FOUND[type]);
     await this.prisma.$transaction((tx) => applyModeration(tx, type, id, hide ? 'hide' : 'unhide', actorId, { note: motif }));
-    await this.afterChange(type, id, hide, motif);
+    await this.afterChange(type, id, hide, motif, opts.skipCaches);
     // Built from what was just committed: no read after the commit that could turn it into a 500.
     return { id, type, moderation: hide ? { motif, at: new Date().toISOString() } : null };
   }
@@ -81,9 +81,9 @@ export class ContentModerationService {
    * old state, then tell the creators. Nothing consequential is silent; the decision is committed and audited,
    * so a failure here is logged (ids only) and never answers 500.
    */
-  async afterChange(type: ContentType, id: string, hidden: boolean, motif: string | null): Promise<void> {
+  async afterChange(type: ContentType, id: string, hidden: boolean, motif: string | null, skipCaches = false): Promise<void> {
     try {
-      await this.sideEffects(type, id, hidden, motif);
+      await this.sideEffects(type, id, hidden, motif, skipCaches);
     } catch (e) {
       this.logger.error(`moderation side effects failed for ${type} ${id}: ${(e as Error).message}`);
     }
@@ -103,10 +103,10 @@ export class ContentModerationService {
     if (ids.length) for (const pattern of PUBLIC_LIST_CACHES) await this.redis.delByPattern(pattern);
   }
 
-  private async sideEffects(type: ContentType, id: string, hidden: boolean, motif: string | null): Promise<void> {
+  private async sideEffects(type: ContentType, id: string, hidden: boolean, motif: string | null, skipCaches: boolean): Promise<void> {
     const target = await this.target(type, id);
     if (!target) return;
-    await this.dropCaches(type, [id]);
+    if (!skipCaches) await this.dropCaches(type, [id]);
 
     const message = hidden
       ? `${NOUN[type]} « ${target.title} » a été révoquée par l'équipe éditoriale : elle n'est plus visible du public, rien n'est supprimé.${motif ? ` Motif : ${motif}` : ''}`
@@ -121,12 +121,27 @@ export class ContentModerationService {
   }
 
   /** « Masquer » / « Rétablir » on many contents: the single `setStatus`, one by one (the reason is required). */
-  bulk(actorId: string, status: ContentBulkStatus, reason: string, ids: { type: ContentType; id: string }[]) {
+  async bulk(actorId: string, status: ContentBulkStatus, reason: string, ids: { type: ContentType; id: string }[]) {
     const motif = reason.trim();
     if (!motif) throw new BadRequestException('Un motif est requis.');
     if (!CONTENT_BULK_STATUSES.includes(status)) throw new BadRequestException('Statut invalide.');
     const typeOf = new Map(ids.map((i) => [i.id, i.type]));
-    return runBulk([...typeOf.keys()], (id) => this.setStatus(actorId, typeOf.get(id)!, id, { action: status === 'hidden' ? 'revoke' : 'restore', motif }));
+    // The caches (keyspace scans) are dropped once per type after the loop, not once per item.
+    const changed: Record<ContentType, string[]> = { work: [], illustration: [] };
+    const result = await runBulk([...typeOf.keys()], async (id) => {
+      const type = typeOf.get(id)!;
+      await this.setStatus(actorId, type, id, { action: status === 'hidden' ? 'revoke' : 'restore', motif }, { skipCaches: true });
+      changed[type].push(id);
+    });
+    for (const type of CONTENT_TYPES) {
+      if (!changed[type].length) continue;
+      try {
+        await this.dropCaches(type, changed[type]);
+      } catch (e) {
+        this.logger.error(`bulk cache drop failed for ${type}: ${(e as Error).message}`);
+      }
+    }
+    return result;
   }
 
   /** One type per list (works by default); the visibility states are or-ed. */

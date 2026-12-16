@@ -138,6 +138,13 @@ export class ReportsAdminService {
     return { items: rows.map(toItem), total, page: q.page, size: q.size };
   }
 
+  /** The name shown on the « reçus par » / « faits par » notice of the reports table. */
+  async person(id: string): Promise<{ displayName: string }> {
+    const a = await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select: { displayName: true } });
+    if (!a) throw new NotFoundException('Compte introuvable.');
+    return a;
+  }
+
   async count(q: ReportsListQuery): Promise<number> {
     return this.prisma.report.count({ where: await this.where(q) });
   }
