@@ -109,7 +109,7 @@ export default function ContractProposalModal({
   }
 
   const field = (fid: string, label: string, err: string | null, input: ReactNode) => (
-    <div style={{ flex: '1 1 140px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <label htmlFor={fid} style={sectionLabel}>
         {label}
       </label>
@@ -232,7 +232,7 @@ export default function ContractProposalModal({
                   ))}
                 </OnBrandSelect>,
               )}
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
                 {field(
                   `${id}-amount`,
                   'Montant garanti (€)',

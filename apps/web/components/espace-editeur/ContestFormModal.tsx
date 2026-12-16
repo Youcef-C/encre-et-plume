@@ -151,12 +151,13 @@ export default function ContestFormModal({
   const close = () => (created ? finish(created.contest) : onClose());
 
   const field = (fid: string, label: string, input: ReactNode) => (
-    <div style={{ flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <label htmlFor={fid} style={sectionLabel}>{label}</label>
       {input}
     </div>
   );
   const legend = (t: string) => <legend style={{ ...sectionLabel, fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--ink)', padding: 0, marginBottom: 6 }}>{t}</legend>;
+  const grid = (min: number) => ({ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`, gap: 12 }) as const;
   const set = { border: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } as const;
   const input = { padding: '10px 12px' } as const;
 
@@ -242,7 +243,7 @@ export default function ContestFormModal({
                 <button type="button" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => setAddingGenre(true)}>＋ Genre</button>
               )}
             </div>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <div style={grid(160)}>
               {field(`${id}-level`, 'Niveau', (
                 <OnBrandSelect id={`${id}-level`} value={level} onChange={(e) => setLevel(e.target.value as ContestLevel)} style={input}>
                   {CONTEST_LEVELS.map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
@@ -257,7 +258,7 @@ export default function ContestFormModal({
               {teams && field(`${id}-team`, "Taille maximale d'équipe", <input id={`${id}-team`} className="ep-input" inputMode="numeric" value={teamSize} onChange={(e) => setTeamSize(e.target.value)} style={input} />)}
             </div>
           </fieldset>
-          <fieldset style={{ ...set, flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          <fieldset style={{ ...set, ...grid(160) }}>
             <legend style={{ ...sectionLabel, fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--ink)', padding: 0, marginBottom: 6 }}>Dates</legend>
             {field(`${id}-start`, 'Début (facultatif)', <input id={`${id}-start`} type="date" className="ep-input" value={startAt} disabled={live} onChange={(e) => setStartAt(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
             {field(`${id}-dl`, 'Date limite', <input id={`${id}-dl`} type="date" className="ep-input" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
