@@ -57,14 +57,14 @@ test('a maintainer reviews the appeals queue: the response note is required, the
     id: 'a1', status: 'pending', message: 'Je ne savais pas.', createdAt: '2026-12-14T11:00:00.000Z', decisionNote: null, decidedAt: null, decidedByName: null,
     userId: 'u9', userName: 'Hugo Meyer', sanction: { id: 's1', level: 'suspension', reason: 'Liens promotionnels', startsAt: '2026-12-14T10:00:00.000Z', endsAt: '2026-12-21T10:00:00.000Z', active: true },
   };
-  await page.route(`${API}/admin/appeals?**`, (route) => route.fulfill({ json: { items: [item], page: 1, pageSize: 20, total: 1 } }));
+  await page.route(`${API}/admin/appeals?**`, (route) => route.fulfill({ json: { items: [item], page: 1, size: 25, total: 1 } }));
   let body: unknown = null;
   await page.route(`${API}/admin/appeals/a1`, async (route) => {
     body = route.request().postDataJSON();
     await route.fulfill({ status: 204 });
   });
   await page.goto('/admin/appels');
-  await expect(page.getByRole('heading', { name: 'Hugo Meyer' })).toBeVisible();
+  await page.getByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" }).click();
   await page.getByRole('combobox', { name: 'Décision pour Hugo Meyer' }).click();
   await page.getByRole('option', { name: 'Lever' }).click();
   await page.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }).click();
@@ -77,19 +77,25 @@ test('a maintainer reviews the appeals queue: the response note is required, the
 test('the console issues a suspension through the sanction dialog', async ({ page }) => {
   await as(page, 'admin');
   await page.route(`${API}/admin/users**`, (route) =>
-    route.fulfill({ json: { items: [{ id: 'u1', displayName: 'Yuki Moreau', email: 'y@x.fr', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, suspendedUntil: null }], page: 1, pageSize: 20, total: 1 } }),
+    route.fulfill({
+      json: {
+        items: [{ id: 'u1', displayName: 'Yuki Moreau', email: 'y@x.fr', role: 'utilisateur', slug: 'yuki', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z', status: 'active', emailVerified: true, publisherVerified: false, worksPublished: 0, reportsOpen: 0, sanctionTypes: [], banReason: null, bannedAt: null, suspendedUntil: null }],
+        page: 1,
+        size: 25,
+        total: 1,
+      },
+    }),
   );
   let body: unknown = null;
-  await page.route(`${API}/admin/users/u1/sanctions`, async (route) => {
+  await page.route(`${API}/admin/users/bulk`, async (route) => {
     body = route.request().postDataJSON();
-    await route.fulfill({ status: 204 });
+    await route.fulfill({ json: { done: 1, failed: [] } });
   });
   await page.goto('/admin/utilisateurs');
-  await page.getByRole('button', { name: 'Sanctionner Yuki Moreau' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Sanctionner ce compte' });
-  await dialog.getByRole('combobox', { name: 'Niveau de sanction' }).click();
-  await page.getByRole('option', { name: 'Suspension temporaire' }).click();
+  await page.getByRole('button', { name: 'Actions' }).first().click();
+  await page.getByRole('menuitem', { name: 'Suspendre Yuki Moreau' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Suspendre' });
   await dialog.getByLabel('Motif de la sanction').fill('Spam');
   await dialog.getByRole('button', { name: 'Suspendre' }).click();
-  await expect.poll(() => body).toEqual({ reason: 'Spam', sourceContext: 'profil', sourceId: 'u1', level: 'suspension', durationHours: 168 });
+  await expect.poll(() => body).toEqual({ ids: ['u1'], action: 'suspend', reason: 'Spam', durationHours: 168 });
 });

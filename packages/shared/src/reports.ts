@@ -1,4 +1,5 @@
 import type { ModerationStatus } from './moderation.js';
+import type { AdminListResponse } from './admin-list.js';
 // PUB-6 — « Signaler ». MC-10 adds 'message' (a private message, read by staff through AD-11).
 export const REPORT_TARGET_TYPES = ['work', 'illustration', 'comment', 'profile', 'review', 'message'] as const;
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
@@ -75,12 +76,10 @@ export interface AdminReportItem {
   status: ReportStatus;
   createdAt: string;
 }
-export interface AdminReportsResponse {
-  items: AdminReportItem[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type AdminReportsResponse = AdminListResponse<AdminReportItem>;
+/** POST /admin/reports/bulk: the decisions that need no per-report choice; the note is required. */
+export const REPORT_BULK_ACTIONS = ['dismiss', 'resolve'] as const;
+export type ReportBulkAction = (typeof REPORT_BULK_ACTIONS)[number];
 export type AdminReportCounts = Record<AdminReportFilter, number>;
 
 export interface AdminReportHistoryEntry {

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ACCOUNT_SEARCH_MAX } from '@encre-et-plume/shared';
-import { AccountsService } from './accounts.service';
+import { AccountsService, type UsersQuery } from './accounts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import type { ConnectionsService } from '../connections/connections.service';
@@ -36,6 +36,7 @@ describe('AccountsService', () => {
   let prisma: {
     account: { findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock; count: jest.Mock };
     roleChangeAudit: { create: jest.Mock };
+    workCreator?: { groupBy: jest.Mock };
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
@@ -117,36 +118,119 @@ describe('AccountsService', () => {
   });
 
   describe('AD-1: listUsers', () => {
-    it('paginates, filters by role and searches name or email', async () => {
-      prisma.account.findMany.mockResolvedValue([{ ...BASE_ACCOUNT, sanctions: [] }]);
+    const query = (over: Partial<UsersQuery> = {}, filters: UsersQuery['filters'] = {}): UsersQuery => ({ sort: 'createdAt', dir: 'desc', page: 1, size: 25, ...over, filters });
+    const where = () => prisma.account.findMany.mock.calls[0][0].where;
+    beforeEach(() => {
+      prisma.account.findMany.mockResolvedValue([{ ...BASE_ACCOUNT, emailVerifiedAt: new Date('2026-01-02'), sanctions: [] }]);
       prisma.account.count.mockResolvedValue(41);
-      const res = await service.listUsers({ role: 'editor', search: ' yuki ', page: 3 });
-      const args = prisma.account.findMany.mock.calls[0][0];
-      expect(args.where).toEqual({
-        deletedAt: null,
-        role: 'editor',
-        OR: [
-          { displayName: { contains: 'yuki', mode: 'insensitive' } },
-          { email: { contains: 'yuki', mode: 'insensitive' } },
-        ],
-      });
-      expect(args.skip).toBe(40);
-      expect(args.take).toBe(20);
-      expect(res).toMatchObject({ page: 3, pageSize: 20, total: 41 });
+      jest.spyOn(service, 'countsFor').mockResolvedValue(new Map([['cuid-1', { worksPublished: 3, reportsOpen: 2 }]]));
+    });
+
+    it('answers {items,total,page,size} with the row fields and the live counts', async () => {
+      const res = await service.listUsers(query({ page: 3, size: 50 }));
+      expect(res).toMatchObject({ total: 41, page: 3, size: 50 });
+      expect(prisma.account.findMany.mock.calls[0][0]).toMatchObject({ skip: 100, take: 50 });
       expect(res.items[0]).toEqual({
-        id: 'cuid-1', displayName: 'Yuki Moreau', email: 'yuki@test.com', role: 'utilisateur',
-        slug: 'yuki-moreau', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, suspendedUntil: null,
+        id: 'cuid-1', displayName: 'Yuki Moreau', email: 'yuki@test.com', role: 'utilisateur', slug: 'yuki-moreau', avatarUrl: null,
+        createdAt: '2026-01-01T00:00:00.000Z', status: 'active', emailVerified: true, publisherVerified: false, worksPublished: 3, reportsOpen: 2,
+        sanctionTypes: [], banReason: null, bannedAt: null, suspendedUntil: null,
+      });
+    });
+
+    it('maps each sort to its column, with the id as tie-break', async () => {
+      await service.listUsers(query({ sort: 'name', dir: 'asc' }));
+      expect(prisma.account.findMany.mock.calls[0][0].orderBy).toEqual([{ displayName: 'asc' }, { id: 'asc' }]);
+      await service.listUsers(query({ sort: 'createdAt', dir: 'desc' }));
+      expect(prisma.account.findMany.mock.calls[1][0].orderBy).toEqual([{ createdAt: 'desc' }, { id: 'asc' }]);
+    });
+
+    it('filters by roles, verification flags and search (name, e-mail, profile address)', async () => {
+      await service.listUsers(query({ q: ' yuki ' }, { role: ['admin', 'editor'], emailVerified: ['yes'], publisherVerified: ['no'] }));
+      expect(where()).toEqual({
+        deletedAt: null,
+        role: { in: ['admin', 'editor'] },
+        emailVerifiedAt: { not: null },
+        verified: false,
+        AND: [{ OR: [{ displayName: { contains: 'yuki', mode: 'insensitive' } }, { email: { contains: 'yuki', mode: 'insensitive' } }, { profileSlug: { contains: 'yuki', mode: 'insensitive' } }] }],
       });
     });
 
     it('AD-6: filters by status and shows the active ban reason', async () => {
-      prisma.account.findMany.mockResolvedValue([{ ...BASE_ACCOUNT, bannedAt: new Date('2026-12-01'), sanctions: [{ type: 'ban', reason: 'Harcèlement', endsAt: null }] }]);
-      prisma.account.count.mockResolvedValue(1);
-      const res = await service.listUsers({ status: 'banned' });
-      expect(prisma.account.findMany.mock.calls[0][0].where).toEqual({ deletedAt: null, bannedAt: { not: null } });
-      expect(res.items[0]).toMatchObject({ status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z' });
-      await service.listUsers({ status: 'active' });
-      expect(prisma.account.findMany.mock.calls[1][0].where).toMatchObject({ deletedAt: null, bannedAt: null });
+      prisma.account.findMany.mockResolvedValue([{ ...BASE_ACCOUNT, bannedAt: new Date('2026-12-01'), emailVerifiedAt: null, sanctions: [{ type: 'ban', reason: 'Harcèlement', endsAt: null }] }]);
+      const res = await service.listUsers(query({}, { status: ['banned'] }));
+      expect(where()).toEqual({ deletedAt: null, AND: [{ OR: [{ bannedAt: { not: null } }] }] });
+      expect(res.items[0]).toMatchObject({ status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z', sanctionTypes: ['ban'] });
+    });
+
+    it('bounds createdAt by Paris days, the « to » day inclusive through 23:59:59', async () => {
+      await service.listUsers(query({}, { createdFrom: ['2026-07-01'], createdTo: ['2026-07-31'] }));
+      expect(where().createdAt).toEqual({ gte: new Date('2026-06-30T22:00:00.000Z'), lt: new Date('2026-07-31T22:00:00.000Z') });
+      await service.listUsers(query({}, { createdFrom: ['2026-01-15'], createdTo: ['2026-01-15'] }));
+      expect(prisma.account.findMany.mock.calls[1][0].where.createdAt).toEqual({ gte: new Date('2026-01-14T23:00:00.000Z'), lt: new Date('2026-01-15T23:00:00.000Z') });
+    });
+
+    it.each([
+      ['role', ['king']],
+      ['status', ['gone']],
+      ['emailVerified', ['maybe']],
+      ['publisherVerified', ['yes', 'no']],
+      ['createdFrom', ['2026-02-31']],
+      ['createdFrom', ['2026-13-01']],
+      ['createdFrom', ['2026-00-10']],
+      ['createdTo', ['2026-01-32']],
+      ['createdTo', ['yesterday']],
+    ])('rejects an unknown %s value with a 400', async (key, vals) => {
+      await expect(service.listUsers(query({}, { [key]: vals }))).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.account.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('AD-1: countsFor', () => {
+    it('is empty for no ids and zero-fills accounts without rows', async () => {
+      expect((await service.countsFor([])).size).toBe(0);
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      prisma.workCreator = { groupBy: jest.fn().mockResolvedValue([{ accountId: 'a', _count: { _all: 2 } }]) };
+      prisma.$queryRaw.mockResolvedValue([{ id: 'b', n: 4 }]);
+      expect(await service.countsFor(['a', 'b'])).toEqual(new Map([['a', { worksPublished: 2, reportsOpen: 0 }], ['b', { worksPublished: 0, reportsOpen: 4 }]]));
+    });
+  });
+
+  describe('AD-1: userDetail', () => {
+    const mockDetail = () => {
+      jest.spyOn(service, 'usersRange').mockResolvedValue([{ id: 'cuid-1', displayName: 'Yuki Moreau', email: 'yuki@test.com', role: 'utilisateur', slug: 'yuki-moreau', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z', status: 'warned', emailVerified: true, publisherVerified: false, worksPublished: 1, reportsOpen: 2, sanctionTypes: ['warning'], banReason: null, bannedAt: null, suspendedUntil: null }]);
+      Object.assign(prisma, {
+        account: { ...prisma.account, findUnique: jest.fn().mockResolvedValue({ emailVerifiedAt: new Date('2026-01-02') }) },
+        sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's1', type: 'warning', reason: 'Spam', endsAt: null }]), count: jest.fn().mockResolvedValue(4) },
+        workCreator: { findMany: jest.fn().mockResolvedValue([{ work: { id: 'w1', title: 'Kuro', slug: 'kuro', publishedAt: new Date('2026-02-01') } }]) },
+        project: { findMany: jest.fn().mockResolvedValue([{ id: 'p1', title: 'Brouillon', slug: null }]), count: jest.fn().mockResolvedValue(1) },
+        follow: { count: jest.fn().mockResolvedValue(7) },
+        report: { count: jest.fn().mockResolvedValueOnce(3).mockResolvedValueOnce(5) },
+        comment: { findMany: jest.fn().mockResolvedValue([]) },
+        review: { findMany: jest.fn().mockResolvedValue([]) },
+        message: { findMany: jest.fn().mockResolvedValue([]) },
+        illustration: { findMany: jest.fn().mockResolvedValue([]) },
+      });
+    };
+
+    it('adds the counts, the active sanctions, the works and the projects to the row', async () => {
+      mockDetail();
+      const d = await service.userDetail('cuid-1');
+      expect(d).toMatchObject({
+        id: 'cuid-1',
+        status: 'warned',
+        emailVerifiedAt: '2026-01-02T00:00:00.000Z',
+        activeSanctions: [{ id: 's1', type: 'warning', reason: 'Spam', endsAt: null }],
+        counts: { worksPublished: 1, projects: 1, followers: 7, reportsFiled: 3, reportsReceived: 5, sanctions: 4 },
+        works: [{ id: 'w1', title: 'Kuro', slug: 'kuro', publishedAt: '2026-02-01T00:00:00.000Z' }],
+        projects: [{ id: 'p1', title: 'Brouillon', slug: null }],
+      });
+      const q = (prisma as unknown as { project: { findMany: jest.Mock } }).project.findMany.mock.calls[0][0];
+      expect(q.take).toBe(50);
+    });
+
+    it('404 « Compte introuvable. » for an unknown or deleted account', async () => {
+      jest.spyOn(service, 'usersRange').mockResolvedValue([]);
+      await expect(service.userDetail('nope')).rejects.toThrow(new NotFoundException('Compte introuvable.'));
     });
   });
 

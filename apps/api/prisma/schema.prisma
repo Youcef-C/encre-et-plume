@@ -262,6 +262,8 @@ model Account {
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
   @@index([bannedAt]) // AD-6: status filter of the admin user list
+  @@index([createdAt]) // AD-1: admin user list default sort
+  @@index([role]) // AD-1: admin user list role filter and sort
   projectJobs ProjectJob[] // CS-9 / CS-12: the exports and duplicates this account asked for
 }
 

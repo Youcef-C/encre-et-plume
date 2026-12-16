@@ -80,7 +80,7 @@ test('AD2-R1: a message report opens its conversation through the oversight view
   );
   const report = { id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Yuki Moreau', reason: 'spam', status: 'queued', createdAt: '2026-12-14T08:00:00.000Z' };
   await page.route(`${API}/admin/reports/counts**`, (route) => route.fulfill({ json: { a_traiter: 1, en_cours: 0, resolu: 0 } }));
-  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, size: 25 } }));
   await page.route(`${API}/admin/reports/r7`, (route) =>
     route.fulfill({
       json: { ...report, targetId: 'm1', targetPath: '/admin/messages/c-dm', details: null, reporterName: 'Léa Martin', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, targetBanned: false, history: [] },
@@ -162,7 +162,7 @@ test('AD2-R2: « Retirer le message » in the report panel asks first, then remo
   const detail = { ...report, targetId: 'm1', targetPath: '/admin/messages/c-dm', details: null, reporterName: 'Léa Martin', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: 'visible', targetBanned: false, history: [] };
   let patched: unknown = null;
   await page.route(`${API}/admin/reports/counts**`, (route) => route.fulfill({ json: { a_traiter: 1, en_cours: 0, resolu: 0 } }));
-  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, size: 25 } }));
   await page.route(`${API}/admin/reports/r8`, (route) => {
     if (route.request().method() === 'PATCH') {
       patched = route.request().postDataJSON();

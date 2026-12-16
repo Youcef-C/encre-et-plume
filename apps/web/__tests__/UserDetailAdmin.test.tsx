@@ -1,0 +1,94 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AdminUserDetail } from '@encre-et-plume/shared';
+import UserDetailAdmin from '../components/admin/UserDetailAdmin';
+
+const api = vi.hoisted(() => ({
+  getAdminUserDetail: vi.fn(),
+  getFinanceUserSummary: vi.fn(),
+  getUserActionLog: vi.fn(),
+  getUserSanctions: vi.fn(),
+  bulkUsers: vi.fn(),
+  liftSanction: vi.fn(),
+  resendUserVerificationEmail: vi.fn(),
+}));
+vi.mock('../lib/api', () => api);
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock('next/navigation', () => ({ usePathname: () => '/admin/utilisateurs/u1', useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
+vi.mock('../components/actionlog/ActionLogTable', () => ({ default: () => <p>Journal de la personne</p> }));
+
+const USER: AdminUserDetail = {
+  id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z',
+  status: 'suspended', emailVerified: true, publisherVerified: false, worksPublished: 1, reportsOpen: 2, sanctionTypes: ['suspension'], banReason: null, bannedAt: null, suspendedUntil: '2026-12-31T10:00:00.000Z',
+  emailVerifiedAt: '2026-01-02T00:00:00.000Z',
+  activeSanctions: [{ id: 's1', type: 'suspension', reason: 'Spam', endsAt: '2026-12-31T10:00:00.000Z' }],
+  counts: { worksPublished: 1, projects: 1, followers: 7, reportsFiled: 3, reportsReceived: 5, sanctions: 4 },
+  works: [{ id: 'w1', title: 'Kuro', slug: 'kuro', publishedAt: '2026-02-01T00:00:00.000Z' }],
+  projects: [{ id: 'p1', title: 'Brouillon', slug: 'brouillon' }],
+};
+
+beforeEach(() => {
+  api.getAdminUserDetail.mockReset().mockResolvedValue(USER);
+  api.getFinanceUserSummary.mockReset().mockResolvedValue({
+    person: { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com' },
+    payments: { count: 2, totalCents: 2500, refundedCents: 0 },
+    donations: { count: 1, totalCents: 500 },
+    balance: { availableCents: 1250, pendingCents: 300 },
+  });
+});
+
+const open = async (tab: string) => {
+  render(<UserDetailAdmin id="u1" />);
+  await screen.findByRole('heading', { name: 'Yuki Moreau' });
+  await userEvent.click(screen.getByRole('tab', { name: tab }));
+};
+
+describe('UserDetailAdmin', () => {
+  it('shows the identity, the status and the actions in the header', async () => {
+    render(<UserDetailAdmin id="u1" />);
+    expect(await screen.findByRole('heading', { name: 'Yuki Moreau' })).toBeInTheDocument();
+    expect(screen.getByText('yuki@example.com')).toBeInTheDocument();
+    expect(screen.getByText('Suspendu')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Suspendu jusqu/ })).toBeInTheDocument();
+    for (const a of ['Changer le rôle', 'Avertir', 'Suspendre', 'Bannir', 'Lever la sanction']) expect(screen.getByRole('button', { name: a })).toBeInTheDocument();
+  });
+
+  it('has the seven tabs and moves between them with the arrow keys', async () => {
+    render(<UserDetailAdmin id="u1" />);
+    await screen.findByRole('heading', { name: 'Yuki Moreau' });
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Aperçu', 'Sanctions', 'Œuvres et projets', 'Signalements', 'Finances', 'Journal', 'Messages']);
+    screen.getByRole('tab', { name: 'Aperçu' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Sanctions' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Sanctions' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('Signalements links to the target and reporter filters', async () => {
+    await open('Signalements');
+    expect(screen.getByRole('link', { name: /reçus/ })).toHaveAttribute('href', '/admin/signalements?target=u1');
+    expect(screen.getByRole('link', { name: /faits/ })).toHaveAttribute('href', '/admin/signalements?reporter=u1');
+  });
+
+  it('Journal shows the per-person log', async () => {
+    await open('Journal');
+    expect(await screen.findByText('Journal de la personne')).toBeInTheDocument();
+  });
+
+  it('Messages links to the person conversations', async () => {
+    await open('Messages');
+    expect(screen.getByRole('link', { name: /conversations/ })).toHaveAttribute('href', '/admin/messages/personne/u1');
+  });
+
+  it('Finances shows the summary and links to the finance page', async () => {
+    await open('Finances');
+    expect(await screen.findByText('12,50 €')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /finances/ })).toHaveAttribute('href', '/admin/finances/utilisateurs/u1');
+  });
+});

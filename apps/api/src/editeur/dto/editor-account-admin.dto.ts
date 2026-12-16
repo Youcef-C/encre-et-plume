@@ -1,25 +1,11 @@
-import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import {
+  ADMIN_BULK_MAX,
   EDITOR_DECISIONS,
   EDITOR_DECISION_REASON_MAX,
-  EDITOR_VERIFICATION_STATUSES,
   type EditorDecision,
   type EditorDecisionRequest,
-  type EditorVerificationStatus,
 } from '@encre-et-plume/shared';
-
-export class ListEditorAccountsQueryDto {
-  @IsOptional()
-  @IsIn(EDITOR_VERIFICATION_STATUSES)
-  status: EditorVerificationStatus = 'pending';
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page: number = 1;
-}
 
 export class EditorDecisionDto implements EditorDecisionRequest {
   @IsIn(EDITOR_DECISIONS)
@@ -29,4 +15,12 @@ export class EditorDecisionDto implements EditorDecisionRequest {
   @IsString()
   @MaxLength(EDITOR_DECISION_REASON_MAX)
   reason?: string;
+}
+
+export class BulkEditorDecisionDto extends EditorDecisionDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(ADMIN_BULK_MAX)
+  @IsUUID('all', { each: true })
+  ids!: string[];
 }

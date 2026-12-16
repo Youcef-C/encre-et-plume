@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AccountSummary, AdminAppealsResponse, AdminUsersResponse, SanctionDto } from '@encre-et-plume/shared';
+import type { AccountSummary, AdminAppealItem, AdminListResponse, AdminUsersResponse, SanctionDto } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 import { RoleSimulationProvider } from '../lib/role';
 import UsersAdmin from '../components/admin/UsersAdmin';
@@ -11,14 +11,13 @@ import AppealLinkClient from '../components/sanctions/AppealLinkClient';
 import SanctionBanner from '../components/SanctionBanner';
 
 const api = vi.hoisted(() => ({
-  getAdminUsers: vi.fn(),
+  adminList: vi.fn(),
+  adminExportUrl: vi.fn((path: string) => `http://api.test${path}/export?`),
   changeUserRole: vi.fn(),
-  banUser: vi.fn(),
-  unbanUser: vi.fn(),
-  sanctionUser: vi.fn(),
+  bulkUsers: vi.fn(),
+  resendUserVerificationEmail: vi.fn(),
   getUserSanctions: vi.fn(),
   liftSanction: vi.fn(),
-  getAdminAppeals: vi.fn(),
   decideAppeal: vi.fn(),
   getMySanctions: vi.fn(),
   acknowledgeSanction: vi.fn(),
@@ -28,7 +27,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams('token=tok'), usePathname: () => '/' }));
+const SP = new URLSearchParams('token=tok');
+vi.mock('next/navigation', () => ({ useSearchParams: () => SP, usePathname: () => '/', useRouter: () => ({ replace: vi.fn() }) }));
 
 const sanction = (over: Partial<SanctionDto> = {}): SanctionDto => ({
   id: 's1', level: 'suspension', reason: 'Liens promotionnels', startsAt: '2026-12-14T10:00:00.000Z', endsAt: '2026-12-21T10:00:00.000Z', active: true,
@@ -40,6 +40,7 @@ const as = (ui: React.ReactNode, role: AccountSummary['role'] = 'utilisateur') =
 
 beforeEach(() => {
   for (const f of Object.values(api)) f.mockReset();
+  api.adminExportUrl.mockImplementation((path: string) => `http://api.test${path}/export?`);
 });
 
 describe('the sanctioned person: notice and appeal (AD-13)', () => {
@@ -143,19 +144,23 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
   });
 });
 
+async function openAppeal(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" }));
+}
+
 describe('staff: appeals queue (AD-13)', () => {
-  const queue: AdminAppealsResponse = {
+  const queue: AdminListResponse<AdminAppealItem> = {
     items: [{ id: 'a1', status: 'pending', message: 'Je ne savais pas.', createdAt: '2026-12-14T11:00:00.000Z', decisionNote: null, decidedAt: null, decidedByName: null, userId: 'u9', userName: 'Hugo Meyer', sanction: { id: 's1', level: 'suspension', reason: 'Liens promotionnels', startsAt: '2026-12-14T10:00:00.000Z', endsAt: '2026-12-21T10:00:00.000Z', active: true } }],
-    page: 1, pageSize: 20, total: 1,
+    page: 1, size: 25, total: 1,
   };
 
   it('decides: the response note is required, then Réduire sends the new duration', async () => {
     const user = userEvent.setup();
-    api.getAdminAppeals.mockResolvedValue(queue);
+    api.adminList.mockResolvedValue(queue);
     api.decideAppeal.mockResolvedValue(undefined);
     as(<AppealsAdmin />, 'maintainer');
-    expect(await screen.findByText('Hugo Meyer')).toBeInTheDocument();
-    expect(screen.getByText(/Je ne savais pas\./)).toBeInTheDocument();
+    await openAppeal(user);
+    expect(within(screen.getByRole('dialog')).getByText(/Je ne savais pas\./)).toBeInTheDocument();
     await user.click(screen.getByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
     await user.click(await screen.findByRole('option', { name: 'Réduire' }));
     await user.click(screen.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }));
@@ -166,10 +171,23 @@ describe('staff: appeals queue (AD-13)', () => {
     expect(await screen.findByText(/Décision enregistrée pour Hugo Meyer/)).toBeInTheDocument();
   });
 
+  it('lists the appeals in a table with sorts, filters, an export and a selection export', async () => {
+    api.adminList.mockResolvedValue(queue);
+    as(<AppealsAdmin />, 'maintainer');
+    expect(await screen.findByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" })).toBeInTheDocument();
+    expect(api.adminList).toHaveBeenCalledWith('/admin/appeals', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: { token: ['tok'] } }); // the mocked URL also carries the link token
+    for (const h of ['Personne', 'Sanction', 'Statut', 'Dépôt']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('checkbox', { name: 'Tout sélectionner' }));
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' })).toBeInTheDocument();
+  });
+
   it('a warning appeal offers Maintenir and Lever only (no reduction)', async () => {
     const user = userEvent.setup();
-    api.getAdminAppeals.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, level: 'warning', endsAt: null } }] });
+    api.adminList.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, level: 'warning', endsAt: null } }] });
     as(<AppealsAdmin />);
+    await openAppeal(user);
     await user.click(await screen.findByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
     expect(screen.queryByRole('option', { name: 'Réduire' })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Lever' })).toBeInTheDocument();
@@ -177,9 +195,10 @@ describe('staff: appeals queue (AD-13)', () => {
 
   it('an appeal on an ended suspension can only be « Classé » (no Lever, no Réduire)', async () => {
     const user = userEvent.setup();
-    api.getAdminAppeals.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, active: false } }] });
+    api.adminList.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, active: false } }] });
     api.decideAppeal.mockResolvedValue(undefined);
     as(<AppealsAdmin />);
+    await openAppeal(user);
     await user.click(await screen.findByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
     expect(screen.queryByRole('option', { name: 'Lever' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'Classer' }));
@@ -189,30 +208,31 @@ describe('staff: appeals queue (AD-13)', () => {
   });
 
   it('empty and error states', async () => {
-    api.getAdminAppeals.mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, total: 0 });
+    api.adminList.mockResolvedValueOnce({ items: [], page: 1, size: 25, total: 0 });
     const { unmount } = as(<AppealsAdmin />);
-    expect(await screen.findByText('Aucun appel en attente.')).toBeInTheDocument();
+    expect(await screen.findByText('Aucun appel')).toBeInTheDocument();
     unmount();
-    api.getAdminAppeals.mockRejectedValue({ statusCode: 403, message: 'x' });
+    api.adminList.mockRejectedValue({ statusCode: 403, message: 'x' });
     as(<AppealsAdmin />);
-    expect(await screen.findByText('Impossible de charger les appels.')).toBeInTheDocument();
+    expect(await screen.findByText('Impossible de charger la liste.')).toBeInTheDocument();
   });
 });
 
 describe('staff: users console (AD-13)', () => {
   const users: AdminUsersResponse = {
-    items: [{ id: 'u9', displayName: 'Hugo Meyer', email: 'h@x.fr', role: 'utilisateur', slug: 'hugo', createdAt: '2026-01-01T00:00:00.000Z', status: 'suspended', banReason: null, bannedAt: null, suspendedUntil: '2026-12-21T10:00:00.000Z' }],
-    page: 1, pageSize: 20, total: 1,
+    items: [{ id: 'u9', displayName: 'Hugo Meyer', email: 'h@x.fr', role: 'utilisateur', slug: 'hugo', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z', status: 'suspended', emailVerified: true, publisherVerified: false, worksPublished: 0, reportsOpen: 0, sanctionTypes: ['suspension'], banReason: null, bannedAt: null, suspendedUntil: '2026-12-21T10:00:00.000Z' }],
+    page: 1, size: 25, total: 1,
   };
 
   it('shows « Suspendu jusqu\'au … », opens the history and lifts the active sanction with a motif', async () => {
     const user = userEvent.setup();
-    api.getAdminUsers.mockResolvedValue(users);
+    api.adminList.mockResolvedValue(users);
     api.getUserSanctions.mockResolvedValue({ nextCursor: null, items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] });
     api.liftSanction.mockResolvedValue(undefined);
     as(<UsersAdmin />, 'admin');
-    expect(await screen.findByText(/Suspendu jusqu'au/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Historique des sanctions de Hugo Meyer' }));
+    expect(await screen.findByRole('button', { name: /^Suspendu jusqu'au/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Historique des sanctions de Hugo Meyer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Sanctions de Hugo Meyer' });
     expect(await within(dialog).findByText('Liens promotionnels')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Lever la sanction de Hugo Meyer' }));
@@ -224,49 +244,50 @@ describe('staff: users console (AD-13)', () => {
   });
 
   it("AD-10: each row links to the person's action log", async () => {
-    api.getAdminUsers.mockResolvedValue(users);
+    api.adminList.mockResolvedValue(users);
     as(<UsersAdmin />, 'admin');
-    expect(await screen.findByRole('link', { name: "Journal d'activité de Hugo Meyer" })).toHaveAttribute('href', '/admin/journal/u9');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Actions' }));
+    expect(screen.getByRole('menuitem', { name: "Journal d'activité de Hugo Meyer" })).toHaveAttribute('href', '/admin/journal/u9');
   });
 
   it('the history « Voir plus » shows a visible error when the next page fails', async () => {
     const user = userEvent.setup();
-    api.getAdminUsers.mockResolvedValue(users);
+    api.adminList.mockResolvedValue(users);
     api.getUserSanctions.mockResolvedValueOnce({ nextCursor: 's1', items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] }).mockRejectedValueOnce({ statusCode: 500, message: 'x' });
     as(<UsersAdmin />, 'admin');
-    await user.click(await screen.findByRole('button', { name: 'Historique des sanctions de Hugo Meyer' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Historique des sanctions de Hugo Meyer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Sanctions de Hugo Meyer' });
     await user.click(await within(dialog).findByRole('button', { name: 'Voir plus' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Impossible de charger la suite.');
   });
 
-  it('the sanction dialog issues a suspension with its duration through the sanctions endpoint', async () => {
+  it('the row « Suspendre » issues a suspension with its duration through the AD-6 dialog', async () => {
     const user = userEvent.setup();
-    api.getAdminUsers.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null }] });
-    api.sanctionUser.mockResolvedValue(undefined);
+    api.adminList.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null, sanctionTypes: [] }] });
+    api.bulkUsers.mockResolvedValue({ done: 1, failed: [] });
     as(<UsersAdmin />, 'admin');
-    await user.click(await screen.findByRole('button', { name: 'Sanctionner Hugo Meyer' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sanctionner ce compte' });
-    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
-    await user.click(await screen.findByRole('option', { name: 'Suspension temporaire' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Suspendre Hugo Meyer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Suspendre' });
     await user.click(within(dialog).getByRole('combobox', { name: 'Durée de la suspension' }));
-    await user.click(await screen.findByRole('option', { name: '30 j' }));
+    await user.click(await screen.findByRole('option', { name: '30 jours' }));
     await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Spam');
     await user.click(within(dialog).getByRole('button', { name: 'Suspendre' }));
-    await waitFor(() => expect(api.sanctionUser).toHaveBeenCalledWith('u9', { reason: 'Spam', sourceContext: 'profil', sourceId: 'u9', level: 'suspension', durationHours: 720 }));
-    expect(await screen.findByText('Le compte de Hugo Meyer est suspendu pour 30 j.')).toBeInTheDocument();
+    await waitFor(() => expect(api.bulkUsers).toHaveBeenCalledWith({ ids: ['u9'], action: 'suspend', reason: 'Spam', durationHours: 720 }));
+    expect(await screen.findByText('1 compte traité')).toBeInTheDocument();
   });
 
-  it('a warning goes through the sanctions endpoint without a duration (default level)', async () => {
+  it('the row « Avertir » sends a warning without a duration', async () => {
     const user = userEvent.setup();
-    api.getAdminUsers.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null }] });
-    api.sanctionUser.mockResolvedValue(undefined);
+    api.adminList.mockResolvedValue({ ...users, items: [{ ...users.items[0], status: 'active', suspendedUntil: null, sanctionTypes: [] }] });
+    api.bulkUsers.mockResolvedValue({ done: 1, failed: [] });
     as(<UsersAdmin />, 'admin');
-    await user.click(await screen.findByRole('button', { name: 'Sanctionner Hugo Meyer' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sanctionner ce compte' });
+    await user.click(await screen.findByRole('button', { name: 'Actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Avertir Hugo Meyer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Avertir' });
     await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Ton');
     await user.click(within(dialog).getByRole('button', { name: 'Avertir' }));
-    await waitFor(() => expect(api.sanctionUser).toHaveBeenCalledWith('u9', expect.objectContaining({ level: 'warning', durationHours: undefined })));
-    expect(api.banUser).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.bulkUsers).toHaveBeenCalledWith({ ids: ['u9'], action: 'warn', reason: 'Ton' }));
   });
 });

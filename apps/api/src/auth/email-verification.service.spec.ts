@@ -270,4 +270,29 @@ describe('EmailVerificationService', () => {
       expect(prisma.emailVerificationToken.create).not.toHaveBeenCalled();
     });
   });
+
+  // AD-6: « Renvoyer l'e-mail de vérification » from the users console (admin only at the controller).
+  describe('resendForAccount', () => {
+    it('requests one verification e-mail for an unverified account', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...ACCOUNT, emailVerifiedAt: null, deletedAt: null });
+      await service.resendForAccount(ACCOUNT.id);
+      expect(prisma.account.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: ACCOUNT.id } }));
+      expect(emailService.send).toHaveBeenCalledTimes(1);
+      expect(emailService.send).toHaveBeenCalledWith('email_verification', ACCOUNT.email, expect.objectContaining({ displayName: ACCOUNT.displayName }));
+    });
+
+    it('answers 409 « Cette adresse est déjà vérifiée. » for a verified account, and sends nothing', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...ACCOUNT, emailVerifiedAt: new Date(), deletedAt: null });
+      await expect(service.resendForAccount(ACCOUNT.id)).rejects.toMatchObject({ status: 409, message: 'Cette adresse est déjà vérifiée.' });
+      expect(emailService.send).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for an unknown or erased account', async () => {
+      prisma.account.findUnique.mockResolvedValue(null);
+      await expect(service.resendForAccount('nope')).rejects.toMatchObject({ status: 404 });
+      prisma.account.findUnique.mockResolvedValue({ ...ACCOUNT, emailVerifiedAt: null, deletedAt: new Date() });
+      await expect(service.resendForAccount(ACCOUNT.id)).rejects.toMatchObject({ status: 404 });
+      expect(emailService.send).not.toHaveBeenCalled();
+    });
+  });
 });

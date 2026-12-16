@@ -44,6 +44,7 @@ export const ACTION_TYPES = [
   'balance_adjusted',
   'dispute_updated',
   'subscription_cancelled_by_staff',
+  'admin_export', // AD-1: CSV export from a back-office list, recorded before streaming (fail-closed)
   'finance_view', // AD-12: an admin read of one person's financial data, recorded by the endpoint (fail-closed)
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
@@ -85,6 +86,7 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   balance_adjusted: 'Solde ajusté',
   dispute_updated: 'Litige mis à jour',
   subscription_cancelled_by_staff: "Abonnement résilié par l'équipe",
+  admin_export: 'Export de données',
   finance_view: 'Données financières consultées',
 };
 

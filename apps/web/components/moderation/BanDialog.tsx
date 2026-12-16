@@ -26,7 +26,7 @@ import Toast from '../Toast';
 const TOAST_MS = 4000;
 const done = (name: string, level: SanctionLevel, hours?: number) =>
   level === 'ban' ? `Le compte de ${name} est banni.` : level === 'warning' ? `Le compte de ${name} est averti.` : `Le compte de ${name} est suspendu pour ${SUSPENSION_DURATION_LABEL[hours ?? 0] ?? ''}.`;
-const CONSEQUENCE: Record<SanctionLevel, string> = {
+export const CONSEQUENCE: Record<SanctionLevel, string> = {
   warning: 'Le compte reste actif : l’avertissement est conservé dans son historique et la personne est prévenue par e-mail avec le motif.',
   suspension: 'Le compte reste lisible mais ne peut plus publier, commenter, écrire ni payer jusqu’à la fin de la suspension. La personne est prévenue par e-mail avec le motif et peut faire appel.',
   ban: 'La personne ne pourra plus se connecter, ses sessions s’arrêtent tout de suite et ses contenus publics (œuvres, illustrations, commentaires, avis) sont masqués. Elle est prévenue par e-mail avec le motif et peut faire appel.',

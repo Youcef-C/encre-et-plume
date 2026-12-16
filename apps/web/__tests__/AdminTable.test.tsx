@@ -1,0 +1,223 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+let sp = new URLSearchParams();
+const replace = vi.fn((url: string) => {
+  sp = new URLSearchParams(url.split('?')[1] ?? '');
+});
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace }),
+  usePathname: () => '/admin/users',
+  useSearchParams: () => sp,
+}));
+const adminList = vi.fn();
+vi.mock('../lib/api', async (orig) => ({ ...(await orig<typeof import('../lib/api')>()), adminList: (...a: unknown[]) => adminList(...a) }));
+
+import AdminTable from '../components/admin/table/AdminTable';
+import { adminExportUrl } from '../lib/api';
+
+type Row = { id: string; email: string };
+const rows: Row[] = [
+  { id: 'a', email: 'a@x.fr' },
+  { id: 'b', email: 'b@x.fr' },
+];
+const ui = (extra = {}) => (
+  <AdminTable<Row>
+    path="/admin/users"
+    title="Comptes"
+    countLabel={(n) => `${n} comptes`}
+    columns={[{ key: 'email', label: 'Courriel', sortable: true, render: (r) => r.email }]}
+    filters={[{ key: 'role', label: 'Rôle', kind: 'multi', options: [{ value: 'admin', label: 'Admin' }, { value: 'editor', label: 'Editeur' }] }]}
+    bulkActions={[{ label: 'Bannir', intent: 'danger', onRun: () => {} }]}
+    empty="Aucun compte"
+    canExport
+    {...extra}
+  />
+);
+
+beforeEach(() => {
+  sp = new URLSearchParams();
+  replace.mockClear();
+  adminList.mockReset().mockResolvedValue({ items: rows, total: 2, page: 1, size: 25 });
+});
+
+describe('AdminTable', () => {
+  it('reads the query from the URL', async () => {
+    sp = new URLSearchParams('sort=email&dir=desc&page=2&size=50&role=admin,editor');
+    render(ui());
+    await screen.findByText('a@x.fr');
+    expect(adminList).toHaveBeenCalledWith('/admin/users', { q: undefined, sort: 'email', dir: 'desc', page: 2, size: 50, filters: { role: ['admin', 'editor'] } });
+    expect(screen.getByRole('columnheader', { name: /Courriel/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByText('2 comptes')).toBeInTheDocument();
+  });
+
+  it('toggles sort asc then desc', async () => {
+    const { rerender } = render(ui());
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByRole('button', { name: 'Courriel' }));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?sort=email&dir=asc', { scroll: false });
+    rerender(ui());
+    await screen.findByRole('columnheader', { name: /Courriel/ });
+    fireEvent.click(screen.getByRole('button', { name: /Courriel/ }));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?sort=email&dir=desc', { scroll: false });
+  });
+
+  it('debounces the search by 300 ms', async () => {
+    render(ui());
+    await screen.findByText('a@x.fr');
+    vi.useFakeTimers();
+    adminList.mockClear();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ann' } });
+    expect(adminList).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    vi.useRealTimers();
+    await waitFor(() => expect(adminList).toHaveBeenCalledTimes(1));
+    expect(adminList.mock.calls[0][1].q).toBe('ann');
+  });
+
+  it('selects the page and exports the selection', async () => {
+    render(ui());
+    await screen.findByText('a@x.fr');
+    expect(screen.getByRole('link', { name: 'Exporter' })).toHaveAttribute(
+      'href',
+      adminExportUrl('/admin/users', { page: 1, size: 25, filters: {} }),
+    );
+    fireEvent.click(screen.getByLabelText('Tout sélectionner'));
+    expect(screen.getByText('2 sélectionnés')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Bannir' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
+  });
+
+  it('an export-only table can still select rows to export', async () => {
+    render(ui({ bulkActions: undefined }));
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByLabelText('Tout sélectionner'));
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
+    expect(screen.queryByRole('button', { name: 'Bannir' })).not.toBeInTheDocument();
+  });
+
+  it('offers 25, 50 and 100 rows per page', async () => {
+    render(ui());
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Lignes par page' }));
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['25', '50', '100']);
+  });
+
+  it('resets invalid filters after a 400', async () => {
+    sp = new URLSearchParams('role=nope');
+    adminList.mockRejectedValue({ statusCode: 400, message: 'x', error: 'Bad Request' });
+    render(ui());
+    fireEvent.click(await screen.findByRole('button', { name: 'Réinitialiser les filtres' }));
+    expect(screen.getByText('Ces filtres ne sont pas valides.')).toBeInTheDocument();
+    expect(replace).toHaveBeenLastCalledWith('/admin/users', { scroll: false });
+  });
+
+  it('keeps the sort button mounted and focused while the next page loads', async () => {
+    render(ui());
+    await screen.findByText('a@x.fr');
+    adminList.mockReturnValue(new Promise(() => {}));
+    const btn = screen.getByRole('button', { name: 'Courriel' });
+    btn.focus();
+    fireEvent.click(btn);
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /Courriel/ })).toBe(btn);
+    expect(btn).toHaveFocus();
+  });
+
+  it('writes select, yesno and daterange filters and resets the page', async () => {
+    sp = new URLSearchParams('page=3');
+    const f = [
+      { key: 'state', label: 'Statut', kind: 'select', options: [{ value: 'open', label: 'Ouvert' }] },
+      { key: 'verified', label: 'Vérifié', kind: 'yesno' },
+      { key: 'created', label: 'Création', kind: 'daterange' },
+    ];
+    render(ui({ filters: f }));
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Statut' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Ouvert' }));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?state=open', { scroll: false });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Vérifié' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Oui' }));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?verified=yes', { scroll: false });
+    fireEvent.change(screen.getByLabelText('Création du'), { target: { value: '2026-01-02' } });
+    fireEvent.change(screen.getByLabelText('Création au'), { target: { value: '2026-02-03' } });
+    // the mocked URL is not re-rendered between steps, so each write is checked on its own
+    expect(replace.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining([
+      '/admin/users?verified=yes',
+      '/admin/users?createdFrom=2026-01-02',
+    ]));
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?createdTo=2026-02-03', { scroll: false });
+    expect(replace.mock.calls.every((c) => !c[0].includes('page='))).toBe(true);
+  });
+
+  describe('row actions', () => {
+    const actions = (r: Row, close: () => void) => (
+      <button type="button" role="menuitem" onClick={close}>{`Voir ${r.email}`}</button>
+    );
+    it('adds an Actions column and a trigger per row', async () => {
+      render(ui({ rowActions: actions }));
+      await screen.findByText('a@x.fr');
+      expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Actions' })).toHaveLength(2);
+    });
+    it('opens the same menu on right click, then Escape closes it and refocuses the row', async () => {
+      render(ui({ rowActions: actions }));
+      const row = (await screen.findByText('a@x.fr')).closest('tr')!;
+      expect(fireEvent.contextMenu(row, { clientX: 40, clientY: 50 })).toBe(false); // preventDefault called
+      expect(await screen.findByRole('menuitem', { name: 'Voir a@x.fr' })).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull());
+      expect(row).toHaveFocus();
+    });
+    it('opens with Shift+F10 on a focused row', async () => {
+      render(ui({ rowActions: actions }));
+      const row = (await screen.findByText('b@x.fr')).closest('tr')!;
+      expect(row).toHaveAttribute('tabindex', '0');
+      fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+      expect(await screen.findByRole('menuitem', { name: 'Voir b@x.fr' })).toBeInTheDocument();
+    });
+    it('keeps the browser menu on a link inside a row', async () => {
+      render(ui({ rowActions: actions, rowHref: (r: Row) => `/u/${r.id}` }));
+      const link = await screen.findByRole('link', { name: 'a@x.fr' });
+      expect(fireEvent.contextMenu(link)).toBe(true);
+      expect(screen.queryByRole('menuitem')).toBeNull();
+    });
+  });
+
+  it('pins the Actions column and caps data cells', async () => {
+    render(ui({ rowActions: (r: Row) => <span>{r.id}</span> }));
+    const cell = (await screen.findByText('a@x.fr')).closest('td')!;
+    expect(cell).toHaveClass('adm-cell');
+    expect(cell).toHaveAttribute('title', 'a@x.fr');
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('adm-act');
+    expect(screen.getAllByRole('button', { name: 'Actions' })[0].closest('td')).toHaveClass('adm-act');
+  });
+
+  it('lets headers wrap while data cells stay single-line', async () => {
+    render(ui());
+    expect(await screen.findByRole('columnheader', { name: 'Courriel' })).toHaveClass('adm-th');
+    expect((await screen.findByText('a@x.fr')).closest('td')).toHaveClass('adm-cell');
+  });
+
+  it('gives text cells a title with their full text', async () => {
+    render(ui());
+    expect((await screen.findByText('a@x.fr')).closest('td')).toHaveAttribute('title', 'a@x.fr');
+  });
+
+  it('labels every kind of filter', async () => {
+    render(
+      ui({
+        filters: [
+          { key: 'role', label: 'Rôle', kind: 'multi', options: [] },
+          { key: 'verified', label: 'E-mail vérifié', kind: 'yesno' },
+          { key: 'state', label: 'État', kind: 'select', options: [{ value: 'x', label: 'X' }] },
+          { key: 'created', label: 'Créé', kind: 'daterange' },
+        ],
+      }),
+    );
+    await screen.findByText('a@x.fr');
+    for (const l of ['Rôle', 'E-mail vérifié :', 'État :', 'Créé']) expect(screen.getAllByText(new RegExp(l))[0]).toBeVisible();
+  });
+});

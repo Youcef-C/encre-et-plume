@@ -3,7 +3,7 @@
 // AD-13: one account's sanction history (append-only, newest first) with the early lift for what is still active.
 import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { APPEAL_STATUS_LABEL, SANCTION_REASON_MAX, type AdminSanctionDto, type AdminUser } from '@encre-et-plume/shared';
+import { APPEAL_STATUS_LABEL, SANCTION_REASON_MAX, type AdminSanctionDto, type AdminUserRow } from '@encre-et-plume/shared';
 import { getUserSanctions, liftSanction } from '../../lib/api';
 import { fmtDateTime, levelWithDuration } from '../../lib/sanctions';
 import { useFetchState } from '../../lib/useFetchState';
@@ -17,7 +17,7 @@ function stateLabel(s: AdminSanctionDto): string {
   return s.active ? 'Active' : 'Terminée';
 }
 
-export default function SanctionHistoryDialog({ user, onClose, onChanged }: { user: AdminUser; onClose: () => void; onChanged: () => void }) {
+export default function SanctionHistoryDialog({ user, onClose, onChanged }: { user: AdminUserRow; onClose: () => void; onChanged: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const { state, data, retry } = useFetchState(() => getUserSanctions(user.id), [user.id]);

@@ -8,11 +8,11 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 
 const USERS = {
   items: [
-    { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null },
-    { id: 'u2', displayName: 'Sam Roche', email: 'sam@example.com', role: 'admin', slug: 'sam', createdAt: '2026-01-02T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null },
+    { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z', status: 'active', emailVerified: true, publisherVerified: false, worksPublished: 0, reportsOpen: 0, sanctionTypes: [], banReason: null, bannedAt: null, suspendedUntil: null },
+    { id: 'u2', displayName: 'Sam Roche', email: 'sam@example.com', role: 'admin', slug: 'sam', avatarUrl: null, createdAt: '2026-01-02T00:00:00.000Z', status: 'active', emailVerified: true, publisherVerified: false, worksPublished: 0, reportsOpen: 0, sanctionTypes: [], banReason: null, bannedAt: null, suspendedUntil: null },
   ],
   page: 1,
-  pageSize: 20,
+  size: 25,
   total: 2,
 };
 
@@ -51,9 +51,11 @@ test('changing a role asks for confirmation then persists', async ({ page }) => 
     await route.fulfill({ json: { id: 'u1', role: 'maintainer' } });
   });
   await page.goto('/admin/utilisateurs');
-  await page.getByRole('combobox', { name: 'Rôle de Yuki Moreau' }).click();
-  await page.getByRole('option', { name: 'Rédaction' }).click();
+  await page.getByRole('button', { name: 'Actions' }).first().click();
+  await page.getByRole('menuitem', { name: 'Changer le rôle de Yuki Moreau' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('combobox', { name: 'Nouveau rôle de Yuki Moreau' }).click();
+  await page.getByRole('option', { name: 'Rédaction' }).click();
   expect(patched).toBeNull();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
   await expect.poll(() => patched).toEqual({ role: 'maintainer' });
@@ -65,7 +67,9 @@ test('a refused change (last admin) toasts the message', async ({ page }) => {
     route.fulfill({ status: 409, json: { statusCode: 409, message: 'Impossible de retirer le dernier compte admin.' } }),
   );
   await page.goto('/admin/utilisateurs');
-  await page.getByRole('combobox', { name: 'Rôle de Sam Roche' }).click();
+  await page.getByRole('button', { name: 'Actions' }).nth(1).click();
+  await page.getByRole('menuitem', { name: 'Changer le rôle de Sam Roche' }).click();
+  await page.getByRole('combobox', { name: 'Nouveau rôle de Sam Roche' }).click();
   await page.getByRole('option', { name: 'Membre' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
   await expect(page.getByText('Impossible de retirer le dernier compte admin.')).toBeVisible();
