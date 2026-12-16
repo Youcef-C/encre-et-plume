@@ -109,7 +109,7 @@ export class SupportAdminService {
       where: { id },
       include: {
         assignee: { select: { displayName: true } },
-        account: { select: { profileSlug: true, deletedAt: true } },
+        account: { select: { profileSlug: true, deletedAt: true, bannedAt: true } },
         events: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: THREAD_CAP, include: { actor: { select: { displayName: true } } } },
       },
     });
@@ -119,7 +119,8 @@ export class SupportAdminService {
       email: t.email,
       message: t.message,
       context: (t.context as SupportTicketContext | null) ?? null,
-      accountSlug: t.account && !t.account.deletedAt ? t.account.profileSlug : null,
+      // Only a public profile is linked: a deleted or banned account's profile 404s.
+      accountSlug: t.account && !t.account.deletedAt && !t.account.bannedAt ? t.account.profileSlug : null,
       assigneeId: t.assigneeId,
       events: [...t.events].reverse().map((e) => ({
         id: e.id,

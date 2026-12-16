@@ -52,7 +52,7 @@ function make() {
     review: { ...tx.review, findMany: jest.fn().mockResolvedValue([]) },
     workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'u2', workId: 'w9' }]) },
     message: { findUnique: jest.fn().mockResolvedValue({ senderId: 'u2', removedAt: null }), findMany: jest.fn().mockResolvedValue([]) },
-    work: tx.work,
+    work: { ...tx.work, findFirst: jest.fn().mockResolvedValue({ id: 'w1' }) },
     illustration: { ...tx.illustration, findMany: jest.fn().mockResolvedValue([]) },
     account: tx.account,
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -147,6 +147,20 @@ describe('ReportsAdminService', () => {
   it('counts the three groups, resolved + dismissed together', async () => {
     const { svc } = make();
     expect(await svc.counts()).toEqual({ a_traiter: 3, en_cours: 0, resolu: 3 });
+  });
+
+  it('the detail links only to a page that opens: an unpublished work or a banned or deleted profile has no path', async () => {
+    const { svc, prisma } = make();
+    expect((await svc.detail('r1')).targetPath).toBe('/oeuvre/neon-sutra');
+    expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'w1', publishedAt: { not: null } } }));
+    prisma.work.findFirst.mockResolvedValue(null);
+    expect((await svc.detail('r1')).targetPath).toBeNull();
+    prisma.report.findUnique.mockResolvedValue(row({ targetType: 'profile', targetId: 'u9', targetPath: '/lucas' }));
+    prisma.account.findFirst.mockResolvedValue(null);
+    expect((await svc.detail('r1')).targetPath).toBeNull();
+    expect(prisma.account.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'u9', deletedAt: null, bannedAt: null } }));
+    prisma.account.findFirst.mockResolvedValue({ id: 'u9' });
+    expect((await svc.detail('r1')).targetPath).toBe('/lucas');
   });
 
   it('404s on an unknown report', async () => {

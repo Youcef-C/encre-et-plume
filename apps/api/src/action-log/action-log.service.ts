@@ -204,18 +204,24 @@ export class ActionLogService {
     return { items: rows.map((a) => ({ id: a.id, displayName: a.displayName, slug: a.profileSlug, role: a.role as UserRole })) };
   }
 
-  /** A page for each target that has one: one query per kind (profiles, works, articles; no N+1); the rest are static. */
+  /**
+   * A page for each target that has one, and only one that opens (an unpublished work, a banned or erased profile, a
+   * draft contest 404): one query per kind (no N+1); the rest are static. The staff view opens every contest on the
+   * panel's own contest page.
+   */
   private async targetHrefs(rows: { targetType: string | null; targetId: string | null }[], own: boolean) {
     const idsOf = (type: string) => [...new Set(rows.filter((r) => r.targetType === type && r.targetId).map((r) => r.targetId!))];
-    const [accountIds, workIds, articleIds] = [idsOf('account'), idsOf('work'), idsOf('article')];
-    const [accounts, works, articles] = await Promise.all([
-      accountIds.length ? this.prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, profileSlug: true, deletedAt: true } }) : [],
-      workIds.length ? this.prisma.work.findMany({ where: { id: { in: workIds } }, select: { id: true, slug: true } }) : [],
+    const [accountIds, workIds, articleIds, contestIds] = [idsOf('account'), idsOf('work'), idsOf('article'), own ? idsOf('contest') : []];
+    const [accounts, works, articles, contests] = await Promise.all([
+      accountIds.length ? this.prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, profileSlug: true, deletedAt: true, bannedAt: true } }) : [],
+      workIds.length ? this.prisma.work.findMany({ where: { id: { in: workIds }, publishedAt: { not: null } }, select: { id: true, slug: true } }) : [],
       articleIds.length ? this.prisma.article.findMany({ where: { id: { in: articleIds }, status: 'published' }, select: { id: true } }) : [],
+      contestIds.length ? this.prisma.contest.findMany({ where: { id: { in: contestIds }, publishedAt: { not: null } }, select: { id: true } }) : [],
     ]);
     const published = new Set(articles.map((a) => a.id)); // a draft, refused or deleted article has no public page
-    // An erased profile has no page; the target pages apply their own visibility gates.
-    const profile = new Map(accounts.filter((a) => !a.deletedAt).map((a) => [a.id, `/${a.profileSlug}`]));
+    const publicContest = new Set(contests.map((c) => c.id));
+    // An erased or banned profile has no page; the other target pages apply their own visibility gates.
+    const profile = new Map(accounts.filter((a) => !a.deletedAt && !a.bannedAt).map((a) => [a.id, `/${a.profileSlug}`]));
     const work = new Map(works.map((w) => [w.id, `/oeuvre/${w.slug}`]));
     return (r: { targetType: string | null; targetId: string | null }): string | null => {
       if (!r.targetId) return null;
@@ -227,7 +233,8 @@ export class ActionLogService {
         case 'illustration':
           return `/illustration/${r.targetId}`;
         case 'contest':
-          return `/concours/${r.targetId}`;
+          if (!own) return `/admin/concours/${r.targetId}`;
+          return publicContest.has(r.targetId) ? `/concours/${r.targetId}` : null;
         case 'contract':
           return '/contrats';
         case 'article':

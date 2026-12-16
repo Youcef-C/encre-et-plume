@@ -8,6 +8,7 @@ function make() {
     account: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     work: { findMany: jest.fn().mockResolvedValue([]) },
     article: { findMany: jest.fn().mockResolvedValue([]) },
+    contest: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return { prisma, svc: new ActionLogService(prisma as never) };
 }
@@ -73,6 +74,7 @@ describe('ActionLogService.page', () => {
     ]);
     prisma.account.findMany.mockResolvedValue([{ id: 'p1', profileSlug: 'lea-martin', deletedAt: null }, { id: 'p2', profileSlug: 'deleted-p2', deletedAt: new Date() }]);
     prisma.work.findMany.mockResolvedValue([{ id: 'w1', slug: 'lames-de-brume' }]);
+    prisma.contest.findMany.mockResolvedValue([{ id: 'c1' }]);
     const { items } = await svc.page('u1', {}, true);
     expect(items.map((i) => i.targetHref)).toEqual(['/lea-martin', null, '/oeuvre/lames-de-brume', '/illustration/i1', '/concours/c1', '/contrats', '/sanctions', null]);
     expect(prisma.article.findMany).not.toHaveBeenCalled(); // no article on the page: no query
@@ -88,6 +90,24 @@ describe('ActionLogService.page', () => {
     const { items } = await svc.page('u1', {}, true);
     expect(items.map((i) => i.targetHref)).toEqual(['/actualites/ar1', null]);
     expect(prisma.article.findMany).toHaveBeenCalledWith({ where: { id: { in: ['ar1', 'ar2'] }, status: 'published' }, select: { id: true } });
+  });
+
+  it('links only pages that open: no unpublished work, no banned profile, a draft contest only on the staff view', async () => {
+    const { svc, prisma } = make();
+    const rows = [
+      row({ id: 'a', action: 'moderation', targetType: 'account', targetId: 'p1' }),
+      row({ id: 'b', action: 'group_change', targetType: 'work', targetId: 'w-draft' }),
+      row({ id: 'c', action: 'contest_action', targetType: 'contest', targetId: 'c-draft' }),
+    ];
+    prisma.userActionLog.findMany.mockResolvedValue(rows);
+    prisma.account.findMany.mockResolvedValue([{ id: 'p1', profileSlug: 'lucas', deletedAt: null, bannedAt: new Date() }]);
+    prisma.work.findMany.mockResolvedValue([]); // the query asks for published works only
+    // The owner's own log: a contest's public page opens once it is published (here it is not).
+    expect((await svc.page('u1', {}, true)).items.map((i) => i.targetHref)).toEqual([null, null, null]);
+    expect(prisma.work.findMany).toHaveBeenCalledWith({ where: { id: { in: ['w-draft'] }, publishedAt: { not: null } }, select: { id: true, slug: true } });
+    expect(prisma.contest.findMany).toHaveBeenCalledWith({ where: { id: { in: ['c-draft'] }, publishedAt: { not: null } }, select: { id: true } });
+    // The staff view: every contest opens on the panel's own contest page.
+    expect((await svc.page('u1', {}, false)).items.map((i) => i.targetHref)).toEqual([null, null, '/admin/concours/c-draft']);
   });
 
   it('the « Mes sanctions » link is for the owner only, not the staff view', async () => {

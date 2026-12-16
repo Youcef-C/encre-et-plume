@@ -93,6 +93,13 @@ export class ReportsAdminService {
   }
 
   /** Detail flag: null = nobody to ban from this report, else whether the author is banned already. */
+  /** The target's page opens for the staff: an unpublished work and a banned or deleted profile 404 (a revoked work still opens). */
+  private async opens(type: string, id: string): Promise<boolean> {
+    if (type === 'work') return !!(await this.prisma.work.findFirst({ where: { id, publishedAt: { not: null } }, select: { id: true } }));
+    if (type === 'profile') return !!(await this.prisma.account.findFirst({ where: { id, deletedAt: null, bannedAt: null }, select: { id: true } }));
+    return true;
+  }
+
   private async authorBanned(type: string, id: string): Promise<boolean | null> {
     const author = await this.author(type, id);
     if (!author) return null;
@@ -191,7 +198,7 @@ export class ReportsAdminService {
     return {
       ...toItem(r),
       targetId: r.targetId,
-      targetPath: r.targetPath,
+      targetPath: (await this.opens(r.targetType, r.targetId)) ? r.targetPath : null,
       details: r.details,
       reporterName: r.reporter?.displayName ?? null,
       resolvedByName: r.resolvedBy?.displayName ?? null,

@@ -188,7 +188,8 @@ function Overview({ user }: { user: AdminUserDetail }) {
           </div>
         ))}
       </dl>
-      <Link href={`/${user.slug}`} style={link}>Voir le profil public</Link>
+      {/* A banned account's profile is not public (it 404s): no link to it. */}
+      {user.status !== 'banned' && <Link href={`/${user.slug}`} style={link}>Voir le profil public</Link>}
     </>
   );
 }
@@ -234,8 +235,9 @@ function WorksTab({ user }: { user: AdminUserDetail }) {
   );
   return (
     <>
-      {list('Œuvres', 'Aucune œuvre.', user.works.map((w) => ({ id: w.id, label: w.title, href: `/oeuvre/${w.slug}`, note: w.publishedAt ? `Publiée le ${day(w.publishedAt)}` : 'Non publiée' })))}
-      {list('Projets', 'Aucun projet.', user.projects.map((p) => ({ id: p.id, label: p.title, href: p.slug ? `/projet/${p.slug}` : null })))}
+      {/* Only public pages are linked: an unpublished work 404s, and the studio is open to the project's members only. */}
+      {list('Œuvres', 'Aucune œuvre.', user.works.map((w) => ({ id: w.id, label: w.title, href: w.publishedAt ? `/oeuvre/${w.slug}` : null, note: w.publishedAt ? `Publiée le ${day(w.publishedAt)}` : 'Non publiée' })))}
+      {list('Projets', 'Aucun projet.', user.projects.map((p) => ({ id: p.id, label: p.title, href: null })))}
     </>
   );
 }

@@ -88,6 +88,9 @@ describe('SupportAdminService (AD-14)', () => {
     expect(await svc.detail(T)).toMatchObject({ email: 'yuki@example.com', context: { requestId: 'r1' }, accountSlug: 'yuki' });
     prisma.supportTicket.findUnique.mockResolvedValue(row({ account: { profileSlug: 'x', deletedAt: new Date() } }));
     expect((await svc.detail(T)).accountSlug).toBeNull();
+    // A banned account's profile is not public (it 404s): the ticket names the person without a link.
+    prisma.supportTicket.findUnique.mockResolvedValue(row({ account: { profileSlug: 'x', deletedAt: null, bannedAt: new Date() } }));
+    expect((await svc.detail(T)).accountSlug).toBeNull();
     prisma.supportTicket.findUnique.mockResolvedValue(null);
     await expect(svc.detail(T)).rejects.toBeInstanceOf(NotFoundException);
   });

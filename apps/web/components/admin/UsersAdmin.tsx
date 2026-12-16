@@ -192,7 +192,8 @@ export default function UsersAdmin() {
         rowActions={(u, close) => (
           <>
             <MenuLink href={`/admin/utilisateurs/${u.id}`} label={`Voir la fiche de ${u.displayName}`} onClick={close}>Voir la fiche</MenuLink>
-            <MenuLink href={`/${u.slug}`} label={`Voir le profil public de ${u.displayName}`} onClick={close}>Voir le profil public</MenuLink>
+            {/* A banned account's profile is not public (it 404s). */}
+            {u.status !== 'banned' && <MenuLink href={`/${u.slug}`} label={`Voir le profil public de ${u.displayName}`} onClick={close}>Voir le profil public</MenuLink>}
             <MenuItem ariaLabel={`Changer le rôle de ${u.displayName}`} onClick={() => { close(); setChanging(u); }}>Changer le rôle</MenuItem>
             {/* Never oneself nor an admin account (the API skips them too); a banned account has nothing left to sanction. */}
             {u.id !== me && u.role !== 'admin' && u.status !== 'banned' && (

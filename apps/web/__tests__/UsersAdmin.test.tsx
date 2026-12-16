@@ -117,6 +117,16 @@ describe('UsersAdmin (AD-1)', () => {
     expect(screen.getByRole('menuitem', { name: 'Finances de Yuki Moreau' })).toHaveAttribute('href', '/admin/finances/utilisateurs/u1'); // AD-12
   });
 
+  it('a banned account has no public profile (it 404s), so its row menu offers none', async () => {
+    api.adminList.mockResolvedValue({ ...PAGE, items: [{ ...PAGE.items[0], status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z', sanctionTypes: ['ban'] }] });
+    const user = userEvent.setup();
+    render(<UsersAdmin />);
+    await screen.findByText('Yuki Moreau');
+    await menu(user);
+    expect(screen.getByRole('menuitem', { name: 'Voir la fiche de Yuki Moreau' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Voir le profil public de Yuki Moreau' })).not.toBeInTheDocument();
+  });
+
   it('asks for confirmation before changing a role, then persists it', async () => {
     api.changeUserRole.mockResolvedValue({});
     const user = userEvent.setup();

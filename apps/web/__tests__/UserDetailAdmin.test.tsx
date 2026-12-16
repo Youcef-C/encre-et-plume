@@ -70,6 +70,28 @@ describe('UserDetailAdmin', () => {
     expect(screen.getByRole('tab', { name: 'Sanctions' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('Œuvres et projets: only a published work links out; an unpublished work and the private studio stay plain text', async () => {
+    api.getAdminUserDetail.mockResolvedValue({ ...USER, works: [...USER.works, { id: 'w2', title: 'Brouillon de Kuro', slug: 'brouillon-kuro', publishedAt: null }] });
+    await open('Œuvres et projets');
+    expect(screen.getByRole('link', { name: 'Kuro' })).toHaveAttribute('href', '/oeuvre/kuro');
+    expect(screen.getByText('Brouillon de Kuro')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Brouillon de Kuro' })).not.toBeInTheDocument();
+    expect(screen.getByText('Brouillon')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Brouillon' })).not.toBeInTheDocument();
+  });
+
+  it('Aperçu: links to the public profile', async () => {
+    render(<UserDetailAdmin id="u1" />);
+    expect(await screen.findByRole('link', { name: 'Voir le profil public' })).toHaveAttribute('href', '/yuki');
+  });
+
+  it('Aperçu: the public profile link is gone once the account is banned (its profile 404s)', async () => {
+    api.getAdminUserDetail.mockResolvedValue({ ...USER, status: 'banned', bannedAt: '2026-12-01T10:00:00.000Z', banReason: 'Spam' });
+    render(<UserDetailAdmin id="u1" />);
+    await screen.findByRole('heading', { name: 'Yuki Moreau' });
+    expect(screen.queryByRole('link', { name: 'Voir le profil public' })).not.toBeInTheDocument();
+  });
+
   it('Signalements links to the target and reporter filters', async () => {
     await open('Signalements');
     expect(screen.getByRole('link', { name: /reçus/ })).toHaveAttribute('href', '/admin/signalements?target=u1');
