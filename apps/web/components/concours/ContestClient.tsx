@@ -16,6 +16,7 @@ import BackButton from '../BackButton';
 import { CheckIcon } from '../icons';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
+import RichTextView from '../richtext/RichTextView';
 import Toast from '../Toast';
 import './contests.css';
 
@@ -319,11 +320,12 @@ export default function ContestClient({ id }: { id: string }) {
           <div style={{ fontSize: 13, marginBottom: 16 }}>
             <Parts lead items={[...(c.theme ? [`Thème « ${c.theme} »`] : []), deadlineLabel(c.deadline), entryCountLabel(c.entryCount)]} />
           </div>
-          {c.description && <p style={{ fontSize: 16, lineHeight: 1.6, margin: '0 0 18px' }}>{c.description}</p>}
+          {/* AD-8: both are the server's sanitized rich text. */}
+          {c.description && <RichTextView html={c.description} />}
           {c.rules && (
             <section aria-label="Règlement" style={{ marginBottom: 18 }}>
               <div style={{ ...label, marginBottom: 8 }}>Règlement</div>
-              <p style={{ fontSize: 14, lineHeight: 1.6, margin: 0, whiteSpace: 'pre-line' }}>{c.rules}</p>
+              <RichTextView html={c.rules} />
             </section>
           )}
           <h2 style={{ ...label, margin: '28px 0 12px' }}>Participations</h2>

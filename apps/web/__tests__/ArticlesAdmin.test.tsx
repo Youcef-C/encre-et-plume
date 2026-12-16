@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
 import userEvent from '@testing-library/user-event';
 import type { AdminArticle } from '@encre-et-plume/shared';
 import ArticlesAdmin from '../components/admin/ArticlesAdmin';
@@ -19,7 +20,7 @@ vi.mock('../components/UploadControl', () => ({ default: () => null }));
 
 const art = (over: Partial<AdminArticle> = {}): AdminArticle => ({
   id: 'ar1', title: 'Le concours est ouvert', category: 'concours', status: 'draft', rejected: false, author: { id: 'u1', displayName: 'Rédaction' }, contest: null,
-  publishedAt: null, scheduledAt: null, updatedAt: '2026-12-10T10:00:00.000Z', body: 'Texte', coverImage: null, readMinutes: 1, rejectionReason: null, events: [], ...over,
+  publishedAt: null, scheduledAt: null, updatedAt: '2026-12-10T10:00:00.000Z', body: '<p>Texte</p>', coverImage: null, readMinutes: 1, rejectionReason: null, events: [], ...over,
 });
 
 beforeEach(() => {
@@ -49,10 +50,25 @@ describe('Articles admin (AD-8)', () => {
     api.updateArticle.mockResolvedValue(art());
     api.publishArticle.mockResolvedValue(art({ status: 'published' }));
     render(<ArticleEditor id="ar1" />);
-    await waitFor(() => expect(api.previewArticle).toHaveBeenCalledWith('Texte'));
+    await waitFor(() => expect(api.previewArticle).toHaveBeenCalledWith('<p>Texte</p>'));
+    expect(await screen.findByText('ok', { selector: '.ep-news-body strong' })).toBeInTheDocument(); // the preview reads like the public page
     await userEvent.click(await screen.findByRole('button', { name: 'Publier' }));
     await waitFor(() => expect(api.publishArticle).toHaveBeenCalledWith('ar1', undefined));
     expect(api.updateArticle).toHaveBeenCalled();
+  });
+
+  it('the body is written in the rich text editor, and a save sends its HTML', async () => {
+    api.getAdminArticle.mockResolvedValue(art());
+    api.updateArticle.mockResolvedValue(art());
+    render(<ArticleEditor id="ar1" />);
+    const box = await screen.findByRole('textbox', { name: "Corps de l'article" });
+    expect(screen.queryByRole('button', { name: 'Titre H2' })).toBeNull(); // the old Markdown toolbar is gone
+    const editor = (box as HTMLElement & { editor: Editor }).editor;
+    act(() => void editor.commands.selectAll());
+    await userEvent.click(screen.getByRole('button', { name: 'Gras' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Brouillon' }));
+    await waitFor(() => expect(api.updateArticle).toHaveBeenCalledWith('ar1', expect.objectContaining({ body: '<p><strong>Texte</strong></p>' })));
+    await waitFor(() => expect(api.previewArticle).toHaveBeenLastCalledWith('<p><strong>Texte</strong></p>'));
   });
 
   it('only an admin sees Approuver and Refuser on a pending article; a maintainer sees neither', async () => {

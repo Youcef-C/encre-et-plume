@@ -1,8 +1,4 @@
-/* AD-8 rich text: alignment classes (shared with readers), then the editor card, toolbar and blocks. Tokens only, flat, 4px radius. */
-.ep-align-left { text-align: left; }
-.ep-align-center { text-align: center; }
-.ep-align-right { text-align: right; }
-.ep-align-justify { text-align: justify; }
+/* AD-8 rich text editor: the card, toolbar and blocks (alignment classes and reader blocks live in news/news.css). Tokens only, flat, 4px radius. */
 
 /* No overflow:hidden here: it would break the sticky toolbar. */
 .ep-rte-card { border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }

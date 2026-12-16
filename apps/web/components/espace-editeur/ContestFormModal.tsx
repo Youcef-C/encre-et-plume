@@ -9,8 +9,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CONTEST_CONTENT_TYPES,
+  CONTEST_DESCRIPTION_MAX,
   CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
+  CONTEST_RULES_MAX,
   type ContestBrief,
   type ContestContentType,
   type ContestLengthType,
@@ -29,6 +31,7 @@ import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import GenreChip from '../GenreChip';
 import GenreSuggestInput from '../GenreSuggestInput';
+import RichTextEditor from '../richtext/RichTextEditor';
 import { XIcon } from '../icons';
 import { bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle, sectionLabel } from '../appels/modalShell';
 
@@ -217,8 +220,8 @@ export default function ContestFormModal({
               <button type="button" className="ep-btn-secondary ed-tap" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '8px 12px' }} onClick={moreArticles}>Voir plus d&apos;articles</button>
             )}
           </fieldset>
-          {field(`${id}-desc`, 'Description', <textarea id={`${id}-desc`} className="ep-input" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} style={input} />)}
-          {field(`${id}-rules`, 'Règlement et conditions', <textarea id={`${id}-rules`} className="ep-input" rows={3} value={rules} onChange={(e) => setRules(e.target.value)} maxLength={8000} style={input} />)}
+          <RichTextEditor id={`${id}-desc`} label="Description" value={description} onChange={setDescription} maxTextLength={CONTEST_DESCRIPTION_MAX} imageKind="contest" documentKind="article_document" />
+          <RichTextEditor id={`${id}-rules`} label="Règlement et conditions" value={rules} onChange={setRules} maxTextLength={CONTEST_RULES_MAX} imageKind="contest" documentKind="article_document" />
           <fieldset style={set} disabled={live}>
             {legend('Participation')}
             <div role="group" aria-label="Type de contenu jugé" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>

@@ -112,6 +112,23 @@ describe('ArticleClient', () => {
     expect(screen.queryByText('Concours lié')).not.toBeInTheDocument();
   });
 
+  it('AD-8: renders the rich body through RichTextView: headings, lists, a video placeholder and a file, no raw tags', async () => {
+    vi.mocked(api.getNewsArticle).mockResolvedValue(
+      article({
+        bodyHtml:
+          '<h2>Le programme</h2><ul><li>Trames</li><li>Encrage</li></ul><div data-video-provider="youtube" data-video-id="dQw4w9WgXcQ"></div>' +
+          '<a data-attachment="" data-name="programme.pdf" data-size="2048" href="https://cdn.test/programme.pdf" rel="noopener noreferrer">programme.pdf</a>',
+      }),
+    );
+    const { container } = render(<ArticleClient id="a1" />);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Le programme' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Trames', 'Encrage']);
+    expect(await screen.findByRole('button', { name: 'Lire la vidéo sur YouTube' })).toBeInTheDocument(); // mounted after the HTML
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(screen.getByRole('link', { name: /programme\.pdf/ })).toHaveTextContent('Télécharger');
+    expect(container.querySelector('article')?.textContent).not.toContain('<');
+  });
+
   it('shows the hero image when there is one', async () => {
     vi.mocked(api.getNewsArticle).mockResolvedValue(article({ coverImage: 'https://cdn.e.fr/h.jpg' }));
     const { container } = render(<ArticleClient id="a1" />);
