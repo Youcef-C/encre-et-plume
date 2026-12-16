@@ -105,6 +105,8 @@ describe('CalendrierClient (DR-15)', () => {
     expect(within(card).getAllByRole('listitem')).toHaveLength(1);
     expect(within(card).getByText('Premium')).toBeInTheDocument();
     expect(within(card).getByText(/^Chapitre 13/)).toBeInTheDocument();
+    expect(card.querySelector('.ep-cal-cover')).not.toBeNull();
+    expect(readFileSync(resolve(__dirname, '../components/calendrier/calendrier.css'), 'utf8')).not.toMatch(/\.ep-cal-week \.ep-cal-cover \{ display: none/);
     expect(within(card).queryByRole('button')).not.toBeInTheDocument();
     expect(card.closest('.ep-cal-week')).not.toBeNull();
     expect(cards.filter((c) => within(c).queryByText('Aucune sortie'))).toHaveLength(6);

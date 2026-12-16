@@ -5,7 +5,7 @@
 // the segmented « Semaine / Mois » switch reuses the Studio « Chemin de fer / Table / Atelier » idiom as buttons;
 // week days are day-grouped lists (headed columns on desktop, a single column under 1000px) rather than a
 // table; filters are the OnBrand multi-selects with removable chips; « Mes séries » only for signed-in viewers.
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CATALOG_FORMATS, GENRES } from '@encre-et-plume/shared';
 import type { ReleaseContest, ReleaseItem } from '@encre-et-plume/shared';
@@ -14,7 +14,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
 import { coverStyle } from '../../lib/cover';
-import { addDays, dayKey, dayStart, periodRange, shiftAnchor, weekBands, type CalendarView, type ContestBand } from '../../lib/calendrier';
+import { addDays, dayKey, dayStart, periodRange, shiftAnchor, weekBands, type CalendarView } from '../../lib/calendrier';
 import Cover18Overlay from '../age/Cover18Overlay';
 import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import GenreChip from '../GenreChip';
@@ -53,9 +53,8 @@ function ReleaseCard({ item }: { item: ReleaseItem }) {
 const longDate = (iso: string) => fr(new Date(iso), { day: 'numeric', month: 'long' });
 
 /** The contests of one week row as bands over the 7 columns (the prototype's CALENDRIER idea); stacked lanes when they overlap. */
-const laneCount = (bands: { lane: number }[]) => bands.reduce((m, b) => Math.max(m, b.lane + 1), 0);
-
-function Bands({ bands }: { bands: ContestBand[] }) {
+function Bands({ weekStart, contests }: { weekStart: Date; contests: ReleaseContest[] }) {
+  const bands = weekBands(weekStart, contests);
   if (!bands.length) return null;
   return (
     <div className="ep-cal-bands">
@@ -181,8 +180,8 @@ export default function CalendrierClient() {
       </div>
 
       {feed.state === 'ready' && hasCal && view === 'semaine' && (
-        <section className="ep-cal-wk" aria-label={`Semaine du ${label}`} style={{ '--lanes': laneCount(weekBands(period.start, contests)) } as CSSProperties}>
-          <Bands bands={weekBands(period.start, contests)} />
+        <section className="ep-cal-wk" aria-label={`Semaine du ${label}`}>
+          <Bands weekStart={period.start} contests={contests} />
           <div className="ep-cal-week">
             {days.map((d) => {
               const k = dayKey(d);
@@ -212,8 +211,8 @@ export default function CalendrierClient() {
           <div className="ep-cal-month" role="group" aria-label={`Mois de ${label}`}>
             <div className="ep-cal-wkcells">{days.slice(0, 7).map((d) => <span key={d.getDay()} className="ep-cal-dow" aria-hidden="true">{fr(d, { weekday: 'short' })}</span>)}</div>
             {Array.from({ length: period.days / 7 }, (_, w) => (
-              <div key={w} className="ep-cal-wkrow" style={{ '--lanes': laneCount(weekBands(addDays(period.start, w * 7), contests)) } as CSSProperties}>
-                <Bands bands={weekBands(addDays(period.start, w * 7), contests)} />
+              <div key={w} className="ep-cal-wkrow">
+                <Bands weekStart={addDays(period.start, w * 7)} contests={contests} />
                 <div className="ep-cal-wkcells">
             {days.slice(w * 7, w * 7 + 7).map((d) => {
               const k = dayKey(d);
