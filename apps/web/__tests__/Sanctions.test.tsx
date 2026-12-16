@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AccountSummary, AdminAppealsResponse, AdminUsersResponse, SanctionDto } from '@encre-et-plume/shared';
+import type { AccountSummary, AdminAppealItem, AdminListResponse, AdminUsersResponse, SanctionDto } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 import { RoleSimulationProvider } from '../lib/role';
 import UsersAdmin from '../components/admin/UsersAdmin';
@@ -18,7 +18,8 @@ const api = vi.hoisted(() => ({
   resendUserVerificationEmail: vi.fn(),
   getUserSanctions: vi.fn(),
   liftSanction: vi.fn(),
-  getAdminAppeals: vi.fn(),
+  adminList: vi.fn(),
+  adminExportUrl: vi.fn(() => '/export'),
   decideAppeal: vi.fn(),
   getMySanctions: vi.fn(),
   acknowledgeSanction: vi.fn(),
@@ -145,19 +146,23 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
   });
 });
 
+async function openAppeal(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" }));
+}
+
 describe('staff: appeals queue (AD-13)', () => {
-  const queue: AdminAppealsResponse = {
+  const queue: AdminListResponse<AdminAppealItem> = {
     items: [{ id: 'a1', status: 'pending', message: 'Je ne savais pas.', createdAt: '2026-12-14T11:00:00.000Z', decisionNote: null, decidedAt: null, decidedByName: null, userId: 'u9', userName: 'Hugo Meyer', sanction: { id: 's1', level: 'suspension', reason: 'Liens promotionnels', startsAt: '2026-12-14T10:00:00.000Z', endsAt: '2026-12-21T10:00:00.000Z', active: true } }],
-    page: 1, pageSize: 20, total: 1,
+    page: 1, size: 25, total: 1,
   };
 
   it('decides: the response note is required, then Réduire sends the new duration', async () => {
     const user = userEvent.setup();
-    api.getAdminAppeals.mockResolvedValue(queue);
+    api.adminList.mockResolvedValue(queue);
     api.decideAppeal.mockResolvedValue(undefined);
     as(<AppealsAdmin />, 'maintainer');
-    expect(await screen.findByText('Hugo Meyer')).toBeInTheDocument();
-    expect(screen.getByText(/Je ne savais pas\./)).toBeInTheDocument();
+    await openAppeal(user);
+    expect(within(screen.getByRole('dialog')).getByText(/Je ne savais pas\./)).toBeInTheDocument();
     await user.click(screen.getByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
     await user.click(await screen.findByRole('option', { name: 'Réduire' }));
     await user.click(screen.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }));
@@ -168,10 +173,23 @@ describe('staff: appeals queue (AD-13)', () => {
     expect(await screen.findByText(/Décision enregistrée pour Hugo Meyer/)).toBeInTheDocument();
   });
 
+  it('lists the appeals in a table with sorts, filters, an export and a selection export', async () => {
+    api.adminList.mockResolvedValue(queue);
+    as(<AppealsAdmin />, 'maintainer');
+    expect(await screen.findByRole('button', { name: "Ouvrir l'appel de Hugo Meyer" })).toBeInTheDocument();
+    expect(api.adminList).toHaveBeenCalledWith('/admin/appeals', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: { token: ['tok'] } }); // the mocked URL also carries the link token
+    for (const h of ['Personne', 'Sanction', 'Statut', 'Dépôt']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('checkbox', { name: 'Tout sélectionner' }));
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' })).toBeInTheDocument();
+  });
+
   it('a warning appeal offers Maintenir and Lever only (no reduction)', async () => {
     const user = userEvent.setup();
-    api.getAdminAppeals.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, level: 'warning', endsAt: null } }] });
+    api.adminList.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, level: 'warning', endsAt: null } }] });
     as(<AppealsAdmin />);
+    await openAppeal(user);
     await user.click(await screen.findByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
     expect(screen.queryByRole('option', { name: 'Réduire' })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Lever' })).toBeInTheDocument();
@@ -179,9 +197,10 @@ describe('staff: appeals queue (AD-13)', () => {
 
   it('an appeal on an ended suspension can only be « Classé » (no Lever, no Réduire)', async () => {
     const user = userEvent.setup();
-    api.getAdminAppeals.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, active: false } }] });
+    api.adminList.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, active: false } }] });
     api.decideAppeal.mockResolvedValue(undefined);
     as(<AppealsAdmin />);
+    await openAppeal(user);
     await user.click(await screen.findByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
     expect(screen.queryByRole('option', { name: 'Lever' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: 'Classer' }));
@@ -191,13 +210,13 @@ describe('staff: appeals queue (AD-13)', () => {
   });
 
   it('empty and error states', async () => {
-    api.getAdminAppeals.mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, total: 0 });
+    api.adminList.mockResolvedValueOnce({ items: [], page: 1, size: 25, total: 0 });
     const { unmount } = as(<AppealsAdmin />);
-    expect(await screen.findByText('Aucun appel en attente.')).toBeInTheDocument();
+    expect(await screen.findByText('Aucun appel')).toBeInTheDocument();
     unmount();
-    api.getAdminAppeals.mockRejectedValue({ statusCode: 403, message: 'x' });
+    api.adminList.mockRejectedValue({ statusCode: 403, message: 'x' });
     as(<AppealsAdmin />);
-    expect(await screen.findByText('Impossible de charger les appels.')).toBeInTheDocument();
+    expect(await screen.findByText('Impossible de charger la liste.')).toBeInTheDocument();
   });
 });
 

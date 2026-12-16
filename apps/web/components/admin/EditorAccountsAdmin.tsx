@@ -1,9 +1,12 @@
 'use client';
 
 // AD-3: « Comptes éditeurs » section of the admin console. The queue of editor accounts asking to be
-// verified (PE-1 requests). « Vérifier » confirms then sets the verified flag, « Rejeter » needs a reason;
+// verified (PE-1 requests) as an AD-1 management table. « Vérifier » confirms then sets the verified flag, « Rejeter » needs a reason
+// (one by one from the row menu, or in bulk);
 // the API is the authority (a stale second click answers 409 and the row refreshes).
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   EDITOR_DECISION_REASON_MAX,
   EDITOR_VERIFICATION_STATUSES,
@@ -12,12 +15,13 @@ import {
   type EditorDecision,
   type EditorVerificationStatus,
 } from '@encre-et-plume/shared';
-import { decideEditorAccount, getAdminEditorAccountCounts, getAdminEditorAccounts } from '../../lib/api';
+import { adminBulk, decideEditorAccount, getAdminEditorAccountCounts } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import { CheckIcon } from '../icons';
-import OnBrandSelect from '../form/OnBrandSelect';
-import Parts from '../Parts';
+import { MenuItem } from '../OverflowMenu';
+import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
+import BulkDialog from './table/BulkDialog';
 import Toast from '../Toast';
 import { EDITOR_ACCOUNTS_CHANGED } from './editorAccountsEvents';
 
@@ -35,15 +39,22 @@ function StatusLabel({ status }: { status: EditorVerificationStatus }) {
   );
 }
 
+const PATH = '/admin/editor-accounts';
+const FILTERS: AdminFilter[] = [
+  { key: 'status', label: 'Statut', kind: 'multi', options: EDITOR_VERIFICATION_STATUSES.map((v) => ({ value: v, label: FILTER_LABEL[v] })) },
+  { key: 'created', label: 'Demande', kind: 'daterange' },
+];
+const QUEUE_HREF = `/admin/comptes-editeurs?status=pending&sort=createdAt&dir=asc`;
+
 export default function EditorAccountsAdmin() {
-  const [filter, setFilter] = useState<EditorVerificationStatus>('pending');
-  const [page, setPage] = useState(1);
   const [deciding, setDeciding] = useState<{ item: AdminEditorAccountItem; decision: EditorDecision } | null>(null);
+  const [bulk, setBulk] = useState<{ decision: EditorDecision; rows: AdminEditorAccountItem[]; done: () => void } | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const onPending = useSearchParams().get('status') === 'pending';
 
-  const { state, data, retry } = useFetchState(() => getAdminEditorAccounts({ status: filter, page }), [filter, page]);
   const counts = useFetchState(() => getAdminEditorAccountCounts(), []);
   const pending = counts.data?.pending ?? 0;
 
@@ -53,16 +64,59 @@ export default function EditorAccountsAdmin() {
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   };
   const changed = () => {
-    retry();
+    setRefresh((n) => n + 1);
     counts.retry();
     window.dispatchEvent(new Event(EDITOR_ACCOUNTS_CHANGED));
   };
 
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  // A decision may have emptied the last page: step back instead of stranding on an empty page.
-  useEffect(() => {
-    if (data && page > 1 && data.items.length === 0) setPage(totalPages);
-  }, [data, page, totalPages]);
+  const columns: AdminColumn<AdminEditorAccountItem>[] = [
+    {
+      key: 'houseName',
+      label: 'Maison',
+      sortable: true,
+      render: (r) => (
+        <div style={{ overflowWrap: 'anywhere', lineHeight: 1.4 }}>
+          {/* F-14: an erased editor's request keeps the decision, not the house name. */}
+          <b>{r.houseName || 'Maison effacée'}</b>
+          {r.website && (
+            <div>
+              <a href={r.website} target="_blank" rel="noopener noreferrer">
+                {r.website}
+              </a>
+            </div>
+          )}
+          {r.message && <div style={{ color: 'var(--muted)', whiteSpace: 'pre-wrap' }}>{r.message}</div>}
+        </div>
+      ),
+    },
+    {
+      key: 'accountName',
+      label: 'Personne',
+      sortable: true,
+      render: (r) => (
+        <div style={{ overflowWrap: 'anywhere', lineHeight: 1.4 }}>
+          {r.accountName}
+          <div style={{ color: 'var(--muted)' }}>{r.accountEmail}</div>
+        </div>
+      ),
+    },
+    { key: 'status', label: 'Statut', sortable: true, render: (r) => <StatusLabel status={r.status} /> },
+    { key: 'createdAt', label: 'Demande', sortable: true, render: (r) => fmt(r.createdAt) },
+    {
+      key: 'decidedAt',
+      label: 'Décision',
+      sortable: true,
+      render: (r) =>
+        r.status === 'pending' ? (
+          'En attente'
+        ) : (
+          <span style={{ overflowWrap: 'anywhere' }}>
+            {r.decidedAt ? `${fmt(r.decidedAt)}, par ${r.decidedByName ?? 'un compte supprimé'}` : null}
+            {r.decisionNote ? ` : ${r.decisionNote}` : null}
+          </span>
+        ),
+    },
+  ];
 
   return (
     <section aria-labelledby="admin-editors-title">
@@ -78,116 +132,67 @@ export default function EditorAccountsAdmin() {
           <span style={{ fontWeight: 700 }}>
             {pending} {pending > 1 ? 'comptes éditeurs en attente' : 'compte éditeur en attente'} de vérification
           </span>
-          {filter !== 'pending' && (
-            <button type="button" className="ep-btn-dark" onClick={() => { setFilter('pending'); setPage(1); }} style={{ minHeight: 44, padding: '0 16px' }}>
+          {!onPending && (
+            <Link href={QUEUE_HREF} className="ep-btn-dark" style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center' }}>
               Vérifier
-            </button>
+            </Link>
           )}
         </div>
       )}
 
-      <div style={{ marginBottom: 16 }}>
-        <OnBrandSelect
-          aria-label="Filtrer par statut"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value as EditorVerificationStatus);
-            setPage(1);
+      <AdminTable<AdminEditorAccountItem>
+        path={PATH}
+        title="Demandes de vérification"
+        countLabel={(n) => (n === 1 ? '1 demande' : `${n} demandes`)}
+        columns={columns}
+        filters={FILTERS}
+        searchPlaceholder="Rechercher une maison ou une personne"
+        rowActions={(r, close) =>
+          r.status === 'pending' ? (
+            <>
+              <MenuItem ariaLabel={`Vérifier, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setDeciding({ item: r, decision: 'verify' }); }}>
+                Vérifier
+              </MenuItem>
+              <MenuItem ariaLabel={`Rejeter, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setDeciding({ item: r, decision: 'reject' }); }}>
+                Rejeter
+              </MenuItem>
+            </>
+          ) : (
+            <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Demande déjà traitée</p>
+          )
+        }
+        bulkActions={[
+          { label: 'Vérifier', intent: 'success', onRun: (rows, done) => setBulk({ decision: 'verify', rows, done }) },
+          { label: 'Refuser', intent: 'danger', onRun: (rows, done) => setBulk({ decision: 'reject', rows, done }) },
+        ]}
+        empty="Aucune demande dans cette liste"
+        canExport
+        refreshKey={refresh}
+      />
+
+      {bulk && (
+        <BulkDialog
+          title={bulk.decision === 'verify' ? 'Vérifier les comptes' : 'Refuser les demandes'}
+          confirmLabel={bulk.decision === 'verify' ? 'Confirmer la vérification' : 'Refuser les demandes'}
+          intent={bulk.decision === 'verify' ? 'success' : 'danger'}
+          reason={bulk.decision === 'reject' ? { label: 'Motif du refus, transmis aux personnes', max: EDITOR_DECISION_REASON_MAX } : undefined}
+          run={(reason) => adminBulk(PATH, { decision: bulk.decision, reason: reason || undefined, ids: bulk.rows.map((r) => r.id) })}
+          labelOf={(id) => bulk.rows.find((r) => r.id === id)?.houseName ?? id}
+          onClose={(done) => {
+            if (done) {
+              bulk.done();
+              changed();
+              say(bulk.decision === 'verify' ? 'Comptes vérifiés.' : 'Demandes refusées.');
+            }
+            setBulk(null);
           }}
-          style={{ minHeight: 44, minWidth: 200 }}
         >
-          {EDITOR_VERIFICATION_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {FILTER_LABEL[s]}
-            </option>
-          ))}
-        </OnBrandSelect>
-      </div>
-
-      {state === 'error' ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger les comptes éditeurs.</p>
-          <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px' }}>
-            Réessayer
-          </button>
-        </div>
-      ) : state === 'loading' || !data ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des comptes éditeurs" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
-          {[1, 2, 3].map((i) => (
-            <div key={i} aria-hidden="true" style={{ height: 96, borderBottom: '1px solid var(--line)', background: 'var(--surface2)', opacity: 0.5 + i * 0.1 }} />
-          ))}
-        </div>
-      ) : data.items.length === 0 ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ margin: 0, color: 'var(--muted)', fontWeight: 500 }}>{filter === 'pending' ? 'Aucun compte en attente' : 'Aucun compte dans cette liste'}</p>
-        </div>
-      ) : (
-        <ul className="ep-card" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-          {data.items.map((r) => (
-            <li key={r.id} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', padding: '14px 16px', borderBottom: '1px solid var(--line)' }}>
-              <div style={{ minWidth: 0, flex: '1 1 320px', overflowWrap: 'anywhere', fontSize: 14, lineHeight: 1.5 }}>
-                <div style={{ fontWeight: 700 }}>
-                  {/* F-14: an erased editor's request keeps the decision, not the house name. */}
-                  <Parts items={[r.houseName || 'Maison effacée', r.accountName]} />
-                </div>
-                <div style={{ color: 'var(--muted)', fontSize: 13 }}>
-                  <Parts items={[r.accountEmail, `demande du ${fmt(r.createdAt)}`]} />
-                </div>
-                {r.website && (
-                  <a href={r.website} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>
-                    {r.website}
-                  </a>
-                )}
-                {r.message && <p style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>{r.message}</p>}
-                {r.status !== 'pending' && (
-                  <div style={{ color: 'var(--muted)', fontSize: 13, marginTop: 6 }}>
-                    {r.decidedAt ? `${fmt(r.decidedAt)}, par ${r.decidedByName ?? 'un compte supprimé'}` : null}
-                    {r.decisionNote ? ` : ${r.decisionNote}` : null}
-                  </div>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <StatusLabel status={r.status} />
-                {r.status === 'pending' && (
-                  <>
-                    <button
-                      type="button"
-                      className="ep-btn-success"
-                      aria-label={`Vérifier, ${r.accountName}, ${r.houseName}`}
-                      onClick={() => setDeciding({ item: r, decision: 'verify' })}
-                      style={{ minHeight: 44, padding: '0 16px' }}
-                    >
-                      Vérifier
-                    </button>
-                    <button
-                      type="button"
-                      className="ep-btn-secondary"
-                      aria-label={`Rejeter, ${r.accountName}, ${r.houseName}`}
-                      onClick={() => setDeciding({ item: r, decision: 'reject' })}
-                      style={{ minHeight: 44, padding: '0 16px' }}
-                    >
-                      Rejeter
-                    </button>
-                  </>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {data && data.total > data.pageSize && (
-        <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
-          <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Précédent
-          </button>
-          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Page {data.page} sur {totalPages}
-          </span>
-          <button type="button" className="ep-btn-secondary" disabled={page >= totalPages} onClick={() => setPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Suivant
-          </button>
-        </nav>
+          <p style={{ margin: 0 }}>
+            {bulk.decision === 'verify'
+              ? `Confirmer la vérification de ${bulk.rows.length} compte${bulk.rows.length > 1 ? 's' : ''} ? Les personnes accéderont à l'espace éditeur et seront prévenues.`
+              : `Refuser ${bulk.rows.length} demande${bulk.rows.length > 1 ? 's' : ''} de vérification ? Le motif est transmis aux personnes.`}
+          </p>
+        </BulkDialog>
       )}
 
       {deciding && <DecisionDialog {...deciding} onClose={() => setDeciding(null)} onChanged={changed} say={say} />}

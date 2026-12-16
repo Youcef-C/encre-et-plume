@@ -1,14 +1,25 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  ADMIN_EDITOR_ACCOUNTS_PAGE_SIZE as PAGE_SIZE,
+  EDITOR_VERIFICATION_STATUSES,
+  EDITOR_VERIFICATION_STATUS_LABEL,
   type AdminEditorAccountCounts,
   type AdminEditorAccountItem,
-  type AdminEditorAccountsResponse,
+  type AdminListResponse,
+  type EditorDecision,
   type EditorDecisionRequest,
   type EditorVerificationStatus,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { dateRange, oneOf, pageArgs, runBulk, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+
+export const EDITOR_ACCOUNTS_LIST_SPEC = {
+  sorts: ['createdAt', 'status', 'houseName', 'accountName', 'decidedAt'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['status', 'createdFrom', 'createdTo'],
+} as const satisfies AdminListSpec<string, string>;
+export type EditorAccountsListQuery = AdminListQuery<(typeof EDITOR_ACCOUNTS_LIST_SPEC.sorts)[number], (typeof EDITOR_ACCOUNTS_LIST_SPEC.filters)[number]>;
 
 const include = { account: { select: { displayName: true, email: true } }, decidedBy: { select: { displayName: true } } } as const;
 
@@ -24,20 +35,47 @@ export class EditorAccountsAdminService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async list(status: EditorVerificationStatus, page: number): Promise<AdminEditorAccountsResponse> {
-    const where = { status };
+  private where(q: EditorAccountsListQuery) {
+    const status = oneOf(q.filters.status, EDITOR_VERIFICATION_STATUSES, 'status');
+    const created = dateRange(q.filters, 'created');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    return {
+      ...(status ? { status: { in: status } } : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ houseName: contains(q.q) }, { account: { displayName: contains(q.q) } }, { account: { email: contains(q.q) } }] } : {}),
+    };
+  }
+
+  private orderBy(q: EditorAccountsListQuery) {
+    return [q.sort === 'accountName' ? { account: { displayName: q.dir } } : { [q.sort]: q.dir }, { id: 'desc' as const }];
+  }
+
+  async list(q: EditorAccountsListQuery): Promise<AdminListResponse<AdminEditorAccountItem>> {
+    const where = this.where(q);
     const [rows, total] = await Promise.all([
-      this.prisma.editorVerificationRequest.findMany({
-        where,
-        include,
-        // the queue is worked oldest first; decided rows show the latest first
-        orderBy: { createdAt: status === 'pending' ? 'asc' : 'desc' },
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
-      }),
+      this.prisma.editorVerificationRequest.findMany({ where, include, orderBy: this.orderBy(q), ...pageArgs(q) }),
       this.prisma.editorVerificationRequest.count({ where }),
     ]);
-    return { items: rows.map(toItem), total, page, pageSize: PAGE_SIZE };
+    return { items: rows.map(toItem), total, page: q.page, size: q.size };
+  }
+
+  count(q: EditorAccountsListQuery): Promise<number> {
+    return this.prisma.editorVerificationRequest.count({ where: this.where(q) });
+  }
+
+  async exportRows(q: EditorAccountsListQuery, skip: number, take: number): Promise<(string | Date | null)[][]> {
+    const rows = await this.prisma.editorVerificationRequest.findMany({ where: this.where(q), include, orderBy: this.orderBy(q), skip, take });
+    return rows.map((r) => [
+      r.createdAt, r.houseName, r.account.displayName, r.account.email, r.website, EDITOR_VERIFICATION_STATUS_LABEL[r.status as EditorVerificationStatus],
+      r.decidedAt, r.decidedBy?.displayName ?? null, r.decisionNote,
+    ]);
+  }
+
+  /** « Vérifier » / « Refuser » on many requests: the single `decide`, one by one (an already decided one is reported, not retried). */
+  bulk(actorId: string, decision: EditorDecision, reason: string | undefined, ids: string[]) {
+    if (decision === 'reject' && !reason?.trim()) throw new BadRequestException('Un motif est requis pour rejeter.');
+    return runBulk(ids, (id) => this.decide(id, actorId, { decision, reason }));
   }
 
   async counts(): Promise<AdminEditorAccountCounts> {

@@ -1,15 +1,13 @@
-import { IsBoolean, IsIn, IsInt, IsNumberString, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import {
   APPEAL_DECISIONS,
   APPEAL_MESSAGE_MAX,
   APPEAL_NOTE_MAX,
-  APPEAL_STATUSES,
   BAN_CONTEXTS,
   SANCTION_LEVELS,
   SANCTION_REASON_MAX,
   SUSPENSION_DURATIONS,
   type AppealDecision,
-  type AppealStatus,
   type BanContext,
   type DecideAppealRequest,
   type FileAppealByTokenRequest,
@@ -85,15 +83,4 @@ export class AppealLookupDto {
   @IsString()
   @MaxLength(2000)
   token!: string;
-}
-
-export class ListAppealsQueryDto {
-  @IsOptional()
-  @IsIn([...APPEAL_STATUSES, 'all'])
-  status?: AppealStatus | 'all';
-
-  @IsOptional()
-  @IsNumberString()
-  @Matches(/^\d{1,6}$/)
-  page?: string;
 }

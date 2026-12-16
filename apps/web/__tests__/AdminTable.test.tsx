@@ -90,6 +90,14 @@ describe('AdminTable', () => {
     expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
   });
 
+  it('an export-only table can still select rows to export', async () => {
+    render(ui({ bulkActions: undefined }));
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByLabelText('Tout sélectionner'));
+    expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
+    expect(screen.queryByRole('button', { name: 'Bannir' })).not.toBeInTheDocument();
+  });
+
   it('offers 25, 50 and 100 rows per page', async () => {
     render(ui());
     await screen.findByText('a@x.fr');
@@ -142,5 +150,68 @@ describe('AdminTable', () => {
     ]));
     expect(replace).toHaveBeenLastCalledWith('/admin/users?createdTo=2026-02-03', { scroll: false });
     expect(replace.mock.calls.every((c) => !c[0].includes('page='))).toBe(true);
+  });
+
+  describe('row actions', () => {
+    const actions = (r: Row, close: () => void) => (
+      <button type="button" role="menuitem" onClick={close}>{`Voir ${r.email}`}</button>
+    );
+    it('adds an Actions column and a trigger per row', async () => {
+      render(ui({ rowActions: actions }));
+      await screen.findByText('a@x.fr');
+      expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Actions' })).toHaveLength(2);
+    });
+    it('opens the same menu on right click, then Escape closes it and refocuses the row', async () => {
+      render(ui({ rowActions: actions }));
+      const row = (await screen.findByText('a@x.fr')).closest('tr')!;
+      expect(fireEvent.contextMenu(row, { clientX: 40, clientY: 50 })).toBe(false); // preventDefault called
+      expect(await screen.findByRole('menuitem', { name: 'Voir a@x.fr' })).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull());
+      expect(row).toHaveFocus();
+    });
+    it('opens with Shift+F10 on a focused row', async () => {
+      render(ui({ rowActions: actions }));
+      const row = (await screen.findByText('b@x.fr')).closest('tr')!;
+      expect(row).toHaveAttribute('tabindex', '0');
+      fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
+      expect(await screen.findByRole('menuitem', { name: 'Voir b@x.fr' })).toBeInTheDocument();
+    });
+    it('keeps the browser menu on a link inside a row', async () => {
+      render(ui({ rowActions: actions, rowHref: (r: Row) => `/u/${r.id}` }));
+      const link = await screen.findByRole('link', { name: 'a@x.fr' });
+      expect(fireEvent.contextMenu(link)).toBe(true);
+      expect(screen.queryByRole('menuitem')).toBeNull();
+    });
+  });
+
+  it('pins the Actions column and caps data cells', async () => {
+    render(ui({ rowActions: (r: Row) => <span>{r.id}</span> }));
+    const cell = (await screen.findByText('a@x.fr')).closest('td')!;
+    expect(cell).toHaveClass('adm-cell');
+    expect(cell).toHaveAttribute('title', 'a@x.fr');
+    expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('adm-act');
+    expect(screen.getAllByRole('button', { name: 'Actions' })[0].closest('td')).toHaveClass('adm-act');
+  });
+
+  it('gives text cells a title with their full text', async () => {
+    render(ui());
+    expect((await screen.findByText('a@x.fr')).closest('td')).toHaveAttribute('title', 'a@x.fr');
+  });
+
+  it('labels every kind of filter', async () => {
+    render(
+      ui({
+        filters: [
+          { key: 'role', label: 'Rôle', kind: 'multi', options: [] },
+          { key: 'verified', label: 'E-mail vérifié', kind: 'yesno' },
+          { key: 'state', label: 'État', kind: 'select', options: [{ value: 'x', label: 'X' }] },
+          { key: 'created', label: 'Créé', kind: 'daterange' },
+        ],
+      }),
+    );
+    await screen.findByText('a@x.fr');
+    for (const l of ['Rôle', 'E-mail vérifié :', 'État :', 'Créé']) expect(screen.getAllByText(new RegExp(l))[0]).toBeVisible();
   });
 });
