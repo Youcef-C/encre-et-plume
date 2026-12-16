@@ -195,6 +195,12 @@ describe('AdminTable', () => {
     expect(screen.getAllByRole('button', { name: 'Actions' })[0].closest('td')).toHaveClass('adm-act');
   });
 
+  it('lets headers wrap while data cells stay single-line', async () => {
+    render(ui());
+    expect(await screen.findByRole('columnheader', { name: 'Courriel' })).toHaveClass('adm-th');
+    expect((await screen.findByText('a@x.fr')).closest('td')).toHaveClass('adm-cell');
+  });
+
   it('gives text cells a title with their full text', async () => {
     render(ui());
     expect((await screen.findByText('a@x.fr')).closest('td')).toHaveAttribute('title', 'a@x.fr');

@@ -46,11 +46,14 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (dbAvailable) {
-    const people = [ids.a, ids.b].filter(Boolean);
+    // Found by this run's tag, not by the ids beforeAll collected at its very end: a beforeAll that fails
+    // half-way (or a timeout) leaves ids empty and would leak every row it already created.
+    const people = (await prisma.account.findMany({ where: { email: { endsWith: `-${tag}@example.test`, startsWith: 'cnt-' } }, select: { id: true } })).map((p) => p.id);
+    const works = (await prisma.work.findMany({ where: { slug: { endsWith: `-${tag}`, startsWith: 'cnt-' } }, select: { id: true } })).map((w) => w.id);
     await prisma.report.deleteMany({ where: { reporterId: { in: people } } });
     await prisma.comment.deleteMany({ where: { authorId: { in: people } } });
-    await prisma.workCreator.deleteMany({ where: { accountId: { in: people } } });
-    await prisma.work.deleteMany({ where: { id: { in: [ids.pub, ids.draft, ids.retired].filter(Boolean) } } });
+    await prisma.workCreator.deleteMany({ where: { OR: [{ accountId: { in: people } }, { workId: { in: works } }] } });
+    await prisma.work.deleteMany({ where: { id: { in: works } } });
     await prisma.account.deleteMany({ where: { id: { in: people } } });
   }
   await prisma.$disconnect();

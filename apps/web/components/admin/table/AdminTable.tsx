@@ -21,6 +21,8 @@ export interface AdminColumn<T> {
   sortable?: boolean;
   /** Optional cap (px) for this column's cells; default 260 from the stylesheet. */
   maxWidth?: number;
+  /** Right-aligns the header and cells (numeric columns). */
+  align?: 'right';
   render: (row: T) => ReactNode;
 }
 
@@ -191,6 +193,8 @@ export default function AdminTable<T extends { id: string }>(props: {
               <th
                 key={c.key}
                 scope="col"
+                className="adm-th"
+                style={c.align ? { textAlign: c.align } : undefined}
                 aria-sort={
                   c.sortable && params.sort === c.key
                     ? params.dir === 'desc'
@@ -254,7 +258,7 @@ export default function AdminTable<T extends { id: string }>(props: {
                 </td>
               )}
               {columns.map((c, i) => (
-                <td key={c.key} className="adm-cell" data-label={c.label} title={textOf(c.render(row))} style={c.maxWidth ? { maxWidth: c.maxWidth } : undefined}>
+                <td key={c.key} className="adm-cell" data-label={c.label} title={textOf(c.render(row))} style={c.maxWidth || c.align ? { maxWidth: c.maxWidth, textAlign: c.align } : undefined}>
                   {i === 0 && rowHref ? (
                     <Link href={rowHref(row)} style={{ color: 'inherit', fontWeight: 700 }}>
                       {c.render(row)}

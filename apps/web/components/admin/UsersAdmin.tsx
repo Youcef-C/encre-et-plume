@@ -22,6 +22,7 @@ import SanctionDialog, { type SanctionAction } from './users/SanctionDialog';
 import LiftDialog from './users/LiftDialog';
 import { fmtDateTime } from '../../lib/sanctions';
 import Toast from '../Toast';
+import InfoTip from '../InfoTip';
 
 const TOAST_MS = 4000;
 
@@ -56,6 +57,7 @@ const COLUMNS: AdminColumn<AdminUserRow>[] = [
     key: 'name',
     label: 'Nom',
     sortable: true,
+    maxWidth: 180,
     render: (u) => (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
         {u.avatarUrl ? (
@@ -70,25 +72,33 @@ const COLUMNS: AdminColumn<AdminUserRow>[] = [
       </span>
     ),
   },
-  { key: 'email', label: 'E-mail', sortable: true, render: (u) => <span style={{ overflowWrap: 'anywhere', color: 'var(--muted)' }}>{u.email}</span> },
+  { key: 'email', label: 'E-mail', sortable: true, maxWidth: 220, render: (u) => <span style={{ color: 'var(--muted)' }}>{u.email}</span> },
   { key: 'role', label: 'Rôle', sortable: true, render: (u) => ROLE_LABELS[u.role] },
   {
     key: 'status',
     label: 'Statut',
-    render: (u) => (
-      <>
-        <span style={{ fontWeight: u.status === 'active' ? 500 : 700, color: u.status === 'banned' || u.status === 'suspended' ? 'var(--red-text)' : undefined }}>
-          {u.status === 'suspended' && u.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(u.suspendedUntil)}` : ADMIN_USER_STATUS_LABEL[u.status]}
+    render: (u) => {
+      // The cell stays one short line; the reason or the end date sits behind the « ! » icon.
+      const end = u.status === 'suspended' && u.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(u.suspendedUntil)}` : null;
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <span style={{ fontWeight: u.status === 'active' ? 500 : 700, color: u.status === 'banned' || u.status === 'suspended' ? 'var(--red-text)' : undefined }}>
+            {ADMIN_USER_STATUS_LABEL[u.status]}
+          </span>
+          {(end || u.banReason) && (
+            <InfoTip label={u.banReason ? `Motif : ${u.banReason}` : end!}>
+              {[end, u.banReason && `Motif : ${u.banReason}`].filter(Boolean).join('. ')}
+            </InfoTip>
+          )}
         </span>
-        {u.banReason && <div style={{ color: 'var(--muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{u.banReason}</div>}
-      </>
-    ),
+      );
+    },
   },
   { key: 'emailVerified', label: 'E-mail vérifié', render: (u) => yesNo(u.emailVerified) },
   { key: 'publisherVerified', label: 'Éditeur vérifié', render: (u) => (u.role === 'editor' ? yesNo(u.publisherVerified) : null) },
   { key: 'createdAt', label: 'Inscription', sortable: true, render: (u) => new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) },
-  { key: 'worksPublished', label: 'Œuvres publiées', render: (u) => u.worksPublished },
-  { key: 'reportsOpen', label: 'Signalements reçus', render: (u) => (u.reportsOpen > 0 ? <b style={{ color: 'var(--red-text)' }}>{u.reportsOpen}</b> : 0) },
+  { key: 'worksPublished', label: 'Œuvres publiées', align: 'right', render: (u) => u.worksPublished },
+  { key: 'reportsOpen', label: 'Signalements reçus', align: 'right', render: (u) => (u.reportsOpen > 0 ? <b style={{ color: 'var(--red-text)' }}>{u.reportsOpen}</b> : 0) },
 ];
 
 const MenuLink = ({ href, children, label, onClick }: { href: string; children: React.ReactNode; label: string; onClick: () => void }) => (

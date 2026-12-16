@@ -230,7 +230,7 @@ describe('staff: users console (AD-13)', () => {
     api.getUserSanctions.mockResolvedValue({ nextCursor: null, items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] });
     api.liftSanction.mockResolvedValue(undefined);
     as(<UsersAdmin />, 'admin');
-    expect(await screen.findByText(/Suspendu jusqu'au/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Suspendu jusqu'au/ })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Actions' }));
     await user.click(screen.getByRole('menuitem', { name: 'Historique des sanctions de Hugo Meyer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Sanctions de Hugo Meyer' });

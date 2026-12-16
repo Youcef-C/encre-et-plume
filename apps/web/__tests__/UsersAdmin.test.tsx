@@ -248,7 +248,7 @@ describe('UsersAdmin (AD-6 ban)', () => {
     api.getUserSanctions.mockResolvedValue({ nextCursor: null, items: [{ id: 's-ban', level: 'ban', reason: 'Harcèlement', startsAt: '2026-12-01T00:00:00.000Z', endsAt: null, active: true, liftedAt: null, liftReason: null, acknowledgedAt: null, appeal: null, actorName: 'Admin', liftedByName: null }] });
     const user = userEvent.setup();
     renderAs();
-    expect(await screen.findByText('Harcèlement')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Motif : Harcèlement' })).toBeInTheDocument();
     expect(screen.getByText('Banni')).toBeInTheDocument();
     await menu(user);
     expect(screen.queryByRole('menuitem', { name: 'Bannir Yuki Moreau' })).not.toBeInTheDocument();
@@ -258,5 +258,44 @@ describe('UsersAdmin (AD-6 ban)', () => {
     await user.type(within(dialog).getByLabelText('Motif de la levée'), 'Erreur');
     await user.click(within(dialog).getByRole('button', { name: 'Lever' }));
     await waitFor(() => expect(api.liftSanction).toHaveBeenCalledWith('s-ban', 'Erreur'));
+  });
+
+  describe('status reasons', () => {
+    const banned = () =>
+      api.adminList.mockResolvedValue({ ...PAGE, items: [{ ...PAGE.items[0], status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z', sanctionTypes: ['ban'] }] });
+
+    it('keeps the status cell to its label and hides the reason until the icon is hovered, focused or Escaped', async () => {
+      banned();
+      const user = userEvent.setup();
+      renderAs();
+      const icon = await screen.findByRole('button', { name: 'Motif : Harcèlement' });
+      expect(icon.closest('td')).toHaveTextContent(/^Banni$/);
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      await user.hover(icon);
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Motif : Harcèlement');
+      await user.unhover(icon);
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      await user.tab();
+      icon.focus();
+      expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
+    it('puts the end date of a suspension in the tooltip', async () => {
+      api.adminList.mockResolvedValue({ ...PAGE, items: [{ ...PAGE.items[0], status: 'suspended', banReason: null, suspendedUntil: '2026-12-22T21:21:00.000Z', sanctionTypes: ['suspension'] }] });
+      const user = userEvent.setup();
+      renderAs();
+      const icon = await screen.findByRole('button', { name: /^Suspendu jusqu'au 22 décembre 2026/ });
+      expect(icon.closest('td')).toHaveTextContent(/^Suspendu$/);
+      await user.hover(icon);
+      expect(screen.getByRole('tooltip')).toHaveTextContent(/Suspendu jusqu'au 22 décembre 2026/);
+    });
+
+    it('shows no icon on an active row', async () => {
+      renderAs();
+      await screen.findByText('Yuki Moreau');
+      expect(screen.queryByRole('button', { name: /^Motif|^Suspendu jusqu/ })).not.toBeInTheDocument();
+    });
   });
 });
