@@ -30,6 +30,13 @@ describe('parseVideoUrl (Review Focus 5)', () => {
     expect(videoEmbedUrl('vimeo', '123456789')).toBe('https://player.vimeo.com/video/123456789?dnt=1');
     expect(videoEmbedUrl('dailymotion', 'x8abc12')).toBe('https://www.dailymotion.com/embed/video/x8abc12');
   });
+
+  it('asks the player to start at once after the reader has clicked (autoplay)', () => {
+    expect(videoEmbedUrl('youtube', 'dQw4w9WgXcQ', { autoplay: true })).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1');
+    expect(videoEmbedUrl('vimeo', '123456789', { autoplay: true })).toBe('https://player.vimeo.com/video/123456789?dnt=1&autoplay=1');
+    expect(videoEmbedUrl('dailymotion', 'x8abc12', { autoplay: true })).toBe('https://www.dailymotion.com/embed/video/x8abc12?autoplay=1');
+    expect(videoEmbedUrl('youtube', 'dQw4w9WgXcQ', { autoplay: false })).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+  });
 });
 
 describe('sanitizeRichText', () => {

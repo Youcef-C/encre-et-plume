@@ -41,9 +41,10 @@ export function parseVideoUrl(url: string): { provider: VideoProvider; id: strin
   return { provider: hit[0], id: hit[1] };
 }
 
-/** The provider's privacy-friendly player, loaded only after the reader clicks. */
-export function videoEmbedUrl(p: VideoProvider, id: string): string {
-  if (p === 'youtube') return `https://www.youtube-nocookie.com/embed/${id}`;
-  if (p === 'vimeo') return `https://player.vimeo.com/video/${id}?dnt=1`;
-  return `https://www.dailymotion.com/embed/video/${id}`;
+/** The provider's privacy-friendly player, loaded only after the reader clicks; `autoplay` starts it at once, so that click is the only one. */
+export function videoEmbedUrl(p: VideoProvider, id: string, { autoplay = false }: { autoplay?: boolean } = {}): string {
+  if (p === 'vimeo') return `https://player.vimeo.com/video/${id}?dnt=1${autoplay ? '&autoplay=1' : ''}`;
+  const play = autoplay ? '?autoplay=1' : '';
+  if (p === 'youtube') return `https://www.youtube-nocookie.com/embed/${id}${play}`;
+  return `https://www.dailymotion.com/embed/video/${id}${play}`;
 }

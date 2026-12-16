@@ -18,11 +18,12 @@ describe('RichTextView', () => {
     expect(screen.getByText('Après')).toBeInTheDocument();
   });
 
-  it('the click loads the privacy-friendly YouTube player', async () => {
+  it('the click loads the privacy-friendly YouTube player, already playing (no second click)', async () => {
     const { container } = render(<RichTextView html={YT} />);
     await userEvent.click(screen.getByRole('button', { name: 'Lire la vidéo sur YouTube' }));
     const frame = container.querySelector('iframe');
-    expect(frame).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+    expect(frame).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1');
+    expect(frame).toHaveAttribute('allow', 'autoplay; fullscreen; picture-in-picture');
     expect(frame).toHaveAttribute('title', 'Vidéo YouTube');
     expect(frame).toHaveAttribute('allowfullscreen');
     expect(screen.queryByRole('button', { name: 'Lire la vidéo sur YouTube' })).toBeNull();
@@ -31,7 +32,7 @@ describe('RichTextView', () => {
   it('a Vimeo player asks not to track (?dnt=1)', async () => {
     const { container } = render(<RichTextView html={'<div data-video-provider="vimeo" data-video-id="123456789"></div>'} />);
     await userEvent.click(screen.getByRole('button', { name: 'Lire la vidéo sur Vimeo' }));
-    expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vimeo.com/video/123456789?dnt=1');
+    expect(container.querySelector('iframe')).toHaveAttribute('src', 'https://player.vimeo.com/video/123456789?dnt=1&autoplay=1');
     expect(container.querySelector('iframe')).toHaveAttribute('title', 'Vidéo Vimeo');
   });
 

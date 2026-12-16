@@ -24,7 +24,7 @@ function VideoFacade({ provider, id }: { provider: VideoProvider; id: string }) 
   return (
     <div className="ep-video">
       {playing ? (
-        <iframe ref={frame} src={videoEmbedUrl(provider, id)} title={`Vidéo ${name}`} allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen />
+        <iframe ref={frame} src={videoEmbedUrl(provider, id, { autoplay: true })} title={`Vidéo ${name}`} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen />
       ) : (
         <button type="button" className="ep-btn-dark" onClick={() => setPlaying(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 16px', fontSize: 14 }}>
           <VideoIcon size={20} />

@@ -95,7 +95,7 @@ test('staff write through the toolbar (bold, a video link), preview, publish, an
   await expect(page.locator('iframe')).toHaveCount(0);
   expect(provider).toEqual([]);
   await play.click();
-  await expect(page.locator('iframe[title="Vidéo YouTube"]')).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+  await expect(page.locator('iframe[title="Vidéo YouTube"]')).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1');
 });
 
 test("an admin refuses an editor's pending article only with a reason", async ({ page }) => {
