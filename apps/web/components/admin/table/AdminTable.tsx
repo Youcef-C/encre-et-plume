@@ -4,7 +4,7 @@
 // CSV export). All state is in the URL (see useAdminListState); the server contract is admin-list.ts.
 import Link from 'next/link';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ADMIN_LIST_SIZES } from '@encre-et-plume/shared';
+import { ADMIN_LIST_SIZES, type AdminListResponse } from '@encre-et-plume/shared';
 import { adminExportUrl, adminList } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
 import OnBrandSelect from '../../form/OnBrandSelect';
@@ -62,10 +62,18 @@ export default function AdminTable<T extends { id: string }>(props: {
   empty: string;
   canExport?: boolean;
   refreshKey?: number;
+  /** Filters the page owns (a person, a purpose): always sent, never in the table's URL state. */
+  fixed?: Record<string, string>;
+  /** Page-owned URL keys that must not be read as filters. */
+  ignoreKeys?: readonly string[];
+  /** Called with each loaded page (a heading that names the list's subject). */
+  onLoaded?: (r: AdminListResponse<T>) => void;
+  /** Replaces the generic error on a 404 (the list's subject does not exist). */
+  notFound?: string;
 }) {
   const { path, columns, filters = [], bulkActions = [], rowHref, rowActions } = props;
-  const st = useAdminListState();
-  const { params } = st;
+  const st = useAdminListState(props.ignoreKeys);
+  const params = props.fixed ? { ...st.params, filters: { ...st.params.filters, ...Object.fromEntries(Object.entries(props.fixed).map(([k, v]) => [k, [v]])) } } : st.params;
   const [selected, setSelected] = useState<string[]>([]);
 
   const paramsKey = JSON.stringify(params);
@@ -73,6 +81,11 @@ export default function AdminTable<T extends { id: string }>(props: {
     () => adminList<T>(path, params),
     [path, paramsKey, props.refreshKey],
   );
+  const onLoaded = useRef(props.onLoaded);
+  onLoaded.current = props.onLoaded;
+  useEffect(() => {
+    if (list.data) onLoaded.current?.(list.data);
+  }, [list.data]);
   // Keep the previous page on screen while the next one loads, so header controls stay mounted and focused.
   const lastData = useRef(list.data);
   if (list.data) lastData.current = list.data;
@@ -143,7 +156,13 @@ export default function AdminTable<T extends { id: string }>(props: {
   }
 
   let body: ReactNode;
-  if (list.state === 'error') {
+  if (list.state === 'error' && props.notFound && (list.error as { statusCode?: number } | null)?.statusCode === 404) {
+    body = (
+      <div className="adm-state" role="alert">
+        <p>{props.notFound}</p>
+      </div>
+    );
+  } else if (list.state === 'error') {
     const bad = (list.error as { statusCode?: number } | null)?.statusCode === 400;
     body = (
       <div className="adm-state" role="alert">

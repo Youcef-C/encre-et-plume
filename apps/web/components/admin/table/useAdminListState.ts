@@ -9,7 +9,8 @@ import type { AdminListParams } from '../../../lib/api';
 
 const RESERVED = ['q', 'sort', 'dir', 'page', 'size', 'ids'];
 
-export function useAdminListState() {
+/** `ignoreKeys`: other query keys the page owns (never sent as filters). */
+export function useAdminListState(ignoreKeys: readonly string[] = []) {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
@@ -23,7 +24,7 @@ export function useAdminListState() {
     const dir = sp.get('dir');
     const filters: Record<string, string[]> = {};
     sp.forEach((v, k) => {
-      if (!RESERVED.includes(k) && v) filters[k] = v.split(',').filter(Boolean);
+      if (!RESERVED.includes(k) && !ignoreKeys.includes(k) && v) filters[k] = v.split(',').filter(Boolean);
     });
     return {
       q: debouncedQ || undefined,

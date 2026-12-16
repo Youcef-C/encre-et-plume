@@ -5,8 +5,10 @@ import type { OversightConversationItem, OversightConversationsResponse, Oversig
 import { MessageOversight, OversightThread, PersonConversations } from '../components/admin/MessageOversight';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ getOversightConversations: vi.fn(), getOversightThread: vi.fn(), getActionLogPeople: vi.fn() }));
+const api = vi.hoisted(() => ({ getOversightSalon: vi.fn(), adminList: vi.fn(), adminExportUrl: vi.fn((path: string) => `${path}/export`), getOversightThread: vi.fn(), getActionLogPeople: vi.fn() }));
 vi.mock('../lib/api', () => api);
+let search = '';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/admin/messages/personne/u9', useSearchParams: () => new URLSearchParams(search) }));
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
 const conv = (over: Partial<OversightConversationItem> = {}): OversightConversationItem => ({
@@ -24,7 +26,7 @@ const conv = (over: Partial<OversightConversationItem> = {}): OversightConversat
   ...over,
 });
 const SALON = conv({ id: 'c-salon', type: 'salon', name: 'Le Comptoir', participants: [], participantCount: 312, messageCount: 900 });
-const list = (items: OversightConversationItem[], over: Partial<OversightConversationsResponse> = {}): OversightConversationsResponse => ({ items, page: 1, pageSize: 20, total: items.length, person: null, ...over });
+const list = (items: OversightConversationItem[], over: Partial<OversightConversationsResponse> = {}): OversightConversationsResponse => ({ items, page: 1, size: 25, total: items.length, person: null, ...over });
 const thread = (over: Partial<OversightThreadResponse> = {}): OversightThreadResponse => ({
   conversation: conv(),
   items: [
@@ -52,7 +54,10 @@ const thread = (over: Partial<OversightThreadResponse> = {}): OversightThreadRes
   ...over,
 });
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  search = '';
+});
 
 describe('Surveillance des messages (AD-11)', () => {
   it('is a console section for admin and maintainer', () => {
@@ -61,68 +66,78 @@ describe('Surveillance des messages (AD-11)', () => {
 
   it('opens on the public salon and a search by person, never a list of everyone’s conversations', async () => {
     const user = userEvent.setup();
-    api.getOversightConversations.mockResolvedValue(list([SALON]));
+    api.getOversightSalon.mockResolvedValue(list([SALON]));
     api.getActionLogPeople.mockResolvedValue({ items: [{ id: 'u9', displayName: 'Yuki Moreau', slug: 'yuki', role: 'utilisateur' }] });
     render(<MessageOversight />);
     expect(screen.getByRole('heading', { name: 'Surveillance des messages' })).toBeInTheDocument();
     expect(screen.getByText(/Chaque consultation est enregistrée dans le journal d'activité/)).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: /Le Comptoir/ })).toHaveAttribute('href', '/admin/messages/c-salon');
-    expect(api.getOversightConversations).toHaveBeenCalledTimes(1);
-    expect(api.getOversightConversations).toHaveBeenCalledWith({ type: 'salon' });
+    expect(api.getOversightSalon).toHaveBeenCalledTimes(1);
 
     await user.type(screen.getByLabelText('Rechercher une personne'), 'Yu');
     expect(await screen.findByRole('link', { name: /Yuki Moreau/ })).toHaveAttribute('href', '/admin/messages/personne/u9');
   });
 
-  it("a person's conversations: who, type, project, last activity and count, each opening its thread", async () => {
-    api.getOversightConversations.mockResolvedValue(
+  it("a person's conversations: an AD-1 table, each row opening its thread with the purpose, sortable, exportable", async () => {
+    api.adminList.mockResolvedValue(
       list([conv(), conv({ id: 'c-proj', type: 'group', name: null, project: { id: 'p1', title: 'Lames de Brume' }, messageCount: 1 })], { person: { id: 'u9', displayName: 'Yuki Moreau' } }),
     );
     render(<PersonConversations id="u9" motive="securite" />);
     expect(await screen.findByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeInTheDocument();
-    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1, motive: 'securite' });
+    // the person and the motive are fixed filters; the table's own state starts empty
+    expect(api.adminList).toHaveBeenCalledWith('/admin/conversations', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: { participantId: ['u9'], motive: ['securite'] } });
     expect(screen.getByText('Motif : Sécurité des personnes')).toBeInTheDocument();
-    const [dm, project] = within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('link');
+    for (const h of ['Conversation', 'Type', 'Messages', 'Membres', 'Dernière activité']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    const [dm] = screen.getAllByRole('link', { name: /Yuki Moreau, Léa Martin/ });
     expect(dm).toHaveAttribute('href', '/admin/messages/c-dm?motif=securite'); // the purpose travels with the read
-    expect(dm).toHaveTextContent('Yuki Moreau, Léa Martin');
-    expect(dm).toHaveTextContent('Privé');
-    expect(dm).toHaveTextContent('12 messages');
-    expect(within(dm).getByText(/14 décembre 2026/)).toBeInTheDocument();
-    expect(project).toHaveTextContent('Groupe');
-    expect(project).toHaveTextContent('Projet : Lames de Brume');
-    expect(project).toHaveTextContent('1 message');
+    expect(screen.getByRole('link', { name: /Projet : Lames de Brume/ })).toHaveAttribute('href', '/admin/messages/c-proj?motif=securite');
+    const row = dm.closest('tr')!;
+    expect(row).toHaveTextContent('Privé');
+    expect(row).toHaveTextContent('12');
+    expect(within(row).getByText(/14 décembre 2026/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Dernière activité/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exporter' })).toHaveAttribute('href', '/admin/conversations/export');
+    expect(api.adminExportUrl).toHaveBeenCalledWith('/admin/conversations', expect.objectContaining({ filters: { participantId: ['u9'], motive: ['securite'] } }));
     expect(screen.getByRole('link', { name: 'Changer de personne' })).toHaveAttribute('href', '/admin/messages');
   });
 
+  it("the page's own URL keys (motif, signalement) are never read as filters; the table's filters are", async () => {
+    search = 'motif=signalement&signalement=r2&type=group';
+    api.adminList.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
+    render(<PersonConversations id="u9" motive="signalement" reportId="r2" />);
+    await screen.findByRole('heading', { name: 'Conversations de Yuki Moreau' });
+    expect(api.adminList).toHaveBeenCalledWith('/admin/conversations', expect.objectContaining({ filters: { type: ['group'], participantId: ['u9'], motive: ['signalement'], reportId: ['r2'] } }));
+  });
+
   it('empty, unknown person and loading states', async () => {
-    api.getOversightConversations.mockResolvedValueOnce(list([], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
+    api.adminList.mockResolvedValueOnce(list([], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
     const { unmount } = render(<PersonConversations id="u9" motive="securite" />);
-    expect(screen.getByRole('status', { name: 'Chargement des conversations' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Chargement');
     expect(await screen.findByText('Aucune conversation.')).toBeInTheDocument();
     unmount();
 
-    api.getOversightConversations.mockRejectedValueOnce({ statusCode: 404, message: 'Compte introuvable.' });
+    api.adminList.mockRejectedValueOnce({ statusCode: 404, message: 'Compte introuvable.' });
     render(<PersonConversations id="u404" motive="securite" />);
     expect(await screen.findByText("Ce compte n'existe pas ou a été supprimé.")).toBeInTheDocument();
   });
 
   it('purpose (RGPD art. 5.2): without a motive, staff pick one from the fixed list before anything is read', async () => {
     const user = userEvent.setup();
-    api.getOversightConversations.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
+    api.adminList.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
     render(<PersonConversations id="u9" />);
-    expect(api.getOversightConversations).not.toHaveBeenCalled();
+    expect(api.adminList).not.toHaveBeenCalled();
     await user.click(screen.getByRole('combobox', { name: 'Motif de la consultation' }));
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Choisir un motif', 'Signalement', 'Sécurité des personnes', 'Obligation légale']);
     await user.click(screen.getByRole('option', { name: 'Obligation légale' }));
     expect(await screen.findByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeInTheDocument();
-    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1, motive: 'obligation_legale' });
+    expect(api.adminList).toHaveBeenCalledWith('/admin/conversations', expect.objectContaining({ filters: { participantId: ['u9'], motive: ['obligation_legale'] } }));
   });
 
   it('entered from a report: the report id goes with every read and every link', async () => {
-    api.getOversightConversations.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
+    api.adminList.mockResolvedValue(list([conv()], { person: { id: 'u9', displayName: 'Yuki Moreau' } }));
     render(<PersonConversations id="u9" motive="signalement" reportId="r2" />);
     expect(await screen.findByRole('link', { name: /Yuki Moreau, Léa Martin/ })).toHaveAttribute('href', '/admin/messages/c-dm?motif=signalement&signalement=r2');
-    expect(api.getOversightConversations).toHaveBeenCalledWith({ participantId: 'u9', page: 1, motive: 'signalement', reportId: 'r2' });
+    expect(api.adminList).toHaveBeenCalledWith('/admin/conversations', expect.objectContaining({ filters: { participantId: ['u9'], motive: ['signalement'], reportId: ['r2'] } }));
 
     api.getOversightThread.mockResolvedValue(thread());
     render(<OversightThread id="c-dm" motive="signalement" reportId="r2" />);

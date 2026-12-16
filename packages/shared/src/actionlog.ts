@@ -1,4 +1,5 @@
 import type { UserRole } from './auth.js';
+import type { AdminListResponse } from './admin-list.js';
 
 // AD-10: the user action log. One row per action, actor-based (an admin's role change on someone lands in the
 // admin's log, the person as the target). Append-only: no edit or delete endpoint exists.
@@ -200,6 +201,9 @@ export interface ActionLogPage {
   /** Staff view only: whose log this is. */
   person?: { id: string; displayName: string };
 }
+
+/** GET /admin/users/:id/action-log (the AD-1 list contract): one person's log, with whose it is. */
+export type ActionLogStaffPage = AdminListResponse<UserActionLogItem> & { person: { id: string; displayName: string } };
 
 export interface ActionLogQuery {
   page?: number;

@@ -11,8 +11,9 @@ import { actionDetail } from '../components/actionlog/ActionLogTable';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const api = vi.hoisted(() => ({ getMyActionLog: vi.fn(), getUserActionLog: vi.fn(), getActionLogPeople: vi.fn() }));
+const api = vi.hoisted(() => ({ getMyActionLog: vi.fn(), adminList: vi.fn(), adminExportUrl: vi.fn((path: string) => `${path}/export`), getActionLogPeople: vi.fn() }));
 vi.mock('../lib/api', () => api);
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/admin/journal/u9', useSearchParams: () => new URLSearchParams() }));
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
 const item = (over: Partial<UserActionLogItem> = {}): UserActionLogItem => ({
@@ -129,19 +130,31 @@ describe('Journal d’activité (AD-10, staff view)', () => {
   });
 
   it('an unknown or erased person is said so, not « impossible de charger »', async () => {
-    api.getUserActionLog.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
+    api.adminList.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
     as(<PersonActionLog id="u404" />, 'admin');
     expect(await screen.findByText("Ce compte n'existe pas ou a été supprimé.")).toBeInTheDocument();
-    expect(screen.queryByText('Impossible de charger le journal.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Impossible de charger la liste.')).not.toBeInTheDocument();
   });
 
-  it("a person's log names them and reads their id", async () => {
-    api.getUserActionLog.mockResolvedValue(page([item({ action: 'role_change', targetType: 'account', targetId: 'p1', targetHref: '/lea-martin', metadata: { oldRole: 'utilisateur', newRole: 'maintainer' } })], { person: { id: 'u9', displayName: 'Hugo Meyer' } }));
+  it("a person's log is an AD-1 table: named, sortable by date and action, filtered, exportable, details on demand", async () => {
+    api.adminList.mockResolvedValue({
+      items: [item({ action: 'role_change', targetType: 'account', targetId: 'p1', targetHref: '/lea-martin', metadata: { oldRole: 'utilisateur', newRole: 'maintainer' }, ip: null, userAgent: null }), item({ id: 'l2' })],
+      total: 2, page: 1, size: 25, person: { id: 'u9', displayName: 'Hugo Meyer' },
+    });
+    const user = userEvent.setup();
     as(<PersonActionLog id="u9" />, 'admin');
-    const table = await screen.findByRole('table', { name: "Journal d'activité de Hugo Meyer" });
-    expect(table).toHaveTextContent('Rôle modifié');
-    expect(within(table).getByText('Membre → Rédaction', { exact: false })).toBeInTheDocument();
-    expect(api.getUserActionLog).toHaveBeenCalledWith('u9', { page: 1 });
+    const section = await screen.findByRole('region', { name: "Journal d'activité de Hugo Meyer" });
+    expect(section).toHaveTextContent('Rôle modifié');
+    expect(api.adminList).toHaveBeenCalledWith('/admin/users/u9/action-log', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
+    for (const h of ['Date', 'Action', 'Cible', 'Détails']) expect(within(section).getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Date' })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Action' })).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: 'Compte' })).toHaveAttribute('href', '/lea-martin');
+    expect(within(section).getByText('Membre → Rédaction', { exact: false })).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: 'Exporter' })).toHaveAttribute('href', '/admin/users/u9/action-log/export');
+    const rows = within(section).getAllByRole('row').slice(1);
+    await user.click(within(rows[1]!).getByText('Détails'));
+    expect(rows[1]).toHaveTextContent('Adresse IP : 203.0.113.9');
     expect(screen.getByRole('link', { name: 'Changer de personne' })).toHaveAttribute('href', '/admin/journal');
   });
 });

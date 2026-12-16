@@ -38,8 +38,8 @@ async function mockOversight(page: Page, seen: URL[] = []) {
     const url = new URL(route.request().url());
     return route.fulfill({
       json: url.searchParams.get('type') === 'salon'
-        ? { items: [SALON], page: 1, pageSize: 20, total: 1, person: null }
-        : { items: [conv(), conv({ id: 'c-proj', type: 'group', project: { id: 'p1', title: 'Lames de Brume' }, messageCount: 40 })], page: 1, pageSize: 20, total: 2, person: { id: 'u9', displayName: 'Yuki Moreau' } },
+        ? { items: [SALON], page: 1, size: 25, total: 1, person: null }
+        : { items: [conv(), conv({ id: 'c-proj', type: 'group', project: { id: 'p1', title: 'Lames de Brume' }, messageCount: 40 })], page: 1, size: 25, total: 2, person: { id: 'u9', displayName: 'Yuki Moreau' } },
     });
   });
   await page.route(`${API}/admin/conversations/c-dm/messages**`, (route) => (seen.push(new URL(route.request().url())), route.fulfill({ json: THREAD })));
@@ -64,9 +64,9 @@ test('a maintainer finds a person, states the motive, opens one of their convers
   await page.getByRole('option', { name: 'Sécurité des personnes' }).click();
   await expect(page.getByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeVisible();
   expect(seen.at(-1)?.searchParams.get('motive')).toBe('securite');
-  await expect(page.getByRole('list', { name: 'Conversations' })).toContainText('Projet : Lames de Brume');
+  await expect(page.getByRole('region', { name: 'Conversations' })).toContainText('Projet : Lames de Brume');
 
-  await page.getByRole('link', { name: /Yuki Moreau, Léa Martin.*Privé/ }).click();
+  await page.getByRole('link', { name: /Yuki Moreau, Léa Martin/ }).first().click();
   await expect(page).toHaveURL(/\/admin\/messages\/c-dm\?motif=securite$/);
   await expect(page.getByRole('note')).toContainText('Lecture seule');
   await expect(page.getByRole('note')).toContainText('Motif : Sécurité des personnes');
@@ -96,7 +96,7 @@ test('a profile report jumps to the reported person’s conversations, the repor
   await expect(page).toHaveURL(/\/admin\/messages\/personne\/u9\?motif=signalement&signalement=r2$/);
   await expect(page.getByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeVisible();
   expect(seen.at(-1)?.searchParams.get('reportId')).toBe('r2');
-  await expect(page.getByRole('link', { name: /Yuki Moreau, Léa Martin.*Privé/ })).toHaveAttribute('href', '/admin/messages/c-dm?motif=signalement&signalement=r2');
+  await expect(page.getByRole('link', { name: /Yuki Moreau, Léa Martin/ }).first()).toHaveAttribute('href', '/admin/messages/c-dm?motif=signalement&signalement=r2');
 });
 
 test('a member never reaches the section (the console gate; the API answers 403 anyway)', async ({ page }) => {

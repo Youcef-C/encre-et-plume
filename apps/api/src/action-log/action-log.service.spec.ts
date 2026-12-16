@@ -1,5 +1,6 @@
-import { NotFoundException } from '@nestjs/common';
-import { ActionLogService } from './action-log.service';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { parseAdminListQuery } from '../admin-list/admin-list';
+import { ACTION_LOG_STAFF_SPEC, ActionLogService } from './action-log.service';
 
 function make() {
   const prisma = {
@@ -96,26 +97,68 @@ describe('ActionLogService.page', () => {
   });
 });
 
-describe('ActionLogService.forStaff / people', () => {
+describe('ActionLogService staff list, export / people', () => {
   const staffPrisma = (viewerRole: string, person: unknown = { id: 'u1', displayName: 'Léa Martin', deletedAt: null }) => {
     const m = make();
     m.prisma.account.findUnique.mockImplementation(({ where }: { where: { id: string } }) => Promise.resolve(where.id === 'staff' ? { role: viewerRole } : person));
     return m;
   };
+  const q = (raw: Record<string, unknown> = {}) => parseAdminListQuery(raw, ACTION_LOG_STAFF_SPEC);
 
   it('names the person; an unknown or erased account answers 404', async () => {
-    expect((await staffPrisma('admin').svc.forStaff('staff', 'u1', {})).person).toEqual({ id: 'u1', displayName: 'Léa Martin' });
-    await expect(staffPrisma('admin', null).svc.forStaff('staff', 'nope', {})).rejects.toThrow(NotFoundException);
-    await expect(staffPrisma('admin', { id: 'u1', displayName: 'Compte supprimé', deletedAt: new Date() }).svc.forStaff('staff', 'u1', {})).rejects.toThrow(NotFoundException);
+    expect((await staffPrisma('admin').svc.staffList('staff', 'u1', q())).person).toEqual({ id: 'u1', displayName: 'Léa Martin' });
+    await expect(staffPrisma('admin', null).svc.staffList('staff', 'nope', q())).rejects.toThrow(NotFoundException);
+    await expect(staffPrisma('admin', { id: 'u1', displayName: 'Compte supprimé', deletedAt: new Date() }).svc.staffList('staff', 'u1', q())).rejects.toThrow(NotFoundException);
+    await expect(staffPrisma('admin', null).svc.staffExport('staff', 'nope', q())).rejects.toThrow(NotFoundException);
+  });
+
+  it('sorts by date (newest first by default) or action; pages by size; totals', async () => {
+    const { svc, prisma } = staffPrisma('admin');
+    prisma.userActionLog.count.mockResolvedValue(61);
+    const res = await svc.staffList('staff', 'u1', q({ page: '2', size: '50' }));
+    expect(prisma.userActionLog.findMany).toHaveBeenCalledWith({ where: { actorId: 'u1' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 50, take: 50 });
+    expect(res).toEqual(expect.objectContaining({ page: 2, size: 50, total: 61 }));
+    await svc.staffList('staff', 'u1', q({ sort: 'action', dir: 'asc' }));
+    expect(prisma.userActionLog.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ orderBy: [{ action: 'asc' }, { id: 'desc' }] }));
+    expect(() => q({ sort: 'ip' })).toThrow(BadRequestException);
+  });
+
+  it('filters: action (known values only), Paris-day range, French action label search, selection', async () => {
+    const { svc, prisma } = staffPrisma('admin');
+    await svc.staffList('staff', 'u1', q({ action: 'login,logout', createdFrom: '2026-12-01', createdTo: '2026-12-02' }));
+    expect(prisma.userActionLog.findMany.mock.calls[0][0].where).toEqual({
+      actorId: 'u1',
+      action: { in: ['login', 'logout'] },
+      createdAt: { gte: new Date('2026-11-30T23:00:00.000Z'), lte: new Date('2026-12-02T22:59:59.999Z') },
+    });
+    await expect(svc.staffList('staff', 'u1', q({ action: 'delete_everything' }))).rejects.toThrow(BadRequestException);
+    await expect(svc.staffList('staff', 'u1', q({ createdFrom: 'hier' }))).rejects.toThrow(BadRequestException);
+    await svc.staffList('staff', 'u1', q({ q: 'connexion' }));
+    expect(prisma.userActionLog.findMany.mock.calls.at(-1)[0].where.action.in).toContain('login');
+    await svc.staffList('staff', 'u1', q({ q: 'zzzzzz' }));
+    expect(prisma.userActionLog.findMany.mock.calls.at(-1)[0].where.action).toEqual({ in: [] });
   });
 
   it('an admin sees the ip and browser; a maintainer never does (the role is read from the database)', async () => {
     const a = staffPrisma('admin');
     a.prisma.userActionLog.findMany.mockResolvedValue([row()]);
-    expect((await a.svc.forStaff('staff', 'u1', {})).items[0]).toEqual(expect.objectContaining({ ip: '203.0.113.9', userAgent: 'Firefox' }));
+    expect((await a.svc.staffList('staff', 'u1', q())).items[0]).toEqual(expect.objectContaining({ ip: '203.0.113.9', userAgent: 'Firefox' }));
     const m = staffPrisma('maintainer');
     m.prisma.userActionLog.findMany.mockResolvedValue([row()]);
-    expect((await m.svc.forStaff('staff', 'u1', {})).items[0]).toEqual(expect.objectContaining({ ip: null, userAgent: null }));
+    expect((await m.svc.staffList('staff', 'u1', q())).items[0]).toEqual(expect.objectContaining({ ip: null, userAgent: null }));
+  });
+
+  it('the export applies the same redaction: a maintainer gets empty ip and browser cells, an admin gets them', async () => {
+    const m = staffPrisma('maintainer');
+    m.prisma.userActionLog.findMany.mockResolvedValue([row({ targetType: 'account', targetId: 'p1' })]);
+    m.prisma.userActionLog.count.mockResolvedValue(1);
+    const exp = await m.svc.staffExport('staff', 'u1', q());
+    expect(exp.total).toBe(1);
+    expect(await exp.fetchChunk(0, 1000)).toEqual([[new Date('2026-12-14T10:00:00.000Z'), 'Connexion', 'Compte', 'p1', null, null]]);
+    const a = staffPrisma('admin');
+    a.prisma.userActionLog.findMany.mockResolvedValue([row()]);
+    const rows = await (await a.svc.staffExport('staff', 'u1', q())).fetchChunk(0, 1000);
+    expect(rows[0]!.slice(4)).toEqual(['203.0.113.9', 'Firefox']);
   });
 
   it('the picker searches live accounts by name, bounded, never selecting the e-mail', async () => {

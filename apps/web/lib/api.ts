@@ -278,17 +278,13 @@ const queryOf = (q: object) => {
 /** The caller's own log (the actor is the session). */
 export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${queryOf(q)}`);
 
-/** Staff (admin + maintainer): one person's log. */
-export const getUserActionLog = (userId: string, q: ActionLogQuery = {}): Promise<ActionLogPage> =>
-  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${queryOf(q)}`);
-
 export const getActionLogPeople = (search: string): Promise<ActionLogPeopleResponse> =>
   request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
 
 // AD-11 « Surveillance des messages » (admin + maintainer; the API logs every read before serving it).
-import type { ConversationType, OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
-export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number } & Partial<OversightPurpose>): Promise<OversightConversationsResponse> =>
-  request<OversightConversationsResponse>(`/admin/conversations${queryOf(q)}`);
+import type { OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
+/** The public salon (no person, no motive). A person's conversations are an AdminTable on `/admin/conversations`. */
+export const getOversightSalon = (): Promise<OversightConversationsResponse> => request<OversightConversationsResponse>('/admin/conversations?type=salon');
 export const getOversightThread = (id: string, page: number, purpose: OversightPurpose): Promise<OversightThreadResponse> =>
   request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages${queryOf({ page, ...purpose })}`);
 
