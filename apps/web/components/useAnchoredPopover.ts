@@ -15,17 +15,21 @@ export function useAnchoredPopover(
   open: boolean,
   /** Called on Escape (restoreFocus: true) and on an outside click (false — never steal focus). */
   dismiss: (restoreFocus: boolean) => void,
-  { width, placement = 'below' }: { width: number; placement?: AnchorPlacement },
+  { width, placement = 'below', point }: { width: number; placement?: AnchorPlacement; point?: { x: number; y: number } | null },
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
-      const t = triggerRef.current?.getBoundingClientRect();
+      const t = point
+        ? { top: point.y, bottom: point.y, left: point.x, right: point.x }
+        : triggerRef.current?.getBoundingClientRect();
       if (!t) return;
       const h = panelRef.current?.offsetHeight ?? 0;
       /**
@@ -50,7 +54,7 @@ export function useAnchoredPopover(
                 t.bottom + 6 + h > window.innerHeight - 8 && t.top - h - 6 >= 8
                   ? t.top - h - 6
                   : t.bottom + 6,
-              left: t.right - width,
+              left: point ? t.left : t.right - width,
             };
       setPos({
         top: clamp(raw.top, h, window.innerHeight),
@@ -66,13 +70,16 @@ export function useAnchoredPopover(
       panel.showPopover();
     }
     // The trigger moves under the panel when anything scrolls (capture: inner scrollers too).
-    window.addEventListener('scroll', place, true);
-    window.addEventListener('resize', place);
+    // A pointer-anchored menu has nothing to follow: it closes instead (the pointer spot is stale).
+    const onMove = point ? () => dismissRef.current(false) : place;
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
     return () => {
-      window.removeEventListener('scroll', place, true);
-      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
     };
-  }, [open, width, placement]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, width, placement, point?.x, point?.y]);
 
   useEffect(() => {
     if (!open) return;

@@ -2,9 +2,12 @@
 .adm-table-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
 .adm-table-bar .ep-input { min-width: 220px; flex: 1 1 220px; }
 .adm-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); font-size: 13px; }
+.adm-scroll { overflow-x: auto; }
 .adm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.adm-table th { text-align: left; padding: 10px 12px; border-bottom: 2px solid var(--ink); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
-.adm-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.adm-table th { text-align: left; padding: 6px 10px; border-bottom: 2px solid var(--ink); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.adm-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.adm-table tbody tr:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.adm-table td .adm-sort { min-height: 0; }
 .adm-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font: inherit; text-transform: inherit; letter-spacing: inherit; }
 .adm-sort:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .adm-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 12px; font-size: 13px; }
@@ -13,6 +16,13 @@
 .adm-bar { gap: 12px; flex-wrap: wrap; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .adm-table-wrap[aria-busy="true"] .adm-table { opacity: 0.6; }
 .adm-table-wrap .ep-btn-compact, .adm-table-wrap .ep-input, .adm-sort { min-height: 44px; min-width: 44px; }
+.adm-table-wrap .ep-btn-compact { display: inline-flex; align-items: center; justify-content: center; }
+.adm-check { min-width: 44px; min-height: 44px; }
+@media (min-width: 768px) {
+  /* Dense desktop rows (about 40px); the 44px tap targets stay for touch widths. */
+  .adm-table .adm-check, .adm-table .adm-sort { min-width: 28px; min-height: 28px; }
+  .adm-table td button[aria-haspopup] { min-height: 28px !important; min-width: 32px !important; }
+}
 .adm-date { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
 
 @media (max-width: 767px) {
@@ -20,6 +30,6 @@
   .adm-table thead { display: none; }
   .adm-table, .adm-table tbody, .adm-table tr, .adm-table td { display: block; width: 100%; }
   .adm-table tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
-  .adm-table td { border: none; padding: 4px 12px; display: flex; justify-content: space-between; gap: 12px; }
+  .adm-table td { border: none; padding: 4px 12px; display: flex; justify-content: space-between; gap: 12px; white-space: normal; max-width: none; overflow: visible; }
   .adm-table td[data-label]::before { content: attr(data-label); color: var(--muted2); font-weight: 700; }
 }

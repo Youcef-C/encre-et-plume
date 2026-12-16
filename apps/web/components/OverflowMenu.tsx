@@ -6,7 +6,7 @@
 //
 // MC-15 R2-B: the anchoring + dismissal live in `useAnchoredPopover` so the « qui a aimé » list can
 // reuse it verbatim instead of hand-rolling a fourth popover. This component keeps the MENU idiom.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { anchoredPanelStyle, useAnchoredPopover } from './useAnchoredPopover';
 
 export function MenuItem({
@@ -56,32 +56,48 @@ export default function OverflowMenu({
    * of the trigger. Chat bubbles pick the side that points toward the middle of the thread (R3-1).
    */
   placement = 'below',
+  anchorPoint,
+  onDismiss,
   children,
 }: {
   label: string;
+  /**
+   * Context-menu mode (AD-1): no trigger is rendered; the menu is open while a point is given and sits
+   * at that viewport point. `onDismiss(restoreFocus)` tells the owner to clear the point.
+   */
+  anchorPoint?: { x: number; y: number } | null;
+  onDismiss?: (restoreFocus: boolean) => void;
   triggerStyle?: React.CSSProperties;
   width?: number;
   placement?: 'below' | 'left' | 'right';
   children: (close: () => void) => React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openState, setOpen] = useState(false);
+  const pointMode = anchorPoint !== undefined;
+  const open = pointMode ? anchorPoint !== null : openState;
   /** Escape and picking an item put focus back where it came from; an outside click never steals it. */
   const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(
     open,
     (restoreFocus) => {
+      if (pointMode) return onDismiss?.(restoreFocus);
       setOpen(false);
       if (restoreFocus) triggerRef.current?.focus();
     },
-    { width, placement },
+    { width, placement, point: anchorPoint },
   );
   const close = () => {
+    if (pointMode) return onDismiss?.(true);
     setOpen(false);
     triggerRef.current?.focus();
   };
+  // Context menu: focus moves into the menu when it opens.
+  useEffect(() => {
+    if (pointMode && open) panelRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [pointMode, open, panelRef]);
 
   return (
     <div ref={rootRef} style={{ position: 'relative' }}>
-      <button
+      {!pointMode && <button
         ref={triggerRef}
         type="button"
         aria-label={label}
@@ -103,7 +119,7 @@ export default function OverflowMenu({
         }}
       >
         <span aria-hidden="true">⋯</span>
-      </button>
+      </button>}
       {open && (
         <div ref={panelRef} role="menu" aria-label={label} style={anchoredPanelStyle(pos, width)}>
           {children(close)}
