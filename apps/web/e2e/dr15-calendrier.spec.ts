@@ -15,14 +15,14 @@ test.describe('DR-15 calendrier', () => {
     await page.route(`${API}/releases**`, (route) => route.fulfill({ json: { items: [ITEM], truncated: false } }));
   });
 
-  test('header link opens the week view with a release, month view lists it too', async ({ page }) => {
+  test('header link opens the week view with a release, month view counts it', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('link', { name: 'Calendrier', exact: true }).first().click();
     await expect(page).toHaveURL(/\/calendrier$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Calendrier des sorties' })).toBeVisible();
     await expect(page.getByRole('link', { name: /Lames de Brume, chapitre 13/ })).toBeVisible();
     await page.getByRole('button', { name: 'Mois' }).click();
-    await expect(page.getByRole('link', { name: /Lames de Brume, chapitre 13/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /1 sortie/ }).first()).toBeVisible();
   });
 
   test('empty period offers Découvrir', async ({ page }) => {

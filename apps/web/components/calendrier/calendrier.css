@@ -1,4 +1,4 @@
-/* DR-15 Calendrier, mobile-first. Both views: one chronological list of day-grouped rows. */
+/* DR-15 Calendrier, mobile-first. Week: one day-grouped column under 1000px, seven columns above. */
 .ep-cal { max-width: 1280px; margin: 0 auto; padding: 20px 16px 32px; display: flex; flex-direction: column; gap: 16px; }
 .ep-cal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ep-cal-views { display: flex; background: var(--chip); border-radius: 4px; padding: 3px; font-size: 12px; font-weight: 700; flex: 0 0 auto; }
@@ -7,12 +7,11 @@
 .ep-cal-nav { display: flex; align-items: center; gap: 6px; }
 .ep-cal-nav button { min-height: 44px; min-width: 44px; }
 .ep-cal-period { font-weight: 700; font-size: 15px; text-transform: capitalize; }
-.ep-cal-days { padding: 0; overflow: hidden; }
-.ep-cal-day + .ep-cal-day { border-top: 1px solid var(--line); }
-.ep-cal-day h3 { margin: 0; padding: 8px 12px; font-size: 12px; font-weight: 700; text-transform: capitalize; letter-spacing: .04em; background: var(--chip); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
-.ep-cal-day[data-today='true'] h3 { border-left: 3px solid var(--accent); }
-.ep-cal-today { color: var(--red-text); text-transform: uppercase; font-size: 11px; letter-spacing: .08em; }
-.ep-cal-list { list-style: none; margin: 0; padding: 0; }
+.ep-cal-week { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ep-cal-day { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 10px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.ep-cal-day[data-today='true'] { border-color: var(--ink); }
+.ep-cal-day h3 { margin: 0; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; padding-bottom: 6px; border-bottom: 2px solid var(--ink); display: flex; justify-content: space-between; gap: 6px; }
+.ep-cal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .ep-cal-item { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 12px; }
 .ep-cal-item + .ep-cal-item { border-top: 1px solid var(--line); }
 .ep-cal-link { display: flex; align-items: center; gap: 10px; flex: 1 1 0; color: inherit; text-decoration: none; min-width: 0; min-height: 44px; }
@@ -26,4 +25,22 @@
 .ep-cal-badge[data-out='true'] { color: var(--muted2); }
 .ep-cal-follow { flex: 0 0 auto; min-height: 44px; }
 @media (max-width: 599px) { .ep-cal-link { flex-wrap: wrap; row-gap: 2px; } .ep-cal-badges { flex-basis: 100%; padding-left: 96px; } .ep-cal-follow { max-width: 96px; } }
-@media (min-width: 1000px) { .ep-cal { padding: 24px; } }
+.ep-cal-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.ep-cal-dow { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted2); text-align: center; padding: 4px 0; }
+.ep-cal-cell { min-height: 56px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.ep-cal-cell[data-out='true'] { color: var(--muted2); background: transparent; }
+.ep-cal-cell[data-today='true'] { border-color: var(--ink); }
+.ep-cal-cell[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
+.ep-cal-count { font-size: 11px; color: var(--red-text); font-weight: 700; }
+.ep-cal-cell[aria-pressed='true'] .ep-cal-count { color: var(--paper); }
+@media (min-width: 1000px) {
+  .ep-cal { padding: 24px; }
+  .ep-cal-week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  /* seven narrow columns: each row stacks (time, cover + title, badges, toggle) instead of running inline */
+  .ep-cal-week .ep-cal-item { flex-direction: column; align-items: stretch; padding: 6px 0; }
+  .ep-cal-week .ep-cal-link { flex-wrap: wrap; row-gap: 2px; }
+  .ep-cal-week .ep-cal-time { flex-basis: 100%; width: auto; }
+  .ep-cal-week .ep-cal-badges { flex-basis: 100%; padding-left: 0; flex-wrap: wrap; }
+  .ep-cal-week .ep-cal-follow { max-width: none; }
+  .ep-cal-cell { min-height: 72px; }
+}

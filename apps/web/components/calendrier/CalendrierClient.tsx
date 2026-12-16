@@ -3,7 +3,8 @@
 // DR-15 — « Calendrier » (/calendrier). Inferred story, the screen is not in the redesign: built with the shared
 // tokens and the nearest redesign patterns. Induced deviations (record in .claude/pipeline/REDESIGN/plan.md):
 // the segmented « Semaine / Mois » switch reuses the Studio « Chemin de fer / Table / Atelier » idiom as buttons;
-// both views are one chronological list of rows grouped under day headings (owner request 2026-12-17); filters are the OnBrand multi-selects with removable chips; « Mes séries » only for signed-in viewers.
+// week days are day-grouped lists (headed columns on desktop, a single column under 1000px) rather than a
+// table; filters are the OnBrand multi-selects with removable chips; « Mes séries » only for signed-in viewers.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CATALOG_FORMATS, GENRES } from '@encre-et-plume/shared';
@@ -64,6 +65,7 @@ export default function CalendrierClient() {
   const [scope, setScope] = useState<'all' | 'mine'>('all');
   const [genre, setGenre] = useState<string[]>([]);
   const [format, setFormat] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
   const [followError, setFollowError] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
@@ -76,14 +78,12 @@ export default function CalendrierClient() {
   const items = useMemo(() => feed.data?.items ?? [], [feed.data]);
   const byDay = useMemo(() => {
     const m = new Map<string, ReleaseItem[]>();
-    for (const i of [...items].sort((x, y) => x.releaseAt.localeCompare(y.releaseAt))) {
-      const k = dayKey(new Date(i.releaseAt));
-      m.set(k, [...(m.get(k) ?? []), i]);
-    }
+    for (const i of items) m.set(dayKey(new Date(i.releaseAt)), [...(m.get(dayKey(new Date(i.releaseAt))) ?? []), i]);
     return m;
   }, [items]);
 
   const todayKey = dayKey(new Date());
+  const days = Array.from({ length: period.days }, (_, i) => addDays(period.start, i));
   const isFollowed = (i: ReleaseItem) => overrides[i.workId] ?? i.isFollowed;
   const follow = (i: ReleaseItem) => gate(() => void followNow(i));
   async function followNow(i: ReleaseItem) {
@@ -97,11 +97,18 @@ export default function CalendrierClient() {
       setFollowError(true);
     }
   }
+  const list = (ds: ReleaseItem[]) => (
+    <ul className="ep-cal-list">
+      {ds.map((i) => <ReleaseCard key={i.chapterId} item={i} followed={isFollowed(i)} onFollow={follow} busy={gate.pending} />)}
+    </ul>
+  );
+
   const label = view === 'semaine'
     ? `${fr(period.start, { day: 'numeric', month: 'long' })} au ${fr(addDays(period.end, -1), { day: 'numeric', month: 'long', year: 'numeric' })}`
     : fr(anchor, { month: 'long', year: 'numeric' });
   const noun = view === 'semaine' ? 'Semaine' : 'Mois';
   const empty = !feed.data || feed.state !== 'ready' ? false : items.length === 0;
+  const selectedItems = selected ? byDay.get(selected) ?? [] : [];
 
   return (
     <div className="ep-cal">
@@ -113,12 +120,12 @@ export default function CalendrierClient() {
 
       <div className="ep-cal-bar">
         <div className="ep-cal-views" role="group" aria-label="Vue">
-          <button type="button" aria-pressed={view === 'semaine'} onClick={() => setView('semaine')}>Semaine</button>
-          <button type="button" aria-pressed={view === 'mois'} onClick={() => setView('mois')}>Mois</button>
+          <button type="button" aria-pressed={view === 'semaine'} onClick={() => { setView('semaine'); setSelected(null); }}>Semaine</button>
+          <button type="button" aria-pressed={view === 'mois'} onClick={() => { setView('mois'); setSelected(null); }}>Mois</button>
         </div>
         <div className="ep-cal-nav">
           <button type="button" className="ep-btn-secondary" aria-label={`${noun} précédent${view === 'semaine' ? 'e' : ''}`} onClick={() => setAnchor(shiftAnchor(view, anchor, -1))}><ChevronLeftIcon size={16} /></button>
-          <button type="button" className="ep-btn-secondary" style={{ minHeight: 44 }} onClick={() => setAnchor(dayStart(new Date()))}>Aujourd&apos;hui</button>
+          <button type="button" className="ep-btn-secondary" style={{ minHeight: 44 }} onClick={() => { setAnchor(dayStart(new Date())); setSelected(null); }}>Aujourd&apos;hui</button>
           <button type="button" className="ep-btn-secondary" aria-label={`${noun} suivant${view === 'semaine' ? 'e' : ''}`} onClick={() => setAnchor(shiftAnchor(view, anchor, 1))}><ChevronRightIcon size={16} /></button>
         </div>
         <span className="ep-cal-period" aria-live="polite">{label}</span>
@@ -160,23 +167,56 @@ export default function CalendrierClient() {
         )}
       </div>
 
-      {feed.state === 'ready' && !empty && (
-        <section className="ep-cal-days ep-card" aria-label={`Sorties, ${label}`}>
-          {[...byDay].map(([k, ds]) => {
-            const [y, m, d] = k.split('-').map(Number) as [number, number, number];
+      {feed.state === 'ready' && !empty && view === 'semaine' && (
+        <section className="ep-cal-week" aria-label={`Semaine du ${label}`}>
+          {days.map((d) => {
+            const k = dayKey(d);
+            const ds = byDay.get(k) ?? [];
             return (
               <section key={k} className="ep-cal-day" data-today={k === todayKey} aria-labelledby={`cal-${k}`}>
                 <h3 id={`cal-${k}`}>
-                  <span>{fr(new Date(y, m - 1, d), { weekday: 'long', day: 'numeric', month: 'long' })}</span>
-                  {k === todayKey && <span className="ep-cal-today" aria-current="date">Aujourd&apos;hui</span>}
+                  <span>{fr(d, { weekday: 'short', day: 'numeric' })}</span>
+                  {k === todayKey && <span aria-current="date">Aujourd&apos;hui</span>}
                 </h3>
-                <ul className="ep-cal-list">
-                  {ds.map((i) => <ReleaseCard key={i.chapterId} item={i} followed={isFollowed(i)} onFollow={follow} busy={gate.pending} />)}
-                </ul>
+                {ds.length ? list(ds) : <span style={{ fontSize: 12, color: 'var(--muted2)' }}>Aucune sortie</span>}
               </section>
             );
           })}
         </section>
+      )}
+
+      {feed.state === 'ready' && !empty && view === 'mois' && (
+        <>
+          <div className="ep-cal-month" role="group" aria-label={`Mois de ${label}`}>
+            {days.slice(0, 7).map((d) => <span key={d.getDay()} className="ep-cal-dow" aria-hidden="true">{fr(d, { weekday: 'short' })}</span>)}
+            {days.map((d) => {
+              const k = dayKey(d);
+              const n = byDay.get(k)?.length ?? 0;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  className="ep-cal-cell"
+                  data-out={d.getMonth() !== anchor.getMonth()}
+                  data-today={k === todayKey}
+                  aria-pressed={selected === k}
+                  aria-current={k === todayKey ? 'date' : undefined}
+                  aria-label={`${fr(d, { weekday: 'long', day: 'numeric', month: 'long' })}, ${n === 0 ? 'aucune sortie' : n === 1 ? '1 sortie' : `${n} sorties`}${k === todayKey ? ', aujourd’hui' : ''}`}
+                  onClick={() => setSelected(selected === k ? null : k)}
+                >
+                  {d.getDate()}
+                  {n > 0 && <span className="ep-cal-count">{n}</span>}
+                </button>
+              );
+            })}
+          </div>
+          {selected && (
+            <section className="ep-cal-day" aria-label="Sorties du jour choisi">
+              <h3 id="cal-selected">{fr(new Date(selected + 'T00:00:00'), { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+              {selectedItems.length ? list(selectedItems) : <span style={{ fontSize: 13, color: 'var(--muted2)' }}>Aucune sortie ce jour-là</span>}
+            </section>
+          )}
+        </>
       )}
     </div>
   );

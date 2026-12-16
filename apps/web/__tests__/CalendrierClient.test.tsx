@@ -107,28 +107,25 @@ describe('CalendrierClient (DR-15)', () => {
     expect(btn).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('rows are grouped under one heading per day, in date order, today marked, with time, chapter, premium and the toggle', async () => {
+  it('week view: seven day cards, releases as rows inside their own day card, today marked', async () => {
     vi.mocked(api.getReleases).mockResolvedValue({
-      items: [
-        item({ chapterId: 'c3', workId: 'w3', workSlug: 'z', workTitle: 'Zéphyr', releaseAt: at(2) }),
-        item({ chapterId: 'c2', workId: 'w2', workSlug: 'onibi', workTitle: 'Onibi', premium: true, releaseAt: at(0) }),
-        item({ chapterId: 'c1', releaseAt: at(2) }),
-      ],
+      items: [item({ chapterId: 'c2', workId: 'w2', workSlug: 'onibi', workTitle: 'Onibi', premium: true, releaseAt: at(0) })],
       truncated: false,
     });
     render(<CalendrierClient />);
     await screen.findByRole('link', { name: /Onibi/ });
-    const heads = screen.getAllByRole('heading', { level: 3 });
-    expect(heads).toHaveLength(2);
-    expect(heads[0]).toHaveTextContent("Aujourd'hui");
-    expect(heads[1]).not.toHaveTextContent("Aujourd'hui");
-    const days = heads.map((h) => h.closest('section') as HTMLElement);
-    expect(within(days[0]!).getByText('Onibi')).toBeInTheDocument();
-    expect(within(days[0]!).getByText('Premium')).toBeInTheDocument();
-    expect(within(days[0]!).getByText('Chapitre 13')).toBeInTheDocument();
-    expect(within(days[0]!).getByText(/^\d\d:\d\d$/)).toBeInTheDocument();
-    expect(within(days[0]!).getByRole('button', { name: 'Suivre les sorties de Onibi' })).toHaveAttribute('aria-pressed', 'false');
-    expect(within(days[1]!).getAllByRole('listitem')).toHaveLength(2);
+    const cards = screen.getAllByRole('heading', { level: 3 }).map((h) => h.closest('section') as HTMLElement);
+    expect(cards).toHaveLength(7);
+    const today = cards.filter((c) => within(c).queryByText("Aujourd'hui"));
+    expect(today).toHaveLength(1);
+    const card = cards.find((c) => within(c).queryByText('Onibi'))!;
+    expect(card).toBe(today[0]);
+    expect(within(card).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(card).getByText('Premium')).toBeInTheDocument();
+    expect(within(card).getByText('Chapitre 13')).toBeInTheDocument();
+    expect(within(card).getByText(/^\d\d:\d\d$/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Suivre les sorties de Onibi' })).toHaveAttribute('aria-pressed', 'false');
+    expect(cards.filter((c) => within(c).queryByText('Aucune sortie'))).toHaveLength(6);
   });
 
   it('Premium and Sorti badges are always rendered (never display:none), narrow screens wrap them to a second line in CSS', async () => {
@@ -141,13 +138,17 @@ describe('CalendrierClient (DR-15)', () => {
     expect(css).not.toMatch(/\.ep-cal-badges \{ display: none/);
   });
 
-  it('month view uses the same list', async () => {
+  it('month view: a count per day on the grid, choosing a day lists its releases as rows under it', async () => {
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [item({ releaseAt: at(0) })], truncated: false }); // today is always in the grid
     const user = userEvent.setup();
     render(<CalendrierClient />);
     await screen.findByRole('link', { name: /Lames de Brume/ });
     await user.click(screen.getByRole('button', { name: 'Mois' }));
-    await screen.findByRole('link', { name: /Lames de Brume/ });
-    expect(screen.getAllByRole('heading', { level: 3 }).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /sortie$/ })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /, 1 sortie/ }));
+    const region = screen.getByRole('region', { name: 'Sorties du jour choisi' });
+    expect(within(region).getByRole('heading', { level: 3 })).toBeInTheDocument();
+    expect(within(region).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(region).getByRole('link', { name: /Lames de Brume/ })).toBeInTheDocument();
+    expect(within(region).getByRole('button', { name: 'Suivre les sorties de Lames de Brume' })).toBeInTheDocument();
   });
 });
