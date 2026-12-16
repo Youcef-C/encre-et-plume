@@ -36,9 +36,18 @@ export interface AdminBulkAction<T> {
 }
 
 const YESNO = [
-  { value: 'true', label: 'Oui' },
-  { value: 'false', label: 'Non' },
+  { value: 'yes', label: 'Oui' },
+  { value: 'no', label: 'Non' },
 ];
+
+// The visible box stays 14 px; the wrapping label is the 44x44 hit area.
+function Check(props: React.ComponentProps<typeof OnBrandCheckbox>) {
+  return (
+    <label style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 44, minHeight: 44, cursor: 'pointer' }}>
+      <OnBrandCheckbox {...props} />
+    </label>
+  );
+}
 
 export default function AdminTable<T extends { id: string }>(props: {
   path: string;
@@ -117,11 +126,12 @@ export default function AdminTable<T extends { id: string }>(props: {
     return (
       <OnBrandSelect
         key={f.key}
+        style={{ minHeight: 44 }}
         aria-label={f.label}
         value={filterValue(f.key)[0] ?? ''}
         onChange={(e) => st.setFilter(f.key, e.target.value ? [e.target.value] : [])}
       >
-        <option value="">{f.label}</option>
+        <option value="">{f.kind === 'yesno' ? 'Tous' : f.label}</option>
         {options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -159,7 +169,7 @@ export default function AdminTable<T extends { id: string }>(props: {
           <tr>
             {bulkActions.length > 0 && (
               <th style={{ width: 36 }}>
-                <OnBrandCheckbox
+                <Check
                   aria-label="Tout sélectionner"
                   checked={allOn}
                   onChange={() => setSelected(allOn ? [] : items.map((r) => r.id))}
@@ -200,7 +210,7 @@ export default function AdminTable<T extends { id: string }>(props: {
             <tr key={row.id}>
               {bulkActions.length > 0 && (
                 <td>
-                  <OnBrandCheckbox
+                  <Check
                     aria-label="Sélectionner la ligne"
                     checked={selected.includes(row.id)}
                     onChange={() =>
@@ -279,6 +289,7 @@ export default function AdminTable<T extends { id: string }>(props: {
       <div className="adm-mobile-only adm-bar">
         {sortable.length > 0 && (
           <OnBrandSelect
+            style={{ minHeight: 44 }}
             aria-label="Trier par"
             value={params.sort ? `${params.sort}:${params.dir ?? 'asc'}` : ''}
             onChange={(e) => {
@@ -295,6 +306,7 @@ export default function AdminTable<T extends { id: string }>(props: {
         )}
         {bulkActions.length > 0 && items.length > 0 && (
           <OnBrandCheckbox
+            style={{ minHeight: 44 }}
             label="Tout sélectionner sur cette page"
             checked={allOn}
             onChange={() => setSelected(allOn ? [] : items.map((r) => r.id))}
@@ -305,7 +317,7 @@ export default function AdminTable<T extends { id: string }>(props: {
       <div className="adm-foot">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           Lignes par page
-          <OnBrandSelect aria-label="Lignes par page" value={String(params.size)} onChange={(e) => st.setSize(Number(e.target.value))}>
+          <OnBrandSelect style={{ minHeight: 44 }} aria-label="Lignes par page" value={String(params.size)} onChange={(e) => st.setSize(Number(e.target.value))}>
             {ADMIN_LIST_SIZES.map((n) => (
               <option key={n} value={String(n)}>
                 {n}

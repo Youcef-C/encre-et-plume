@@ -132,12 +132,12 @@ describe('AdminTable', () => {
     expect(replace).toHaveBeenLastCalledWith('/admin/users?state=open', { scroll: false });
     fireEvent.click(screen.getByRole('combobox', { name: 'Vérifié' }));
     fireEvent.click(screen.getByRole('option', { name: 'Oui' }));
-    expect(replace).toHaveBeenLastCalledWith('/admin/users?verified=true', { scroll: false });
+    expect(replace).toHaveBeenLastCalledWith('/admin/users?verified=yes', { scroll: false });
     fireEvent.change(screen.getByLabelText('Création du'), { target: { value: '2026-01-02' } });
     fireEvent.change(screen.getByLabelText('Création au'), { target: { value: '2026-02-03' } });
     // the mocked URL is not re-rendered between steps, so each write is checked on its own
     expect(replace.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining([
-      '/admin/users?verified=true',
+      '/admin/users?verified=yes',
       '/admin/users?createdFrom=2026-01-02',
     ]));
     expect(replace).toHaveBeenLastCalledWith('/admin/users?createdTo=2026-02-03', { scroll: false });
