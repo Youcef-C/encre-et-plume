@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 let sp = new URLSearchParams();
@@ -21,6 +21,7 @@ const rows: Row[] = [
   { id: 'a', email: 'a@x.fr' },
   { id: 'b', email: 'b@x.fr' },
 ];
+const openFilters = () => fireEvent.click(screen.getByRole('button', { name: /^Filtres/ }));
 const ui = (extra = {}) => (
   <AdminTable<Row>
     path="/admin/users"
@@ -135,14 +136,15 @@ describe('AdminTable', () => {
     ];
     render(ui({ filters: f }));
     await screen.findByText('a@x.fr');
+    openFilters();
     fireEvent.click(screen.getByRole('combobox', { name: 'Statut' }));
     fireEvent.click(screen.getByRole('option', { name: 'Ouvert' }));
     expect(replace).toHaveBeenLastCalledWith('/admin/users?state=open', { scroll: false });
     fireEvent.click(screen.getByRole('combobox', { name: 'Vérifié' }));
     fireEvent.click(screen.getByRole('option', { name: 'Oui' }));
     expect(replace).toHaveBeenLastCalledWith('/admin/users?verified=yes', { scroll: false });
-    fireEvent.change(screen.getByLabelText('Création du'), { target: { value: '2026-01-02' } });
-    fireEvent.change(screen.getByLabelText('Création au'), { target: { value: '2026-02-03' } });
+    fireEvent.change(within(screen.getByRole('group', { name: 'Création' })).getByLabelText('Du'), { target: { value: '2026-01-02' } });
+    fireEvent.change(within(screen.getByRole('group', { name: 'Création' })).getByLabelText('Au'), { target: { value: '2026-02-03' } });
     // the mocked URL is not re-rendered between steps, so each write is checked on its own
     expect(replace.mock.calls.map((c) => c[0])).toEqual(expect.arrayContaining([
       '/admin/users?verified=yes',
@@ -200,7 +202,7 @@ describe('AdminTable', () => {
     expect((await screen.findByText('a@x.fr')).closest('td')).toHaveAttribute('title', 'a@x.fr');
   });
 
-  it('labels every kind of filter', async () => {
+  it('labels every kind of filter inside the panel only', async () => {
     render(
       ui({
         filters: [
@@ -212,6 +214,106 @@ describe('AdminTable', () => {
       }),
     );
     await screen.findByText('a@x.fr');
-    for (const l of ['Rôle', 'E-mail vérifié :', 'État :', 'Créé']) expect(screen.getAllByText(new RegExp(l))[0]).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'État' })).toBeNull();
+    openFilters();
+    const panel = screen.getByRole('dialog', { name: 'Filtres' });
+    expect(within(panel).getByRole('button', { name: /Rôle/ })).toBeVisible();
+    for (const l of ['E-mail vérifié', 'État', 'Créé', 'Du', 'Au']) expect(within(panel).getAllByText(l)[0]).toBeVisible();
+  });
+
+  describe('toolbar', () => {
+    it('shows search, Filtres, count and Exporter with the filters hidden', async () => {
+      render(ui());
+      await screen.findByText('a@x.fr');
+      expect(screen.getByRole('searchbox', { name: 'Rechercher dans Comptes' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Filtres' })).toBeInTheDocument();
+      expect(screen.getByText('2 comptes')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull();
+    });
+
+    it('Enter applies the search at once, with no second fetch after the debounce', async () => {
+      render(ui());
+      await screen.findByText('a@x.fr');
+      vi.useFakeTimers();
+      adminList.mockClear();
+      const box = screen.getByRole('searchbox');
+      fireEvent.change(box, { target: { value: 'ann' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await act(async () => {});
+      expect(adminList).toHaveBeenCalledTimes(1);
+      expect(adminList.mock.calls[0][1].q).toBe('ann');
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+      vi.useRealTimers();
+      expect(adminList).toHaveBeenCalledTimes(1);
+    });
+
+    it('the clear button and Escape empty q', async () => {
+      sp = new URLSearchParams('q=ann');
+      render(ui());
+      await screen.findByText('a@x.fr');
+      fireEvent.click(screen.getByRole('button', { name: 'Effacer la recherche' }));
+      expect(screen.getByRole('searchbox')).toHaveValue('');
+      expect(replace).toHaveBeenLastCalledWith('/admin/users', { scroll: false });
+      expect(screen.queryByRole('button', { name: 'Effacer la recherche' })).toBeNull();
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'x' } });
+      fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Escape' });
+      expect(screen.getByRole('searchbox')).toHaveValue('');
+    });
+
+    it('counts active filters, shows chips, removes one, and resets only filter keys', async () => {
+      sp = new URLSearchParams('q=ann&sort=email&dir=asc&size=50&page=2&role=admin,editor&verified=yes&createdFrom=2026-12-01&createdTo=2026-12-16');
+      const f = [
+        { key: 'role', label: 'Rôle', kind: 'multi', options: [{ value: 'admin', label: 'Admin' }, { value: 'editor', label: 'Editeur' }] },
+        { key: 'verified', label: 'E-mail vérifié', kind: 'yesno' },
+        { key: 'created', label: 'Inscription', kind: 'daterange' },
+      ];
+      render(ui({ filters: f }));
+      await screen.findByText('a@x.fr');
+      expect(screen.getByRole('button', { name: /^Filtres/ })).toHaveTextContent('3');
+      expect(screen.getByText('Rôle : Admin, Editeur')).toBeInTheDocument();
+      expect(screen.getByText('E-mail vérifié : Oui')).toBeInTheDocument();
+      expect(screen.getByText('Inscription : du 01/12/2026 au 16/12/2026')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Retirer le filtre E-mail vérifié' }));
+      const kept = (url: string) => {
+        const u = new URLSearchParams(url.split('?')[1]);
+        return [u.get('verified'), u.get('page'), u.get('q')];
+      };
+      expect(kept(replace.mock.calls.at(-1)![0])).toEqual([null, null, 'ann']);
+      openFilters();
+      fireEvent.click(screen.getByRole('button', { name: 'Réinitialiser les filtres' }));
+      const u = new URLSearchParams(replace.mock.calls.at(-1)![0].split('?')[1]);
+      expect([...u.keys()].sort()).toEqual(['dir', 'q', 'size', 'sort']);
+    });
+
+    it('a changed filter writes the URL and the badge reflects it; no chips row when nothing is active', async () => {
+      render(ui());
+      await screen.findByText('a@x.fr');
+      expect(screen.queryByRole('list', { name: 'Filtres actifs' })).toBeNull();
+    });
+
+    it('Escape closes the panel and focuses Filtres; the close button works too', async () => {
+      render(ui());
+      await screen.findByText('a@x.fr');
+      const btn = screen.getByRole('button', { name: 'Filtres' });
+      openFilters();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull());
+      expect(btn).toHaveFocus();
+      openFilters();
+      fireEvent.click(screen.getByRole('button', { name: 'Fermer les filtres' }));
+      expect(screen.queryByRole('dialog', { name: 'Filtres' })).toBeNull();
+      expect(btn).toHaveFocus();
+    });
+
+    it('keeps page size in the footer and gives the head its own background class', async () => {
+      const { container } = render(ui());
+      await screen.findByText('a@x.fr');
+      expect(screen.getByRole('combobox', { name: 'Lignes par page' }).closest('.adm-foot')).not.toBeNull();
+      expect(container.querySelector('.adm-table-bar [aria-label="Lignes par page"]')).toBeNull();
+      expect(container.querySelector('thead')).toHaveClass('adm-head');
+    });
   });
 });

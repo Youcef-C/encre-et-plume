@@ -3,7 +3,7 @@
 // AD-1: the shared admin management table (server-side search, sort, filters, pagination, bulk actions,
 // CSV export). All state is in the URL (see useAdminListState); the server contract is admin-list.ts.
 import Link from 'next/link';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ADMIN_LIST_SIZES, type AdminListResponse } from '@encre-et-plume/shared';
 import { adminExportUrl, adminList } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
@@ -11,7 +11,8 @@ import OnBrandSelect from '../../form/OnBrandSelect';
 import OnBrandMultiSelect from '../../form/OnBrandMultiSelect';
 import OnBrandCheckbox from '../../form/OnBrandCheckbox';
 import OverflowMenu from '../../OverflowMenu';
-import { CaretDownIcon } from '../../icons';
+import { CaretDownIcon, DownloadIcon, FilterIcon, SearchIcon, XIcon } from '../../icons';
+import { anchoredPanelStyle, useAnchoredPopover } from '../../useAnchoredPopover';
 import { useAdminListState } from './useAdminListState';
 import './admin-table.css';
 
@@ -115,6 +116,25 @@ export default function AdminTable<T extends { id: string }>(props: {
   const pages = shown ? Math.max(1, Math.ceil(shown.total / shown.size)) : 1;
   const sortable = columns.filter((c) => c.sortable);
 
+  const fmtDate = (d: string) => d.split('-').reverse().join('/');
+  // One chip per active filter ("Rôle : Édition, Rédaction"); the badge counts the same list.
+  const active = filters.flatMap((f) => {
+    let text = '';
+    if (f.kind === 'daterange') {
+      const from = filterValue(f.key + 'From')[0];
+      const to = filterValue(f.key + 'To')[0];
+      if (from && to) text = `du ${fmtDate(from)} au ${fmtDate(to)}`;
+      else if (from) text = `à partir du ${fmtDate(from)}`;
+      else if (to) text = `jusqu'au ${fmtDate(to)}`;
+    } else {
+      const opts = f.kind === 'yesno' ? YESNO : (f.options ?? []);
+      text = filterValue(f.key)
+        .map((v) => opts.find((o) => o.value === v)?.label ?? v)
+        .join(', ');
+    }
+    return text ? [{ f, text, keys: f.kind === 'daterange' ? [f.key + 'From', f.key + 'To'] : [f.key] }] : [];
+  });
+
   function filterControl(f: AdminFilter) {
     if (f.kind === 'multi')
       return (
@@ -128,27 +148,27 @@ export default function AdminTable<T extends { id: string }>(props: {
       );
     if (f.kind === 'daterange')
       return (
-        <span key={f.key} className="adm-date">
-          {f.label}
+        <fieldset key={f.key} className="adm-field adm-range">
+          <legend>{f.label}</legend>
           {(['From', 'To'] as const).map((s) => (
-            <input
-              key={s}
-              type="date"
-              className="ep-input"
-              style={{ width: 150 }}
-              aria-label={`${f.label} ${s === 'From' ? 'du' : 'au'}`}
-              value={filterValue(f.key + s)[0] ?? ''}
-              onChange={(e) => st.setFilter(f.key + s, e.target.value ? [e.target.value] : [])}
-            />
+            <label key={s}>
+              {s === 'From' ? 'Du' : 'Au'}
+              <input
+                type="date"
+                className="ep-input"
+                value={filterValue(f.key + s)[0] ?? ''}
+                onChange={(e) => st.setFilter(f.key + s, e.target.value ? [e.target.value] : [])}
+              />
+            </label>
           ))}
-        </span>
+        </fieldset>
       );
     const options = f.kind === 'yesno' ? YESNO : (f.options ?? []);
     return (
-      <span key={f.key} className="adm-date">
-        <span aria-hidden>{f.label} :</span>
+      <div key={f.key} className="adm-field">
+        <span aria-hidden>{f.label}</span>
         <OnBrandSelect
-          style={{ minHeight: 44 }}
+          style={{ minHeight: 36 }}
           aria-label={f.label}
           value={filterValue(f.key)[0] ?? ''}
           onChange={(e) => st.setFilter(f.key, e.target.value ? [e.target.value] : [])}
@@ -160,9 +180,17 @@ export default function AdminTable<T extends { id: string }>(props: {
             </option>
           ))}
         </OnBrandSelect>
-      </span>
+      </div>
     );
   }
+
+  // Filter panel: anchored under « Filtres » (fixed, top layer, re-placed on scroll/resize; a bottom sheet under 768px).
+  const [panelOpen, setPanelOpen] = useState(false);
+  const pop = useAnchoredPopover(panelOpen, (restore) => {
+    setPanelOpen(false);
+    if (restore) pop.triggerRef.current?.focus();
+  }, { width: 400, align: 'start' });
+  const searchId = useId();
 
   let body: ReactNode;
   if (list.state === 'error' && props.notFound && (list.error as { statusCode?: number } | null)?.statusCode === 404) {
@@ -195,7 +223,7 @@ export default function AdminTable<T extends { id: string }>(props: {
     body = (
       <div className="adm-scroll">
       <table className="adm-table">
-        <thead>
+        <thead className="adm-head">
           <tr>
             {selectable && (
               <th style={{ width: 36 }}>
@@ -300,22 +328,82 @@ export default function AdminTable<T extends { id: string }>(props: {
     <section className="adm-table-wrap" aria-label={props.title} aria-busy={list.state === 'loading'}>
       <div className="adm-table-bar">
         <h2 style={{ fontSize: 16, margin: 0 }}>{props.title}</h2>
-        {shown && <span style={{ color: 'var(--muted2)', fontSize: 13 }}>{props.countLabel(shown.total)}</span>}
-        <input
-          type="search"
-          className="ep-input"
-          aria-label={props.searchPlaceholder ?? 'Rechercher'}
-          placeholder={props.searchPlaceholder ?? 'Rechercher'}
-          value={st.q}
-          onChange={(e) => st.setQ(e.target.value)}
-        />
-        {filters.map(filterControl)}
+        <div className="adm-search">
+          <label htmlFor={searchId} className="adm-sr">{`Rechercher dans ${props.title}`}</label>
+          <span aria-hidden className="adm-search-ico"><SearchIcon size={16} /></span>
+          <input
+            id={searchId}
+            type="search"
+            className="ep-input"
+            placeholder={props.searchPlaceholder ?? 'Rechercher'}
+            value={st.q}
+            onChange={(e) => st.setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') st.commitQ(st.q);
+              else if (e.key === 'Escape' && st.q) {
+                e.preventDefault();
+                st.commitQ('');
+              }
+            }}
+          />
+          {st.q && (
+            <button type="button" className="adm-search-clear" aria-label="Effacer la recherche" onClick={() => st.commitQ('')}>
+              <XIcon size={14} />
+            </button>
+          )}
+        </div>
+        {filters.length > 0 && (
+          <div ref={pop.rootRef} className="adm-filters">
+            <button
+              ref={pop.triggerRef}
+              type="button"
+              className="ep-btn-compact ep-btn-compact--secondary"
+              aria-haspopup="dialog"
+              aria-expanded={panelOpen}
+              onClick={() => setPanelOpen((o) => !o)}
+            >
+              <FilterIcon size={14} />
+              <span style={{ marginLeft: 6 }}>Filtres</span>
+              {active.length > 0 && <span className="adm-badge">{active.length}</span>}
+            </button>
+            {panelOpen && (
+              <div ref={pop.panelRef} role="dialog" aria-label="Filtres" className="adm-filter-panel" style={anchoredPanelStyle(pop.pos, 400)}>
+                <div className="adm-filter-head">
+                  <b>Filtres</b>
+                  <button type="button" className="adm-search-clear" aria-label="Fermer les filtres" onClick={() => { setPanelOpen(false); pop.triggerRef.current?.focus(); }}>
+                    <XIcon size={14} />
+                  </button>
+                </div>
+                <div className="adm-filter-grid">{filters.map(filterControl)}</div>
+                <div className="adm-filter-foot">
+                  <button type="button" className="adm-link" onClick={() => st.clearFilters()}>
+                    Réinitialiser les filtres
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {shown && <span className="adm-count">{props.countLabel(shown.total)}</span>}
         {props.canExport && (
-          <a className="ep-btn-compact ep-btn-compact--secondary" href={adminExportUrl(path, params)} download>
-            Exporter
+          <a className="ep-btn-compact ep-btn-compact--secondary adm-export" href={adminExportUrl(path, params)} download>
+            <DownloadIcon size={14} />
+            <span style={{ marginLeft: 6 }}>Exporter</span>
           </a>
         )}
       </div>
+      {active.length > 0 && (
+        <ul className="adm-chips" aria-label="Filtres actifs">
+          {active.map(({ f, text, keys }) => (
+            <li key={f.key} className="adm-chip">
+              {`${f.label} : ${text}`}
+              <button type="button" aria-label={`Retirer le filtre ${f.label}`} onClick={() => st.clearFilters(keys)}>
+                <XIcon size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {hasCols && chosen.length > 0 && (
         <div className="adm-bulk" role="region" aria-label="Actions groupées">
           <b>{chosen.length === 1 ? '1 sélectionné' : `${chosen.length} sélectionnés`}</b>
