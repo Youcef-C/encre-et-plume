@@ -21,6 +21,7 @@ import { BlocksModule } from '../blocks/blocks.module';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { S3StorageService } from '../media/s3-storage.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
@@ -29,6 +30,6 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule, BlocksModule],
   controllers: [EditeurController, EditorAccountsAdminController, MyContractsController, ContestOrganizerController, ContestJudgingController, AdminContestsController],
-  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, ContestsService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, ContestsService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, S3StorageService, SessionGuard, RolesGuard], // S3StorageService: the media CDN prefix for contest rich text
 })
 export class EditeurModule {}

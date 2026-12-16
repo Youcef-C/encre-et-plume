@@ -212,6 +212,21 @@ describe('MediaService', () => {
       ).resolves.toBeDefined();
     });
 
+    it('AD-8: the article_document kind takes a PDF or a plain-text file only, public (articles and contests are public)', async () => {
+      for (const contentType of ['application/pdf', 'text/plain']) {
+        prisma.media.create.mockResolvedValue(makeMedia({ kind: 'article_document' }));
+        await service.requestUpload('acc-1', { kind: 'article_document', contentType, size: 2048 });
+      }
+      expect(prisma.media.create.mock.calls.map((c) => [c[0].data.kind, c[0].data.visibility, c[0].data.bucketKey.split('.').pop()])).toEqual([
+        ['article_document', 'public', 'pdf'],
+        ['article_document', 'public', 'txt'],
+      ]);
+      for (const contentType of ['image/png', 'text/html', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']) {
+        await expect(service.requestUpload('acc-1', { kind: 'article_document', contentType, size: 2048 })).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(prisma.media.create).toHaveBeenCalledTimes(2);
+    });
+
     it('rejects image types for a document kind (PDF-only)', async () => {
       await expect(
         service.requestUpload('acc-1', { kind: 'call_document', contentType: 'image/jpeg', size: 2048 }),

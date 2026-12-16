@@ -1,52 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Marked } from 'marked';
-import sanitizeHtml from 'sanitize-html';
 import { NEWS_CATEGORY_QUERY, type NewsArticle, type NewsCategory, type NewsFeedResponse, type NewsListItem } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 50;
-const WORDS_PER_MINUTE = 200;
 
 const CATEGORY_BY_QUERY = Object.fromEntries(Object.entries(NEWS_CATEGORY_QUERY).map(([k, v]) => [v, k])) as Record<string, NewsCategory>;
-
-/** « N min de lecture » source: AD-8 stores the same value on write. */
-export function readMinutes(markdown: string): number {
-  const words = markdown.split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.round(words / WORDS_PER_MINUTE));
-}
-
-/** The card/feed teaser: the body as plain text, cut on a word boundary. AD-8 stores it on every write. */
-export function articleExcerpt(markdown: string, max = 200): string {
-  const text = sanitizeHtml(renderArticleBody(markdown), { allowedTags: [], allowedAttributes: {} }).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-  if (text.length <= max) return text;
-  return `${text.slice(0, max).replace(/\s+\S*$/, '')}…`;
-}
-
-// An image with a title becomes a captioned figure. Raw HTML in the source is escaped by the
-// sanitizer below, which is the real boundary: only the allowlist survives.
-const md = new Marked({
-  renderer: {
-    image({ href, title, text }) {
-      const img = `<img src="${href}" alt="${text}">`;
-      return title ? `<figure>${img}<figcaption>${title}</figcaption></figure>` : img;
-    },
-  },
-});
-
-const SANITIZE: sanitizeHtml.IOptions = {
-  allowedTags: ['p', 'br', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote', 'strong', 'em', 'a', 'img', 'figure', 'figcaption', 'hr', 'code', 'pre'],
-  allowedAttributes: { a: ['href', 'title', 'rel'], img: ['src', 'alt'] },
-  allowedSchemes: ['http', 'https', 'mailto'],
-  allowedSchemesByTag: { img: ['http', 'https'] },
-  allowProtocolRelative: false,
-  // Links leave the site: no opener, no referrer.
-  transformTags: { a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' }) },
-};
-
-export function renderArticleBody(markdown: string): string {
-  return sanitizeHtml(md.parse(markdown, { async: false }) as string, SANITIZE);
-}
 
 const listSelect = { id: true, title: true, category: true, excerpt: true, coverImage: true, publishedAt: true, createdAt: true } as const;
 
@@ -99,7 +58,7 @@ export class NewsService {
     return {
       ...toItem(a),
       body: a.body,
-      bodyHtml: renderArticleBody(a.body),
+      bodyHtml: a.body, // sanitized on every write (AD-8 richtext), served as stored
       readMinutes: a.readMinutes,
       author: a.author,
       // A draft contest is not public: its article shows no sidebar.

@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { NewsService, renderArticleBody, readMinutes } from './news.service';
+import { NewsService } from './news.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -10,7 +10,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   coverImage: null,
   publishedAt: new Date('2026-06-20T10:00:00Z'),
   createdAt: new Date('2026-06-19T10:00:00Z'),
-  body: '**Gras**',
+  body: '<p><strong>Gras</strong></p><div data-video-provider="youtube" data-video-id="dQw4w9WgXcQ"></div>',
   readMinutes: 4,
   author: { id: 'u1', displayName: 'Rédaction Encre & Plume', avatar: null, profileSlug: 'redaction' },
   contest: null,
@@ -73,35 +73,13 @@ describe('NewsService.get', () => {
     expect((await service.get('a1')).contest).toBeNull();
   });
 
-  it('returns the article with rendered html and its linked contest', async () => {
+  it('returns the stored (already sanitized) html as is, and its linked contest', async () => {
     const contest = { id: 'c1', title: 'Prix', theme: 'Ombre', endsAt: new Date('2026-07-20T00:00:00Z'), prizes: ['Contrat'], href: '/concours' };
     const { service } = build([], row({ contest: { ...contest, publishedAt: new Date() } }));
     const a = await service.get('a1');
-    expect(a.bodyHtml).toContain('<strong>Gras</strong>');
+    expect(a.bodyHtml).toBe('<p><strong>Gras</strong></p><div data-video-provider="youtube" data-video-id="dQw4w9WgXcQ"></div>');
     expect(a.contest).toEqual({ ...contest, endsAt: '2026-07-20T00:00:00.000Z' });
     expect(a.author?.displayName).toBe('Rédaction Encre & Plume');
-  });
-});
-
-describe('renderArticleBody', () => {
-  it('strips scripts, event handlers and javascript: links', () => {
-    const html = renderArticleBody('<script>alert(1)</script><img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))');
-    expect(html).not.toMatch(/<script|onerror|javascript:/i);
-  });
-
-  it('keeps headings, lists, quotes, rules and links', () => {
-    const html = renderArticleBody('## T\n\n- a\n\n> cite\n\n---\n\n[l](https://e.fr)');
-    expect(html).toContain('<h2>T</h2>');
-    expect(html).toContain('<ul>');
-    expect(html).toContain('<blockquote>');
-    expect(html).toContain('<hr');
-    expect(html).toContain('href="https://e.fr"');
-  });
-
-  it('turns an image with a title into a figure with a caption', () => {
-    const html = renderArticleBody('![alt](https://cdn.e.fr/a.png "Légende")');
-    expect(html).toContain('<figure>');
-    expect(html).toContain('<figcaption>Légende</figcaption>');
   });
 });
 
@@ -110,18 +88,5 @@ describe('published row without a date', () => {
     const { service } = build([row({ publishedAt: null })]);
     const res = await service.list({});
     expect(res.items[0].publishedAt).toBe('2026-06-19T10:00:00.000Z');
-  });
-});
-
-describe('links', () => {
-  it('keeps rel="noopener noreferrer" on rendered links', () => {
-    expect(renderArticleBody('[l](https://e.fr)')).toContain('rel="noopener noreferrer"');
-  });
-});
-
-describe('readMinutes', () => {
-  it('is at least 1 and ~200 words per minute', () => {
-    expect(readMinutes('un deux')).toBe(1);
-    expect(readMinutes('mot '.repeat(1000))).toBe(5);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
 import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
@@ -50,6 +51,27 @@ describe('ContestsClient (PE-6)', () => {
     await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
     const sent = vi.mocked(api.createContest).mock.calls[0][0];
     expect(sent).toMatchObject({ title: 'Prix du jeune mangaka', contentTypes: ['manga'], prizes: ['1re place : Une rencontre'], participation: 'solo' });
+  });
+
+  it('AD-8: the description and the rules are written in rich text editors and sent as HTML', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.createContest).mockResolvedValue(contest());
+    render(<ContestsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Lancer un concours' }));
+    const editorOf = async (name: string) => ((await screen.findByRole('textbox', { name })) as HTMLElement & { editor: Editor }).editor;
+    const desc = await editorOf('Description');
+    const rules = await editorOf('Règlement et conditions');
+    expect(screen.getByText('0 / 4 000 caractères')).toBeInTheDocument();
+    expect(screen.getByText('0 / 8 000 caractères')).toBeInTheDocument();
+    act(() => void desc.commands.insertContent('<h2>Le thème</h2>'));
+    act(() => void rules.commands.insertContent('<ol><li><p>Une planche</p></li></ol>'));
+    await user.type(screen.getByLabelText('Titre'), 'Prix du jeune mangaka');
+    await user.type(screen.getByLabelText('Thème'), 'Premiers pas');
+    await user.type(screen.getByLabelText('Date limite'), '2027-03-01');
+    await user.type(screen.getByLabelText('Récompense, 1re place'), 'Une rencontre');
+    await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
+    expect(vi.mocked(api.createContest).mock.calls[0][0]).toMatchObject({ description: '<h2>Le thème</h2>', rules: '<ol><li><p>Une planche</p></li></ol>' });
   });
 
   const fillBrief = async (user: ReturnType<typeof userEvent.setup>) => {

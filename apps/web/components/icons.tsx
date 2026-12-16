@@ -602,6 +602,82 @@ export function AlignLeftIcon(p: IconProps) {
   );
 }
 
+// AD-8 rich text toolbar: alignment, letterforms, attachments and videos (same chunky strokes).
+export function AlignCenterIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 6.5h16M7 12h10M5.5 17.5h13" />
+    </Svg>
+  );
+}
+
+export function AlignRightIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 6.5h16M10 12h10M7 17.5h13" />
+    </Svg>
+  );
+}
+
+export function AlignJustifyIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+    </Svg>
+  );
+}
+
+export function BoldIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M7 4.5h6a3.75 3.75 0 0 1 0 7.5H7z" />
+      <path d="M7 12h7a3.75 3.75 0 0 1 0 7.5H7z" />
+    </Svg>
+  );
+}
+
+export function ItalicIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M10 4.5h8M6 19.5h8M14.5 4.5l-5 15" />
+    </Svg>
+  );
+}
+
+export function UnderlineIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M7 4v7a5 5 0 0 0 10 0V4" />
+      <path d="M5 20h14" />
+    </Svg>
+  );
+}
+
+export function HeadingIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M6 4.5v15M18 4.5v15M6 12h12" />
+    </Svg>
+  );
+}
+
+export function PaperclipIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7" />
+    </Svg>
+  );
+}
+
+export function VideoIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <rect x="3" y="5.5" width="18" height="13" rx="2" />
+      <path d="M10 9.2v5.6l4.6-2.8z" />
+    </Svg>
+  );
+}
+
 // CS-5 (iter 5) — "Enregistrer" glyph: a floppy disk (save). Chunky ink strokes; no emoji.
 export function SaveIcon(p: IconProps) {
   return (

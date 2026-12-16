@@ -296,13 +296,13 @@ const WORK_REVIEWS = {
 // DR-2: "Actualités" concours card + "SÉLECTION ÉDITEUR" pick (namespaced dr2-* per DR-1's
 // slug-collision note — QA fixtures from other stories reuse bare slugs).
 const CONTESTS = [
-  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', description: 'Un one-shot inédit, une illustration ou une œuvre déjà publiée : présentez votre meilleur travail sur le thème « Ombre et lumière ».', rules: "Une participation par personne, avec une œuvre ou une illustration déjà publiée sur la plateforme et dont vous êtes l'autrice ou l'auteur.\nLes participations sont publiques dès leur envoi. Le jury et le public votent après la clôture des dépôts.\nLe palmarès est annoncé sur la page du concours.", publicVoting: true, publishedAt: inDays(-10), prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
+  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', description: '<p>Un one-shot inédit, une illustration ou une œuvre déjà publiée : présentez votre meilleur travail sur le thème « Ombre et lumière ».</p>', rules: "<p>Une participation par personne, avec une œuvre ou une illustration déjà publiée sur la plateforme et dont vous êtes l'autrice ou l'auteur.</p><p>Les participations sont publiques dès leur envoi. Le jury et le public votent après la clôture des dépôts.</p><p>Le palmarès est annoncé sur la page du concours.</p>", publicVoting: true, publishedAt: inDays(-10), prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
 ];
 const EDITOR_PICKS = [
   { workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0 },
 ];
 
-// PUB-8: « Actualités ». Bodies are markdown (pull-quote = blockquote, figure = image with a title).
+// PUB-8: « Actualités ». Bodies are rich text, stored as the sanitizer's HTML (AD-8, src/richtext): a fresh seed needs no conversion.
 // The first one links the seeded contest so the « Concours lié » sidebar has data; the last one is a
 // draft that must never reach the public feed.
 const NEWS_AUTHOR = { email: 'redaction@seed.encre-et-plume.local', displayName: 'Rédaction Encre & Plume', profileSlug: 'redaction-encre-et-plume' };
@@ -311,45 +311,45 @@ const ARTICLES = [
     id: FID['pub8-article-1'], category: 'concours', daysAgo: 2, contestId: FID['dr2-contest-1'], readMinutes: 3,
     title: 'Prix du jeune mangaka 2026 : les dépôts sont ouverts',
     excerpt: 'Soumettez un one-shot inédit de 20 à 45 planches. La personne lauréate signe un contrat d\'édition avec une maison partenaire.',
-    body: "**Pour sa quatrième édition, le Prix du jeune mangaka récompense un talent émergent francophone.**\n\n## Qui peut participer\n\nToute personne majeure, seule ou en binôme Scénario et Dessin, avec un one-shot inédit de 20 à 45 planches, tous genres confondus.\n\n> Une œuvre originale, complète et inédite.\n\n## Le calendrier\n\n- ouverture des dépôts le 20 juin\n- clôture le 20 juillet\n- annonce du palmarès le 15 septembre\n\nLe jury réunit des éditeurs et des artistes confirmés. [Lire le règlement](/concours).",
+    body: '<p><strong>Pour sa quatrième édition, le Prix du jeune mangaka récompense un talent émergent francophone.</strong></p><h2>Qui peut participer</h2><p>Toute personne majeure, seule ou en binôme Scénario et Dessin, avec un one-shot inédit de 20 à 45 planches, tous genres confondus.</p><blockquote><p>Une œuvre originale, complète et inédite.</p></blockquote><h2>Le calendrier</h2><ul><li>ouverture des dépôts le 20 juin</li><li>clôture le 20 juillet</li><li>annonce du palmarès le 15 septembre</li></ul><p>Le jury réunit des éditeurs et des artistes confirmés. <a href="/concours" rel="noopener noreferrer">Lire le règlement</a>.</p>',
   },
   {
     id: FID['pub8-article-2'], category: 'evenement', daysAgo: 5, readMinutes: 4,
     title: 'Live de sortie : « Lames de Brume » chapitre 2',
     excerpt: 'Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2, en direct sur la plateforme.',
-    body: "**Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2 de leur thriller à l'encre, en direct sur la plateforme.**\n\nAprès un prologue salué par la communauté, le duo revient avec « La rencontre », un chapitre charnière où Rin franchit enfin les portes du sanctuaire. Les artistes commenteront les planches en temps réel et répondront aux questions du lectorat.\n\n> « On voulait que la pluie devienne un personnage à part entière. »\n\n### Et après\n\nLe live sera suivi d'une session de dédicaces numériques. Les personnes abonnées reçoivent une notification au lancement.",
+    body: "<p><strong>Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2 de leur thriller à l'encre, en direct sur la plateforme.</strong></p><p>Après un prologue salué par la communauté, le duo revient avec « La rencontre », un chapitre charnière où Rin franchit enfin les portes du sanctuaire. Les artistes commenteront les planches en temps réel et répondront aux questions du lectorat.</p><blockquote><p>« On voulait que la pluie devienne un personnage à part entière. »</p></blockquote><h3>Et après</h3><p>Le live sera suivi d'une session de dédicaces numériques. Les personnes abonnées reçoivent une notification au lancement.</p>",
   },
   {
     id: FID['pub8-article-3'], category: 'a_chaud', daysAgo: 9, readMinutes: 2,
     title: '« Néon Sutra » dépasse les 8 000 j\'aime',
     excerpt: 'Le seinen cyberpunk franchit un cap et entre dans le top 3 de la semaine.',
-    body: "**« Néon Sutra » vient de dépasser les 8 000 j'aime, moins de trois mois après son premier chapitre.**\n\nLe titre entre dans le top 3 de la semaine du [classement](/classement), porté par un bouche-à-oreille très fort sur les planches du chapitre 7.\n\n---\n\nLe prochain chapitre est annoncé pour la fin du mois.",
+    body: "<p><strong>« Néon Sutra » vient de dépasser les 8 000 j'aime, moins de trois mois après son premier chapitre.</strong></p><p>Le titre entre dans le top 3 de la semaine du <a href=\"/classement\" rel=\"noopener noreferrer\">classement</a>, porté par un bouche-à-oreille très fort sur les planches du chapitre 7.</p><hr /><p>Le prochain chapitre est annoncé pour la fin du mois.</p>",
   },
   {
     id: FID['pub8-article-4'], category: 'evenement', daysAgo: 20, readMinutes: 2,
     title: 'Atelier en ligne : réussir ses trames',
     excerpt: 'Un atelier de deux heures pour maîtriser les trames numériques, ouvert à toute la communauté.',
-    body: "**Deux heures pour maîtriser les trames numériques, du choix de la finesse à l'impression.**\n\n1. Choisir sa trame\n2. Poser les ombres\n3. Préparer l'export\n\nL'atelier est gratuit et ouvert à toute la communauté.",
+    body: "<p><strong>Deux heures pour maîtriser les trames numériques, du choix de la finesse à l'impression.</strong></p><ol><li>Choisir sa trame</li><li>Poser les ombres</li><li>Préparer l'export</li></ol><p>L'atelier est gratuit et ouvert à toute la communauté.</p>",
   },
   {
     id: FID['pub8-article-draft'], category: 'a_chaud', daysAgo: 0, status: 'draft', readMinutes: 1,
     title: 'Brouillon : annonce à venir',
     excerpt: 'Cet article n\'est pas publié.',
-    body: "Cet article n'est pas publié et ne doit jamais apparaître dans le fil public.",
+    body: "<p>Cet article n'est pas publié et ne doit jamais apparaître dans le fil public.</p>",
   },
   {
     // AD-8: a draft with a publication date (« Programmé »): the 10-minute sweep publishes it when the date comes.
     id: FID['ad8-article-scheduled'], category: 'evenement', daysAgo: 0, status: 'draft', scheduledInDays: 3, readMinutes: 1,
     title: 'Rencontre avec les éditeurs, le programme',
     excerpt: 'Le programme complet de la rencontre avec les maisons partenaires.',
-    body: 'Le programme complet de la rencontre avec les **maisons partenaires** sera en ligne dans quelques jours.',
+    body: '<p>Le programme complet de la rencontre avec les <strong>maisons partenaires</strong> sera en ligne dans quelques jours.</p>',
   },
   {
     // AD-8: taken down by the rédaction; reads answer 404 until it is published again.
     id: FID['ad8-article-unpublished'], category: 'a_chaud', daysAgo: 30, status: 'unpublished', readMinutes: 1,
     title: 'Annonce retirée : erreur de date',
     excerpt: 'Cette annonce a été retirée en attendant une correction.',
-    body: 'Cette annonce a été retirée en attendant une correction de la date.',
+    body: '<p>Cette annonce a été retirée en attendant une correction de la date.</p>',
   },
 ];
 
@@ -1947,12 +1947,12 @@ async function seedEditorAccounts() {
   if (tsubaki) {
     const brief = { contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'court'], genres: ['Seinen'], level: 'ouvert', participation: 'solo', winnerCount: 3, judgingCriteria: ['Narration', 'Dessin', 'Originalité'], scoreScale: 10 };
     await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { organizerId: tsubaki.id, branding: 'Maison Tsubaki', ...brief } }); // PE-6: presented by the house
-    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, submittedAt: inDays(-1), ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
+    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: '<p>Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.</p>', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, submittedAt: inDays(-1), ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
     await prisma.contest.upsert({ where: { id: '00000000-0000-7000-8000-000000000102' }, create: { id: '00000000-0000-7000-8000-000000000102', ...draft }, update: draft });
   }
   // AD-9: a platform contest (no organizer account, drafted by staff), and a jury member appointed to the seeded prize.
   const platformId = '00000000-0000-7000-8000-000000000103';
-  const platform = { category: 'CONCOURS', title: 'Prix de la plateforme : le regard neuf', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: `/concours/${platformId}`, theme: 'Le regard neuf', description: 'Une illustration ou un one-shot qui porte un regard neuf sur un genre établi.', prizes: ['1re place : une mise en avant sur la page d\'accueil', '2e place : un entretien avec la rédaction'], endsAt: inDays(45), organizerId: null, publishedAt: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'illustration-seule'], genres: [], level: 'ouvert', participation: 'solo', winnerCount: 2, judgingCriteria: ['Originalité', 'Dessin', 'Respect du thème'], scoreScale: 10 };
+  const platform = { category: 'CONCOURS', title: 'Prix de la plateforme : le regard neuf', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: `/concours/${platformId}`, theme: 'Le regard neuf', description: '<p>Une illustration ou un one-shot qui porte un regard neuf sur un genre établi.</p>', prizes: ['1re place : une mise en avant sur la page d\'accueil', '2e place : un entretien avec la rédaction'], endsAt: inDays(45), organizerId: null, publishedAt: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'illustration-seule'], genres: [], level: 'ouvert', participation: 'solo', winnerCount: 2, judgingCriteria: ['Originalité', 'Dessin', 'Respect du thème'], scoreScale: 10 };
   await prisma.contest.upsert({ where: { id: platformId }, create: { id: platformId, ...platform }, update: platform });
   await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { publicWeight: 30 } });
   const juror = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' }, select: { id: true } });

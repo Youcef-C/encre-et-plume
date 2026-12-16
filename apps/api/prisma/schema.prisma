@@ -103,6 +103,7 @@ enum MediaKind {
   call_document
   application_document
   asset
+  article_document
 }
 
 enum MediaStatus {
@@ -1213,8 +1214,8 @@ model Contest {
 
   // ── PUB-7: participation. PE-6 (editors launch contests) fills organizerId/rules/publicVoting,
   // AD-9 (administration) fills ContestEntry.rank/scores, comments and resultsPublishedAt. ──
-  description        String?
-  rules              String?
+  description        String? // sanitized HTML (AD-8 rich text)
+  rules              String? // sanitized HTML (AD-8 rich text)
   organizerId        String?             @db.Uuid
   organizer          Account?            @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
   publicVoting       Boolean             @default(false)
@@ -1349,7 +1350,7 @@ model ContestEntryComment {
 
 // ── PUB-8: news articles ("Actualités") ───────────────────────────────────────
 // Its own model, not Announcement: an Announcement is a one-line ribbon tag (label + href), an
-// Article carries a markdown body, author, status and an optional contest. AD-8 writes them.
+// Article carries a rich-text body (sanitized HTML), author, status and an optional contest. AD-8 writes them.
 enum ArticleCategory {
   concours
   a_chaud
@@ -1367,7 +1368,7 @@ model Article {
   id              String          @id @default(uuid(7)) @db.Uuid
   title           String
   category        ArticleCategory
-  body            String // markdown
+  body            String // sanitized HTML (src/richtext), served as stored
   excerpt         String
   coverImage      String?
   readMinutes     Int             @default(1)

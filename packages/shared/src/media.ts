@@ -17,6 +17,7 @@ export const MEDIA_KINDS = [
   'call_document', // MC-4X: "Appels à projets" PDF scenario attachment (public, no image derivatives)
   'application_document', // MC-4X: "Candidater" PDF work-sample (public, no image derivatives)
   'asset', // CS-3: project WIP file (drawing/text/script) — private by default, versioned via Asset
+  'article_document', // AD-8: PDF/TXT attachment in an article or contest text (public: both are public pages)
 ] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 
@@ -32,8 +33,8 @@ export const UPLOAD_ALLOWED_CONTENT_TYPES = [
 ] as const;
 export type AllowedContentType = (typeof UPLOAD_ALLOWED_CONTENT_TYPES)[number];
 
-// MC-4X: document kinds (call_document / application_document) allow ONLY PDF/TXT and skip image processing.
-export const DOCUMENT_MEDIA_KINDS = ['call_document', 'application_document'] as const;
+// MC-4X: document kinds (call_document / application_document / article_document) allow ONLY PDF/TXT and skip image processing.
+export const DOCUMENT_MEDIA_KINDS = ['call_document', 'application_document', 'article_document'] as const;
 export const DOCUMENT_ALLOWED_CONTENT_TYPES = ['application/pdf', 'text/plain'] as const;
 
 // CS-3: the `asset` kind accepts images + documents + docx + psd (magic-byte verified at finalize).

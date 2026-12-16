@@ -6,6 +6,7 @@ import * as api from '../../lib/api';
 import { deadlineLabel, entryCountLabel } from '../../lib/contests';
 import { useFetchState } from '../../lib/useFetchState';
 import Parts from '../Parts';
+import { richTextPlain } from '../richtext/RichTextView';
 import './contests.css';
 
 export default function ContestsClient() {
@@ -40,7 +41,12 @@ export default function ContestsClient() {
               <h3 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 24, lineHeight: 1.05, textTransform: 'uppercase', margin: '0 0 6px' }}>
                 <Link href={`/concours/${c.id}`} className="ep-contest-link">{c.title}</Link>
               </h3>
-              {c.description && <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.5, margin: '0 0 8px' }}>{c.description}</p>}
+              {/* AD-8: the description is rich text; the list shows its first lines as plain text. */}
+              {c.description && (
+                <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.5, margin: '0 0 8px', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                  {richTextPlain(c.description)}
+                </p>
+              )}
               <div style={{ fontSize: 13 }}>
                 <Parts items={[deadlineLabel(c.deadline), entryCountLabel(c.entryCount)]} />
               </div>
