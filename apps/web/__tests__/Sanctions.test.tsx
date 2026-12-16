@@ -18,8 +18,6 @@ const api = vi.hoisted(() => ({
   resendUserVerificationEmail: vi.fn(),
   getUserSanctions: vi.fn(),
   liftSanction: vi.fn(),
-  adminList: vi.fn(),
-  adminExportUrl: vi.fn(() => '/export'),
   decideAppeal: vi.fn(),
   getMySanctions: vi.fn(),
   acknowledgeSanction: vi.fn(),

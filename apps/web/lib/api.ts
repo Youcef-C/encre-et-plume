@@ -216,7 +216,7 @@ export const unbanUser = (userId: string, body: UnbanRequest = {}): Promise<void
   request<void>(`/admin/users/${encodeURIComponent(userId)}/unban`, { method: 'POST', body: JSON.stringify(body) });
 
 // AD-6: bulk role and sanction actions (at most ADMIN_BULK_MAX ids, one shared reason; admins and self are skipped and reported).
-import type { AdminBulkResult, BulkUsersRequest } from '@encre-et-plume/shared';
+import type { BulkUsersRequest } from '@encre-et-plume/shared';
 
 export const bulkUsers = (body: BulkUsersRequest): Promise<AdminBulkResult> =>
   request<AdminBulkResult>('/admin/users/bulk', { method: 'POST', body: JSON.stringify(body) });
