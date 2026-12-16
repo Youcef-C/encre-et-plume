@@ -72,3 +72,4 @@ export * from './trends.js';
 export * from './contest-organizer.js';
 export * from './actionlog.js';
 export * from './article-admin.js';
+export * from './admin-list.js';
