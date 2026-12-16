@@ -189,7 +189,7 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
   }
 
   return (
-    <tr role="row">
+    <tr role="row" className="ep-row-hover">
       <td role="cell" data-label="Date" style={{ whiteSpace: 'nowrap' }}>
         {dateOf(p)}
       </td>

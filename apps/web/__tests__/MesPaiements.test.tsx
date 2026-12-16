@@ -70,6 +70,7 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     const table = await screen.findByRole('table', { name: 'Paiements' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Description', 'Montant', 'Statut', 'Actions']);
     const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveClass('ep-row-hover');
     expect(rows).toHaveLength(5);
     expect(rows[0]).toHaveTextContent('13 décembre 2026');
     expect(rows[0]).toHaveTextContent('Don Lames de Brume');

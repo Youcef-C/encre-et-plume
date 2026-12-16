@@ -111,6 +111,7 @@ describe('NovelChaptersTab (6B chemin de fer · romans)', () => {
     search = new URLSearchParams('view=table');
     const { unmount } = render(<NovelChaptersTab />);
     expect(screen.getByRole('columnheader', { name: 'Signes' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Le fond du bassin' }).closest('tr')).toHaveClass('ep-row-hover');
     expect(screen.getByRole('link', { name: 'Le fond du bassin' })).toHaveAttribute('href', '/projet/onze-heures?view=editeur&ch=4');
     unmount();
     search = new URLSearchParams('view=editeur');

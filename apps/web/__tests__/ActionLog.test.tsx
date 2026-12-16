@@ -36,6 +36,7 @@ describe('Mon activité (AD-10, self view)', () => {
     const table = await screen.findByRole('table', { name: 'Mon activité' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Action', 'Cible', 'Détails']);
     const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveClass('ep-row-hover');
     expect(rows[0]).toHaveTextContent('Changement dans un groupe');
     expect(within(rows[0]).getByRole('link', { name: 'Œuvre' })).toHaveAttribute('href', '/oeuvre/lames-de-brume');
     expect(rows[1]).toHaveTextContent('Connexion');

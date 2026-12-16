@@ -151,7 +151,7 @@ export default function ActionLogTable({ load, caption, showCaption = false }: {
                 const detail = actionDetail(i);
                 const target = i.targetType ? (ACTION_TARGET_LABEL[i.targetType] ?? null) : null;
                 return (
-                  <tr key={i.id}>
+                  <tr key={i.id} className="ep-row-hover">
                     <td data-label="Date">
                       <time dateTime={i.createdAt}>{fmtDateTime(i.createdAt)}</time>
                     </td>

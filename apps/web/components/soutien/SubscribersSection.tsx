@@ -233,7 +233,7 @@ function RosterRow({ row: r }: { row: SubscriberRow }) {
   }
 
   return (
-    <tr className={r.atRisk ? 'ep-roster-row--risk' : undefined}>
+    <tr className={`ep-row-hover${r.atRisk ? ' ep-roster-row--risk' : ''}`}>
       <td>
         <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
           <span aria-hidden="true" style={dotAvatar(38, r.supporter?.avatar ?? null)} />

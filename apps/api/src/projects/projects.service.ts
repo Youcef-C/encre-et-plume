@@ -384,7 +384,7 @@ export class ProjectsService {
         include: {
           // CS-1 §11: the linked œuvre drives the "terminé" status for a published one-shot.
           // 3A: creators carry the CS-10 gate columns → memberCount + canManage / canWrite per row.
-          work: { select: { format: true, publishedAt: true, creators: GROUP_GATE_CREATORS } },
+          work: { select: { format: true, slug: true, publishedAt: true, creators: GROUP_GATE_CREATORS } },
           owner: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
           invitations: {
             where: { status: 'accepted' },
@@ -452,7 +452,7 @@ export class ProjectsService {
       const nextReleaseAt = p['nextReleaseAt'] as Date | null;
       // CS-1 §11: a published one-shot (linked Work format 'One-shot' + publishedAt set) reads "terminé".
       const work = p['work'] as
-        | { format: string; publishedAt: Date | null; creators?: { accountId: string; groupRole: string; permissions: string[] }[] }
+        | { format: string; slug?: string | null; publishedAt: Date | null; creators?: { accountId: string; groupRole: string; permissions: string[] }[] }
         | null;
       const gate = { ownerId, work: { creators: work?.creators ?? [] } };
       const archivedAt = p['archivedAt'] as Date | null | undefined;
@@ -462,6 +462,7 @@ export class ProjectsService {
       rows.push({
         ...toProjectSummary(p as never),
         slug: (p['slug'] as string | null) ?? null,
+        workSlug: work?.publishedAt ? (work.slug ?? null) : null, // the public /oeuvre page, once the œuvre is published
         type: p['kind'] as string,
         status,
         isOwner,

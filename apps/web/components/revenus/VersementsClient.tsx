@@ -223,7 +223,7 @@ export default function VersementsClient() {
             </thead>
             <tbody role="rowgroup">
               {rows.map((r) => (
-                <tr key={r.id} role="row">
+                <tr key={r.id} role="row" className="ep-row-hover">
                   <td role="cell" className="ep-rev-td-name">{r.periodLabel}</td>
                   <td role="cell" data-label="Brut">
                     {eur(r.grossCents)}

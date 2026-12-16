@@ -51,6 +51,7 @@ export interface ProjectMemberRef {
  *  page calls with `scope='all'` — the FE dashboard can rely on them there. */
 export interface MyProjectItem extends ProjectSummary {
   slug?: string | null; // Project.slug (nullable legacy) | Work.slug (collection → Voir /oeuvre/{slug})
+  workSlug?: string | null; // project: the published œuvre's slug (→ /oeuvre/{workSlug}); null while unpublished
   type?: string; // badge verbatim: "Manga" | "Histoire" | "Illustration(s)"
   status?: string | null; // series only: "en cours" | "en révision" | "en pause" | "publié"; null for illustration/collection rows
   isOwner?: boolean; // caller owns the project (vs. member/collaborator) → FE gates owner-only actions

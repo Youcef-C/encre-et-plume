@@ -157,6 +157,10 @@
   color: var(--muted2);
   text-decoration: none;
 }
+/* Shared table-row hover (also on keyboard focus); --click adds the pointer where the whole row opens something. */
+.ep-row-hover:hover,
+.ep-row-hover:focus-within { background: var(--surface2); }
+.ep-row-hover--click { cursor: pointer; }
 .ep-back:hover { color: var(--parts-lead); text-decoration: underline; text-underline-offset: 3px; }
 .ep-back:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 @media (pointer: coarse) { .ep-back { min-height: 44px; } }

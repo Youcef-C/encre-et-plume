@@ -646,4 +646,49 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Charger plus' }));
     expect(await screen.findByText('Page deux')).toBeInTheDocument();
   });
+
+  describe('row click, public page, hover', () => {
+    it('clicking the row opens the project in the Studio; its controls do not', async () => {
+      serve(response([project()]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      const row = rowOf('Lame de fond');
+      const user = userEvent.setup();
+      await user.click(within(row).getByText('3 chez toi'));
+      expect(push).toHaveBeenCalledWith('/projet/lame-de-fond');
+      push.mockClear();
+      await user.click(within(row).getByRole('button', { name: 'Actions pour Lame de fond' }));
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it('the title is a link to the Studio; the row carries the hover classes', async () => {
+      serve(response([project()]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      expect(screen.getByRole('link', { name: 'Lame de fond' })).toHaveAttribute('href', '/projet/lame-de-fond');
+      expect(rowOf('Lame de fond')).toHaveClass('ep-row-hover', 'ep-row-hover--click');
+    });
+
+    it('an archived row does not open on click (it offers Restaurer) and has no title link', async () => {
+      serve(response([]), response([project({ archivedAt: '2026-01-01T00:00:00.000Z' })]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      await userEvent.setup().click(screen.getByText('Lame de fond'));
+      expect(push).not.toHaveBeenCalled();
+      expect(screen.queryByRole('link', { name: 'Lame de fond' })).toBeNull();
+    });
+
+    it('« Voir la page publique » points to the published œuvre, disabled « Pas encore publiée » otherwise', async () => {
+      serve(response([project({ workSlug: 'lame-de-fond-oeuvre' }), project({ id: 'p2', title: 'Brouillon', slug: 'brouillon', workSlug: null })]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      const first = await openMenu('Lame de fond');
+      expect(within(first.menu).getByRole('menuitem', { name: 'Voir la page publique' })).toHaveAttribute('href', '/oeuvre/lame-de-fond-oeuvre');
+      await first.user.keyboard('{Escape}');
+      const second = await openMenu('Brouillon');
+      const item = within(second.menu).getByRole('menuitem', { name: /Voir la page publique/ });
+      expect(item).toBeDisabled();
+      expect(item).toHaveTextContent('Pas encore publiée');
+    });
+  });
 });

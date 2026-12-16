@@ -140,6 +140,7 @@ describe('« Revenus » › « Aperçu » (MR-5)', () => {
     const table = await screen.findByRole('table', { name: /Mes projets/ });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Projet', 'Rôle', 'Abonnements', 'Brut /mois', 'Ma part', '= /mois']);
     const rows = within(table).getAllByRole('row');
+    expect(rows[1]).toHaveClass('ep-row-hover');
     const cells = (r: HTMLElement) => within(r).getAllByRole('cell').map((c) => c.textContent);
     expect(cells(rows[1])).toEqual(['Lames de Brume', 'Dessin', '87', '584 €', '50 %', '292 €']);
     expect(within(rows[1]).getByRole('link', { name: 'Lames de Brume' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');

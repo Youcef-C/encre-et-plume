@@ -191,6 +191,15 @@ function RowMenu({
             <MenuLink key="open" href={openHref(item)}>
               <b>Ouvrir le projet</b>
             </MenuLink>,
+            item.workSlug ? (
+              <MenuLink key="public" href={`/oeuvre/${item.workSlug}`}>
+                Voir la page publique
+              </MenuLink>
+            ) : (
+              <button key="public" type="button" role="menuitem" disabled className="ep-menu-item ep-projets-menu-item">
+                Voir la page publique<span className="ep-projets-menu-count">Pas encore publiée</span>
+              </button>
+            ),
             <MenuLink key="tome" href={`/projet/${slug}/arrangement`} label={`Tout le tome, ${plural(item.pageCount ?? 0, 'planche')}`}>
               Tout le tome<span className="ep-projets-menu-count">{plural(item.pageCount ?? 0, 'planche')}</span>
             </MenuLink>,
@@ -287,6 +296,7 @@ function RowMenu({
 }
 
 function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived: boolean; actions: RowActions }) {
+  const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(item.title);
   const [saving, setSaving] = useState(false);
@@ -323,8 +333,18 @@ function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived
     setRenaming(true);
   }
 
+  // A click on the row's own space opens the project; controls inside (menu, buttons, links, inputs) keep their job.
+  // Archived rows offer « Restaurer » instead, so they do not open.
+  function openFromRow(e: React.MouseEvent<HTMLElement>) {
+    if ((e.target as HTMLElement).closest('a, button, input, [role="menu"]')) return;
+    router.push(openHref(item));
+  }
+
   return (
-    <li className={`ep-projets-row${archived ? ' ep-projets-row--archived' : ''}`}>
+    <li
+      className={`ep-projets-row ep-row-hover${archived ? ' ep-projets-row--archived' : ' ep-row-hover--click'}`}
+      onClick={archived ? undefined : openFromRow}
+    >
       <div className="ep-projets-proj">
         <span aria-hidden="true" style={{ ...thumb, flex: '0 0 auto', border: '1px solid var(--line)', ...coverStyle(item.id, item.cover) }} />
         <span style={{ minWidth: 0, flex: 1 }}>
@@ -356,7 +376,9 @@ function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived
               )}
             </span>
           ) : (
-            <b style={{ fontSize: archived ? 14 : 15, display: 'block', overflowWrap: 'anywhere' }}>{item.title}</b>
+            <b style={{ fontSize: archived ? 14 : 15, display: 'block', overflowWrap: 'anywhere' }}>
+              {archived ? item.title : <Link href={openHref(item)} style={{ color: 'inherit', textDecoration: 'none' }}>{item.title}</Link>}
+            </b>
           )}
           <span style={{ fontSize: 12, color: 'var(--muted2)' }}>{metaLine(item, archived)}</span>
         </span>

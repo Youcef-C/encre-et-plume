@@ -575,6 +575,15 @@ describe('ProjectsService', () => {
     expect(res.items.find((i) => i.id === 'p-serie')!.status).toBe('en cours');
   });
 
+  it('workSlug: the published œuvre slug for a published project, null while unpublished', async () => {
+    const published = PROJECT({ id: 'p-pub', work: { format: 'Manga', slug: 'mon-oeuvre', publishedAt: new Date() } });
+    const draft = PROJECT({ id: 'p-draft', work: { format: 'Manga', slug: 'brouillon', publishedAt: null } });
+    build([published, draft], []);
+    const res = await service.getMine('acc-me', q());
+    expect(res.items.find((i) => i.id === 'p-pub')!.workSlug).toBe('mon-oeuvre');
+    expect(res.items.find((i) => i.id === 'p-draft')!.workSlug).toBeNull();
+  });
+
   it('status=publies matches both "publié" and a one-shot "terminé"', async () => {
     const pub = PROJECT({ id: 'p-pub', status: 'publié' });
     const done = PROJECT({ id: 'p-done', status: 'en cours', work: { format: 'One-shot', publishedAt: new Date() } });
