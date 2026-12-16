@@ -1,15 +1,26 @@
 // AD-1: admin console contracts (user list + role change). Roles are the F-2 `UserRole` values.
 import type { UserRole } from './auth.js';
+import type { AdminListResponse } from './admin-list.js';
 
-export interface AdminUser {
+export interface AdminUserRow {
   id: string;
   displayName: string;
   email: string;
   role: UserRole;
   slug: string;
+  avatarUrl: string | null;
   createdAt: string;
   /** AD-6 */
   status: AdminUserStatus;
+  emailVerified: boolean;
+  /** Admin-set verified flag of publishers (AD-3). */
+  publisherVerified: boolean;
+  /** Published works with an active credit. */
+  worksPublished: number;
+  /** Open reports received (profile, authored comments/reviews/messages, credited works and illustrations). */
+  reportsOpen: number;
+  /** Active sanctions (a ban, a running suspension, an unacknowledged warning). */
+  sanctionTypes: ('warning' | 'suspension' | 'ban')[];
   /** AD-6: the active ban's reason, null when active. */
   banReason: string | null;
   bannedAt: string | null;
@@ -21,14 +32,7 @@ export const ADMIN_USER_STATUSES = ['active', 'warned', 'suspended', 'banned'] a
 export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
 export const ADMIN_USER_STATUS_LABEL: Record<AdminUserStatus, string> = { active: 'Actif', warned: 'Averti', suspended: 'Suspendu', banned: 'Banni' };
 
-export interface AdminUsersResponse {
-  items: AdminUser[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
-
-export const ADMIN_USERS_PAGE_SIZE = 20;
+export type AdminUsersResponse = AdminListResponse<AdminUserRow>;
 
 export interface ChangeRoleRequest {
   role: UserRole;

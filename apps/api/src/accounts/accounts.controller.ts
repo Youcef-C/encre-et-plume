@@ -1,17 +1,20 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, AdminUsersResponse, BirthdateResponse } from '@encre-et-plume/shared';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
+import { ADMIN_USER_STATUS_LABEL, type AccountSearchResponse, type AccountSummary, type AdminUsersResponse, type BirthdateResponse, type UserRole } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { AccountsService } from './accounts.service';
+import { AccountsService, USERS_LIST_SPEC } from './accounts.service';
 import { BansService } from './bans.service';
 import { BanDto, UnbanDto } from './dto/ban.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
-import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 import { SetAvatarDto } from './dto/set-avatar.dto';
 import { UpdateBirthdateDto } from './dto/update-birthdate.dto';
 import { ActionLogService } from '../action-log/action-log.service';
+import { RedisService } from '../redis/redis.service';
+import { parseAdminListQuery } from '../admin-list/admin-list';
+import { runAdminExport } from '../admin-list/csv-export';
 
 @Controller('accounts')
 @UseGuards(SessionGuard, RolesGuard)
@@ -82,6 +85,9 @@ export class AccountsController {
   }
 }
 
+const ROLE_FR: Record<UserRole, string> = { utilisateur: 'Membre', maintainer: 'Rédaction', editor: 'Édition', admin: 'Admin' };
+export const USERS_EXPORT_HEADER = ['Nom', 'E-mail', 'Rôle', 'Statut', 'E-mail vérifié', 'Éditeur vérifié', 'Inscription', 'Œuvres publiées', 'Signalements reçus', 'Profil'];
+
 /** AD-1: the admin console's user management. Admin only (maintainers never manage roles). */
 @Controller('admin/users')
 @UseGuards(SessionGuard, RolesGuard)
@@ -90,11 +96,32 @@ export class AdminUsersController {
   constructor(
     private readonly accountsService: AccountsService,
     private readonly bans: BansService,
+    private readonly redis: RedisService,
+    private readonly actionLog: ActionLogService,
   ) {}
 
   @Get()
-  list(@Query() q: ListUsersQueryDto): Promise<AdminUsersResponse> {
-    return this.accountsService.listUsers({ ...q, page: q.page ? Number(q.page) : undefined });
+  list(@Query() raw: Record<string, unknown>): Promise<AdminUsersResponse> {
+    return this.accountsService.listUsers(parseAdminListQuery(raw, USERS_LIST_SPEC));
+  }
+
+  // Declared before the `:id` routes. Streams the whole filtered list (or the `ids` selection) as CSV, audited.
+  @Get('export')
+  async export(@Req() req: AuthRequest, @Res() res: Response, @Query() raw: Record<string, unknown>): Promise<void> {
+    const q = parseAdminListQuery(raw, USERS_LIST_SPEC);
+    const total = await this.accountsService.countUsers(q);
+    await runAdminExport({ redis: this.redis, actionLog: this.actionLog }, req, res, {
+      list: 'users',
+      filename: 'utilisateurs',
+      filters: { q: q.q, ...q.filters, ids: q.ids?.length },
+      total,
+      header: USERS_EXPORT_HEADER,
+      fetchChunk: async (skip, take) =>
+        (await this.accountsService.usersRange(q, skip, take)).map((u) => [
+          u.displayName, u.email, ROLE_FR[u.role], ADMIN_USER_STATUS_LABEL[u.status], u.emailVerified, u.publisherVerified,
+          new Date(u.createdAt), u.worksPublished, u.reportsOpen, `/${u.slug}`,
+        ]),
+    });
   }
 
   @Patch(':id/role')

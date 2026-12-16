@@ -1,14 +1,55 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse, AdminUserStatus } from '@encre-et-plume/shared';
-import { ACCOUNT_SEARCH_MAX, ADMIN_USERS_PAGE_SIZE, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
+import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse, AdminUserRow, AdminUserStatus } from '@encre-et-plume/shared';
+import { ACCOUNT_SEARCH_MAX, ADMIN_USER_STATUSES, USER_ROLES, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { BlocksService } from '../blocks/blocks.service';
-import type { Account, Prisma } from '@prisma/client';
+import { Prisma, type Account } from '@prisma/client';
 import { activeSanction } from './sanction';
+import { pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+import { OPEN_REPORT_STATUSES } from '../reports/received-reports';
 
 const SEARCH_QUERY_MAX = 100; // bound the input at the trust boundary
+
+export type UserSort = 'name' | 'email' | 'role' | 'createdAt';
+export type UserFilter = 'role' | 'status' | 'emailVerified' | 'publisherVerified' | 'createdFrom' | 'createdTo';
+export const USERS_LIST_SPEC: AdminListSpec<UserSort, UserFilter> = {
+  sorts: ['name', 'email', 'role', 'createdAt'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['role', 'status', 'emailVerified', 'publisherVerified', 'createdFrom', 'createdTo'],
+};
+export type UsersQuery = AdminListQuery<UserSort, UserFilter>;
+const SORT_FIELD: Record<UserSort, 'displayName' | 'email' | 'role' | 'createdAt'> = { name: 'displayName', email: 'email', role: 'role', createdAt: 'createdAt' };
+
+const bad = (m: string): never => {
+  throw new BadRequestException(m);
+};
+function oneOf<T extends string>(vals: string[] | undefined, allowed: readonly T[], k: string): T[] | undefined {
+  if (!vals) return undefined;
+  if (vals.some((v) => !(allowed as readonly string[]).includes(v))) bad(`Valeur invalide : ${k}`);
+  return vals as T[];
+}
+function yesNo(vals: string[] | undefined, k: string): boolean | undefined {
+  if (!vals) return undefined;
+  if (vals.length !== 1 || (vals[0] !== 'yes' && vals[0] !== 'no')) bad(`Valeur invalide : ${k}`);
+  return vals[0] === 'yes';
+}
+function ymd(vals: string[] | undefined, k: string): string | undefined {
+  if (!vals) return undefined;
+  const v = vals[0] ?? '';
+  if (vals.length !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) bad(`Valeur invalide : ${k}`);
+  return v;
+}
+/** The instant a Paris calendar day starts (Paris midnight is never inside a DST gap). */
+function parisDayStart(day: string): Date {
+  const utc = new Date(`${day}T00:00:00Z`);
+  const hour = (d: Date) => parseInt(new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', hourCycle: 'h23' }).format(d), 10);
+  const summer = new Date(utc.getTime() - 2 * 3600_000);
+  return hour(summer) === 0 ? summer : new Date(utc.getTime() - 3600_000);
+}
+const nextDay = (day: string): string => new Date(new Date(`${day}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10);
 const SEARCH_CANDIDATE_WINDOW = 60; // DB window before the in-memory reachability filter caps at ACCOUNT_SEARCH_MAX
 
 type SearchRow = { id: string; displayName: string; avatar: string | null; profileSlug: string; preferences: unknown };
@@ -151,46 +192,105 @@ export class AccountsService {
     });
   }
 
-  /** AD-1: paginated user list for the admin console (role filter + name/email search). */
-  async listUsers(q: { role?: UserRole; status?: AdminUserStatus; search?: string; page?: number }): Promise<AdminUsersResponse> {
-    const page = Math.max(1, Math.floor(q.page ?? 1) || 1);
-    const search = (q.search ?? '').trim().slice(0, SEARCH_QUERY_MAX);
-    const where = {
-      deletedAt: null,
-      ...(q.role ? { role: q.role } : {}),
-      ...(q.status ? statusWhere(q.status) : {}),
-      ...(search
-        ? { OR: [{ displayName: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }] }
-        : {}),
-    };
-    const [rows, total] = await Promise.all([
-      this.prisma.account.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-        skip: (page - 1) * ADMIN_USERS_PAGE_SIZE,
-        take: ADMIN_USERS_PAGE_SIZE,
-        // One indexed lookup per page row set, no N+1: the active ban, the running suspension, the unacknowledged warnings (AD-13).
-        include: { sanctions: { where: { OR: [{ type: 'ban', liftedAt: null }, { type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] }, select: { type: true, reason: true, endsAt: true } } },
-      }),
-      this.prisma.account.count({ where }),
-    ]);
+  /** AD-1: the where of the admin users list and export. Unknown filter values are a 400, never a silent no-op. */
+  usersWhere(q: UsersQuery): Prisma.AccountWhereInput {
+    const f = q.filters;
+    const roles = oneOf(f.role, USER_ROLES, 'role');
+    const statuses = oneOf(f.status, ADMIN_USER_STATUSES, 'status');
+    const emailVerified = yesNo(f.emailVerified, 'emailVerified');
+    const publisherVerified = yesNo(f.publisherVerified, 'publisherVerified');
+    const from = ymd(f.createdFrom, 'createdFrom');
+    const to = ymd(f.createdTo, 'createdTo');
+    const search = (q.q ?? '').trim().slice(0, SEARCH_QUERY_MAX);
+    const and: Prisma.AccountWhereInput[] = [];
+    if (statuses) and.push({ OR: statuses.map(statusWhere) });
+    if (search) {
+      const c = { contains: search, mode: 'insensitive' as const };
+      and.push({ OR: [{ displayName: c }, { email: c }, { profileSlug: c }] });
+    }
     return {
-      items: rows.map((a) => ({
-        id: a.id,
-        displayName: a.displayName,
-        email: a.email,
-        role: a.role as UserRole,
-        slug: a.profileSlug,
-        createdAt: a.createdAt.toISOString(),
-        status: userStatus(a),
-        banReason: a.bannedAt ? (a.sanctions.find((x) => x.type === 'ban')?.reason ?? null) : null,
-        bannedAt: a.bannedAt?.toISOString() ?? null,
-        suspendedUntil: a.sanctions.find((x) => x.type === 'suspension')?.endsAt?.toISOString() ?? null,
-      })),
-      page,
-      pageSize: ADMIN_USERS_PAGE_SIZE,
-      total,
+      deletedAt: null,
+      ...(roles ? { role: { in: roles } } : {}),
+      ...(emailVerified === undefined ? {} : { emailVerifiedAt: emailVerified ? { not: null } : null }),
+      ...(publisherVerified === undefined ? {} : { verified: publisherVerified }),
+      ...(from || to ? { createdAt: { ...(from ? { gte: parisDayStart(from) } : {}), ...(to ? { lt: parisDayStart(nextDay(to)) } : {}) } } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(and.length ? { AND: and } : {}),
     };
+  }
+
+  async countUsers(q: UsersQuery): Promise<number> {
+    return this.prisma.account.count({ where: this.usersWhere(q) });
+  }
+
+  /** AD-1: one slice of the filtered, sorted list, with the live counts of those rows only. */
+  async usersRange(q: UsersQuery, skip: number, take: number): Promise<AdminUserRow[]> {
+    const rows = await this.prisma.account.findMany({
+      where: this.usersWhere(q),
+      orderBy: [{ [SORT_FIELD[q.sort]]: q.dir }, { id: 'asc' }],
+      skip,
+      take,
+      // One indexed lookup per page row set, no N+1: the active ban, the running suspension, the unacknowledged warnings (AD-13).
+      include: { sanctions: { where: { OR: [{ type: 'ban', liftedAt: null }, { type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] }, select: { type: true, reason: true, endsAt: true } } },
+    });
+    const counts = await this.countsFor(rows.map((a) => a.id));
+    return rows.map((a) => ({
+      id: a.id,
+      displayName: a.displayName,
+      email: a.email,
+      role: a.role as UserRole,
+      slug: a.profileSlug,
+      avatarUrl: a.avatar,
+      createdAt: a.createdAt.toISOString(),
+      status: userStatus(a),
+      emailVerified: a.emailVerifiedAt !== null,
+      publisherVerified: a.verified,
+      worksPublished: counts.get(a.id)?.worksPublished ?? 0,
+      reportsOpen: counts.get(a.id)?.reportsOpen ?? 0,
+      sanctionTypes: [...new Set(a.sanctions.map((x) => x.type))] as AdminUserRow['sanctionTypes'],
+      banReason: a.bannedAt ? (a.sanctions.find((x) => x.type === 'ban')?.reason ?? null) : null,
+      bannedAt: a.bannedAt?.toISOString() ?? null,
+      suspendedUntil: a.sanctions.find((x) => x.type === 'suspension')?.endsAt?.toISOString() ?? null,
+    }));
+  }
+
+  /** AD-1: paginated, sortable, filterable user list for the admin console. */
+  async listUsers(q: UsersQuery): Promise<AdminUsersResponse> {
+    const { skip, take } = pageArgs(q);
+    const [items, total] = await Promise.all([this.usersRange(q, skip, take), this.countUsers(q)]);
+    return { items, total, page: q.page, size: q.size };
+  }
+
+  /**
+   * AD-1: published works and open received reports for the given accounts, two queries whatever the
+   * count. Must stay equal to `receivedReportsWhere` (reports/received-reports.ts), which the integration
+   * spec admin-users-counts checks on the same rows.
+   */
+  async countsFor(ids: string[]): Promise<Map<string, { worksPublished: number; reportsOpen: number }>> {
+    const out = new Map(ids.map((id) => [id, { worksPublished: 0, reportsOpen: 0 }]));
+    if (!ids.length) return out;
+    const open = Prisma.raw(OPEN_REPORT_STATUSES.map((x) => `'${x}'`).join(','));
+    const [works, reports] = await Promise.all([
+      this.prisma.workCreator.groupBy({ by: ['accountId'], where: { accountId: { in: ids }, retiredAt: null, work: { publishedAt: { not: null } } }, _count: { _all: true } }),
+      this.prisma.$queryRaw<{ id: string; n: number }[]>(Prisma.sql`
+        SELECT t.owner AS id, count(*)::int AS n FROM (
+          SELECT r."targetId" AS owner FROM "Report" r
+            WHERE r.status IN (${open}) AND r."targetType" = 'profile' AND r."targetId" = ANY(${ids}::uuid[])
+          UNION ALL SELECT c."authorId" FROM "Report" r JOIN "Comment" c ON c.id = r."targetId"
+            WHERE r.status IN (${open}) AND r."targetType" = 'comment' AND c."authorId" = ANY(${ids}::uuid[])
+          UNION ALL SELECT v."authorId" FROM "Report" r JOIN "Review" v ON v.id = r."targetId"
+            WHERE r.status IN (${open}) AND r."targetType" = 'review' AND v."authorId" = ANY(${ids}::uuid[])
+          UNION ALL SELECT m."senderId" FROM "Report" r JOIN "Message" m ON m.id = r."targetId"
+            WHERE r.status IN (${open}) AND r."targetType" = 'message' AND m."senderId" = ANY(${ids}::uuid[])
+          UNION ALL SELECT w."accountId" FROM "Report" r JOIN "WorkCreator" w ON w."workId" = r."targetId" AND w."retiredAt" IS NULL
+            WHERE r.status IN (${open}) AND r."targetType" = 'work' AND w."accountId" = ANY(${ids}::uuid[])
+          UNION ALL SELECT i."artistId" FROM "Report" r JOIN "Illustration" i ON i.id = r."targetId"
+            WHERE r.status IN (${open}) AND r."targetType" = 'illustration' AND i."artistId" = ANY(${ids}::uuid[])
+        ) t GROUP BY t.owner`),
+    ]);
+    for (const w of works) out.get(w.accountId)!.worksPublished = w._count._all;
+    for (const r of reports) out.get(r.id)!.reportsOpen = r.n;
+    return out;
   }
 
   /**

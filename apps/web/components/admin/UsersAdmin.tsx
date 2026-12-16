@@ -1,20 +1,22 @@
 'use client';
 
-// AD-1: "Utilisateurs" section of the admin console. Search + role filter + pagination; each row has a
-// labelled role switcher that always asks for confirmation before persisting. The API is the authority
-// (last-admin guard, admin-only); a failed change leaves the controlled switcher on the previous role.
+// AD-1: "Utilisateurs" section of the admin console, on the shared AdminTable (server-side search, sort,
+// filters, pagination, CSV export). A role change always goes through a confirmation dialog; the API is the
+// authority (last-admin guard, admin-only) and a failed change leaves the previous role.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminUser, type AdminUserStatus, type UserRole } from '@encre-et-plume/shared';
-import { changeUserRole, getAdminUsers, unbanUser } from '../../lib/api';
+import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminUserRow, type UserRole } from '@encre-et-plume/shared';
+import { changeUserRole, unbanUser } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { ROLE_LABELS } from '../../lib/role';
-import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
 import ConfirmDialog from '../projet/ConfirmDialog';
+import { MenuItem } from '../OverflowMenu';
+import { CheckIcon } from '../icons';
 import { useBan } from '../moderation/BanDialog';
 import SanctionHistoryDialog from './SanctionHistoryDialog';
+import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
 import { fmtDateTime } from '../../lib/sanctions';
 import Toast from '../Toast';
 
@@ -28,37 +30,83 @@ const roleOptions = () =>
     </option>
   ));
 
+const FILTERS: AdminFilter[] = [
+  { key: 'role', label: 'Rôle', kind: 'multi', options: USER_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })) },
+  { key: 'status', label: 'Statut', kind: 'multi', options: ADMIN_USER_STATUSES.map((st) => ({ value: st, label: ADMIN_USER_STATUS_LABEL[st] })) },
+  { key: 'emailVerified', label: 'E-mail vérifié', kind: 'yesno' },
+  { key: 'publisherVerified', label: 'Éditeur vérifié', kind: 'yesno' },
+  { key: 'created', label: 'Inscription', kind: 'daterange' },
+];
+
+const yesNo = (v: boolean) =>
+  v ? (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <CheckIcon size={14} />
+      Oui
+    </span>
+  ) : (
+    <span style={{ color: 'var(--muted2)' }}>Non</span>
+  );
+
+const COLUMNS: AdminColumn<AdminUserRow>[] = [
+  {
+    key: 'name',
+    label: 'Nom',
+    sortable: true,
+    render: (u) => (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        {u.avatarUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={u.avatarUrl} alt="" width={28} height={28} style={{ borderRadius: '50%', objectFit: 'cover' }} />
+        ) : (
+          <span aria-hidden="true" style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--paper)', border: '1px solid var(--line)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700 }}>
+            {u.displayName.slice(0, 1).toUpperCase()}
+          </span>
+        )}
+        {u.displayName}
+      </span>
+    ),
+  },
+  { key: 'email', label: 'E-mail', sortable: true, render: (u) => <span style={{ overflowWrap: 'anywhere', color: 'var(--muted)' }}>{u.email}</span> },
+  { key: 'role', label: 'Rôle', sortable: true, render: (u) => ROLE_LABELS[u.role] },
+  {
+    key: 'status',
+    label: 'Statut',
+    render: (u) => (
+      <>
+        <span style={{ fontWeight: u.status === 'active' ? 500 : 700, color: u.status === 'banned' || u.status === 'suspended' ? 'var(--red-text)' : undefined }}>
+          {u.status === 'suspended' && u.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(u.suspendedUntil)}` : ADMIN_USER_STATUS_LABEL[u.status]}
+        </span>
+        {u.banReason && <div style={{ color: 'var(--muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{u.banReason}</div>}
+      </>
+    ),
+  },
+  { key: 'emailVerified', label: 'E-mail vérifié', render: (u) => yesNo(u.emailVerified) },
+  { key: 'publisherVerified', label: 'Éditeur vérifié', render: (u) => (u.role === 'editor' ? yesNo(u.publisherVerified) : null) },
+  { key: 'createdAt', label: 'Inscription', sortable: true, render: (u) => new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) },
+  { key: 'worksPublished', label: 'Œuvres publiées', render: (u) => u.worksPublished },
+  { key: 'reportsOpen', label: 'Signalements reçus', render: (u) => (u.reportsOpen > 0 ? <b style={{ color: 'var(--red-text)' }}>{u.reportsOpen}</b> : 0) },
+];
+
+const MenuLink = ({ href, children, label, onClick }: { href: string; children: React.ReactNode; label: string; onClick: () => void }) => (
+  <Link href={href} role="menuitem" className="ep-menu-item" aria-label={label} onClick={onClick} style={{ display: 'block', padding: '8px 13px', fontSize: 13, textDecoration: 'none' }}>
+    {children}
+  </Link>
+);
+
 export default function UsersAdmin() {
-  const [search, setSearch] = useState('');
-  const [debounced, setDebounced] = useState('');
-  const [role, setRole] = useState<UserRole | ''>('');
-  const [status, setStatus] = useState<AdminUserStatus | ''>('');
-  const [unbanning, setUnbanning] = useState<AdminUser | null>(null);
-  const [history, setHistory] = useState<AdminUser | null>(null);
+  const [unbanning, setUnbanning] = useState<AdminUserRow | null>(null);
+  const [history, setHistory] = useState<AdminUserRow | null>(null);
   const me = useSession().account?.id;
-  const retryRef = useRef<() => void>(() => {});
-  const ban = useBan('profil', () => retryRef.current());
-  const [page, setPage] = useState(1);
-  const [pending, setPending] = useState<{ user: AdminUser; role: UserRole } | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = () => setRefreshKey((k) => k + 1);
+  const ban = useBan('profil', refresh);
+  const [changing, setChanging] = useState<AdminUserRow | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebounced(search.trim());
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [search]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
-
-  const { state, data, retry } = useFetchState(
-    () => getAdminUsers({ role: role || undefined, status: status || undefined, search: debounced || undefined, page }),
-    [role, status, debounced, page],
-  );
-
-  retryRef.current = retry;
 
   const say = (message: string) => {
     setToast(message);
@@ -66,18 +114,18 @@ export default function UsersAdmin() {
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   };
 
-  const confirm = async () => {
-    if (!pending) return;
+  const confirm = async (next: UserRole) => {
+    if (!changing) return;
     setSaving(true);
     try {
-      await changeUserRole(pending.user.id, pending.role);
-      say(`Rôle de ${pending.user.displayName} : ${ROLE_LABELS[pending.role]}.`);
-      retry();
+      await changeUserRole(changing.id, next);
+      say(`Rôle de ${changing.displayName} : ${ROLE_LABELS[next]}.`);
+      refresh();
     } catch (err) {
       say((err as { message?: string }).message ?? 'Le changement de rôle a échoué.');
     } finally {
       setSaving(false);
-      setPending(null);
+      setChanging(null);
     }
   };
 
@@ -87,7 +135,7 @@ export default function UsersAdmin() {
     try {
       await unbanUser(unbanning.id);
       say(`Le compte de ${unbanning.displayName} n'est plus banni.`);
-      retry();
+      refresh();
     } catch (err) {
       say((err as { message?: string }).message ?? 'Le débannissement a échoué.');
     } finally {
@@ -96,161 +144,45 @@ export default function UsersAdmin() {
     }
   };
 
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-
   return (
     <section aria-labelledby="admin-users-title">
       <h2 id="admin-users-title" className="ep-page-title" style={{ fontSize: 28, marginBottom: 14 }}>
         Utilisateurs
       </h2>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
-        <input
-          type="search"
-          className="ep-input"
-          aria-label="Rechercher un compte"
-          placeholder="Nom ou adresse e-mail"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ flex: '1 1 240px', minHeight: 44 }}
-        />
-        <OnBrandSelect
-          aria-label="Filtrer par rôle"
-          value={role}
-          onChange={(e) => {
-            setRole(e.target.value as UserRole | '');
-            setPage(1);
-          }}
-          style={{ flex: '0 1 200px', minHeight: 44 }}
-        >
-          <option value="">Tous les rôles</option>
-          {roleOptions()}
-        </OnBrandSelect>
-        <OnBrandSelect
-          aria-label="Filtrer par statut"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as AdminUserStatus | '');
-            setPage(1);
-          }}
-          style={{ flex: '0 1 200px', minHeight: 44 }}
-        >
-          <option value="">Tous les statuts</option>
-          {ADMIN_USER_STATUSES.map((st) => (
-            <option key={st} value={st}>
-              {ADMIN_USER_STATUS_LABEL[st]}
-            </option>
-          ))}
-        </OnBrandSelect>
-      </div>
+      <AdminTable<AdminUserRow>
+        path="/admin/users"
+        title="Comptes"
+        countLabel={(n) => (n === 1 ? '1 compte' : `${n} comptes`)}
+        columns={COLUMNS}
+        filters={FILTERS}
+        searchPlaceholder="Nom, e-mail ou adresse du profil"
+        rowHref={(u) => `/admin/utilisateurs/${u.id}`}
+        empty="Aucun compte ne correspond."
+        canExport
+        refreshKey={refreshKey}
+        rowActions={(u, close) => (
+          <>
+            <MenuLink href={`/admin/utilisateurs/${u.id}`} label={`Voir la fiche de ${u.displayName}`} onClick={close}>Voir la fiche</MenuLink>
+            <MenuLink href={`/${u.slug}`} label={`Voir le profil public de ${u.displayName}`} onClick={close}>Voir le profil public</MenuLink>
+            <MenuItem ariaLabel={`Changer le rôle de ${u.displayName}`} onClick={() => { close(); setChanging(u); }}>Changer le rôle</MenuItem>
+            <MenuItem ariaLabel={`Historique des sanctions de ${u.displayName}`} onClick={() => { close(); setHistory(u); }}>Historique des sanctions</MenuItem>
+            {u.status === 'banned' ? (
+              <MenuItem ariaLabel={`Débannir ${u.displayName}`} onClick={() => { close(); setUnbanning(u); }}>Débannir</MenuItem>
+            ) : u.id !== me ? (
+              <MenuItem accent ariaLabel={`Sanctionner ${u.displayName}`} onClick={() => { close(); ban.open([{ id: u.id, name: u.displayName, isAdmin: u.role === 'admin' }], u.id); }}>Sanctionner</MenuItem>
+            ) : null}
+            <MenuLink href={`/admin/journal/${u.id}`} label={`Journal d'activité de ${u.displayName}`} onClick={close}>Journal</MenuLink>
+            <MenuLink href={`/admin/messages/personne/${u.id}`} label={`Conversations de ${u.displayName}`} onClick={close}>Messages</MenuLink>
+            <MenuLink href={`/admin/finances/utilisateurs/${u.id}`} label={`Finances de ${u.displayName}`} onClick={close}>Finances</MenuLink>
+          </>
+        )}
+      />
 
-      {state === 'error' ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger les comptes.</p>
-          <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px' }}>
-            Réessayer
-          </button>
-        </div>
-      ) : state === 'loading' || !data ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des comptes" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} aria-hidden="true" style={{ height: 58, borderBottom: '1px solid var(--line)', background: 'var(--surface2)', opacity: 0.5 + i * 0.1 }} />
-          ))}
-        </div>
-      ) : data.items.length === 0 ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ margin: 0, color: 'var(--muted)', fontWeight: 500 }}>Aucun compte ne correspond.</p>
-        </div>
-      ) : (
-        <div className="ep-card" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid var(--ink)', textAlign: 'left' }}>
-                <th scope="col" style={cell}>Compte</th>
-                <th scope="col" style={cell}>Adresse e-mail</th>
-                <th scope="col" style={{ ...cell, width: 200 }}>Rôle</th>
-                <th scope="col" style={cell}>Statut</th>
-                <th scope="col" style={cell}>Inscription</th>
-                <th scope="col" style={cell}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((u) => (
-                <tr key={u.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                  <th scope="row" style={{ ...cell, fontWeight: 700 }}>{u.displayName}</th>
-                  <td style={{ ...cell, color: 'var(--muted)', overflowWrap: 'anywhere' }}>{u.email}</td>
-                  <td style={cell}>
-                    <OnBrandSelect
-                      aria-label={`Rôle de ${u.displayName}`}
-                      value={u.role}
-                      onChange={(e) => {
-                        const next = e.target.value as UserRole;
-                        if (next !== u.role) setPending({ user: u, role: next });
-                      }}
-                      style={{ minHeight: 44, minWidth: 170 }}
-                    >
-                      {roleOptions()}
-                    </OnBrandSelect>
-                  </td>
-                  <td style={cell}>
-                    <span style={{ fontWeight: u.status === 'active' ? 500 : 700, color: u.status === 'banned' || u.status === 'suspended' ? 'var(--red-text)' : undefined }}>
-                      {u.status === 'suspended' && u.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(u.suspendedUntil)}` : ADMIN_USER_STATUS_LABEL[u.status]}
-                    </span>
-                    {u.banReason && <div style={{ color: 'var(--muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{u.banReason}</div>}
-                  </td>
-                  <td style={cell}>{new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
-                  <td style={cell}>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="ep-btn-secondary" aria-label={`Historique des sanctions de ${u.displayName}`} onClick={() => setHistory(u)} style={{ minHeight: 44, padding: '0 16px' }}>
-                      Historique
-                    </button>
-                    <Link href={`/admin/journal/${u.id}`} className="ep-btn-secondary" aria-label={`Journal d'activité de ${u.displayName}`} style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
-                      Journal
-                    </Link>
-                    <Link href={`/admin/messages/personne/${u.id}`} className="ep-btn-secondary" aria-label={`Conversations de ${u.displayName}`} style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
-                      Messages
-                    </Link>
-                    <Link href={`/admin/finances/utilisateurs/${u.id}`} className="ep-btn-secondary" aria-label={`Finances de ${u.displayName}`} style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
-                      Finances
-                    </Link>
-                    {u.status === 'banned' ? (
-                      <button type="button" className="ep-btn-secondary" aria-label={`Débannir ${u.displayName}`} onClick={() => setUnbanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
-                        Débannir
-                      </button>
-                    ) : u.id !== me ? (
-                      <button type="button" className="ep-btn-danger-outline" aria-label={`Sanctionner ${u.displayName}`} onClick={() => ban.open([{ id: u.id, name: u.displayName, isAdmin: u.role === 'admin' }], u.id)} style={{ minHeight: 44, padding: '0 16px' }}>
-                        Sanctionner
-                      </button>
-                    ) : null}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {data && data.total > data.pageSize && (
-        <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
-          <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Précédent
-          </button>
-          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Page {data.page} sur {totalPages}
-          </span>
-          <button type="button" className="ep-btn-secondary" disabled={page >= totalPages} onClick={() => setPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Suivant
-          </button>
-        </nav>
-      )}
-
-      {pending && (
-        <RoleConfirmDialog user={pending.user} next={pending.role} saving={saving} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
-      )}
+      {changing && <RoleConfirmDialog key={changing.id} user={changing} saving={saving} onCancel={() => setChanging(null)} onConfirm={(r) => void confirm(r)} />}
 
       {ban.element}
-      {history && <SanctionHistoryDialog user={history} onClose={() => setHistory(null)} onChanged={retry} />}
+      {history && <SanctionHistoryDialog user={history} onClose={() => setHistory(null)} onChanged={refresh} />}
       {unbanning && (
         <ConfirmDialog
           title="Débannir ce compte ?"
@@ -270,13 +202,13 @@ export default function UsersAdmin() {
 // Privilege order for the confirm button intent (editor sits below the rédaction staff).
 const RANK: Record<UserRole, number> = { utilisateur: 0, editor: 1, maintainer: 2, admin: 3 };
 
-function RoleConfirmDialog({ user, next, saving, onCancel, onConfirm }: {
-  user: AdminUser;
-  next: UserRole;
+function RoleConfirmDialog({ user, saving, onCancel, onConfirm }: {
+  user: AdminUserRow;
   saving: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (role: UserRole) => void;
 }) {
+  const [next, setNext] = useState<UserRole>(user.role);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   // Focus starts on Cancel (Enter must never be a one-key role change).
@@ -307,14 +239,19 @@ function RoleConfirmDialog({ user, next, saving, onCancel, onConfirm }: {
         <h3 id="role-confirm-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', margin: '0 0 10px' }}>
           Changer le rôle
         </h3>
+        <OnBrandSelect aria-label={`Nouveau rôle de ${user.displayName}`} value={next} onChange={(e) => setNext(e.target.value as UserRole)} style={{ minHeight: 44, width: '100%', marginBottom: 12 }}>
+          {roleOptions()}
+        </OnBrandSelect>
         <p style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 16px' }}>
-          {user.displayName} passera de {ROLE_LABELS[user.role]} à {ROLE_LABELS[next]}. Le changement s&apos;applique dès sa prochaine requête.
+          {next === user.role
+            ? `${user.displayName} est actuellement : ${ROLE_LABELS[user.role]}.`
+            : `${user.displayName} passera de ${ROLE_LABELS[user.role]} à ${ROLE_LABELS[next]}. Le changement s'applique dès sa prochaine requête.`}
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
           <button ref={cancelRef} type="button" className="ep-btn-secondary" disabled={saving} onClick={onCancel} style={{ minHeight: 44, padding: '0 16px' }}>
             Annuler
           </button>
-          <button type="button" className={lowering ? 'ep-btn-danger' : 'ep-btn-primary'} disabled={saving} onClick={onConfirm} style={{ minHeight: 44, padding: '0 16px' }}>
+          <button type="button" className={lowering ? 'ep-btn-danger' : 'ep-btn-primary'} disabled={saving || next === user.role} onClick={() => onConfirm(next)} style={{ minHeight: 44, padding: '0 16px' }}>
             Confirmer
           </button>
         </div>
@@ -322,5 +259,3 @@ function RoleConfirmDialog({ user, next, saving, onCancel, onConfirm }: {
     </>
   );
 }
-
-const cell = { padding: '10px 14px' } as const;
