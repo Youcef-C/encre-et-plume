@@ -28,17 +28,16 @@ async function as(page: Page, role: 'admin' | 'maintainer' | 'editor') {
   await page.route(`${API}/contests/${ID}/reviewers`, (r) => r.fulfill({ json: { items: [], entryCount: 0, owner: { name: 'Maison Tsubaki', scored: 0 }, canManage: true } }));
 }
 
-test('the Concours tab counts the queue; « En attente » lists it', async ({ page }) => {
+test('the Concours tab counts the queue; the state filter lists it', async ({ page }) => {
   await as(page, 'maintainer');
   const queries: string[] = [];
-  await page.route(`${API}/admin/contests**`, (route) => {
+  await page.route(`${API}/admin/contests?**`, (route) => {
     queries.push(new URL(route.request().url()).search);
-    return route.fulfill({ json: { items: [CONTEST], nextCursor: null } });
+    return route.fulfill({ json: { items: [CONTEST], total: 1, page: 1, size: 25 } });
   });
-  await page.goto('/admin/concours');
+  await page.goto('/admin/concours?state=pending');
   await expect(page.getByRole('link', { name: 'Concours 1 à traiter' })).toBeVisible();
-  await page.getByRole('button', { name: 'En attente' }).click();
-  await expect.poll(() => queries.at(-1)).toBe('?status=pending');
+  await expect.poll(() => queries.at(-1)).toContain('state=pending');
   await expect(page.getByRole('link', { name: 'Prix Tsubaki du premier chapitre' })).toBeVisible();
 });
 

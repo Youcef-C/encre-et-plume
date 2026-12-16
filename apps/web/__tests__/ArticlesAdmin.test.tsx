@@ -8,6 +8,7 @@ import ArticleEditor from '../components/admin/ArticleEditor';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
 const api = vi.hoisted(() => ({
+  adminList: vi.fn(), adminExportUrl: vi.fn(() => '/export'),
   getMyContests: vi.fn(), getAdminArticles: vi.fn(), getAdminArticle: vi.fn(), getAdminContests: vi.fn(), previewArticle: vi.fn(), createArticle: vi.fn(),
   updateArticle: vi.fn(), publishArticle: vi.fn(), unpublishArticle: vi.fn(), rejectArticle: vi.fn(), deleteArticle: vi.fn(),
 }));
@@ -15,7 +16,8 @@ vi.mock('../lib/api', () => api);
 const role = vi.hoisted(() => ({ effectiveRole: 'maintainer' }));
 vi.mock('../lib/role', () => ({ useEffectiveRole: () => role }));
 vi.mock('../lib/session', () => ({ useSession: () => ({ account: { displayName: 'Staff' } }) }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), usePathname: () => '/admin/articles', useSearchParams: () => new URLSearchParams() }));
+vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock('../components/UploadControl', () => ({ default: () => null }));
 
 const art = (over: Partial<AdminArticle> = {}): AdminArticle => ({
@@ -26,7 +28,7 @@ const art = (over: Partial<AdminArticle> = {}): AdminArticle => ({
 beforeEach(() => {
   role.effectiveRole = 'maintainer';
   Object.values(api).forEach((m) => m.mockReset());
-  api.getAdminArticles.mockResolvedValue({ items: [art(), art({ id: 'ar2', title: 'Programmé', status: 'scheduled', scheduledAt: '2026-12-20T10:00:00.000Z' })], nextCursor: null });
+  api.adminList.mockResolvedValue({ items: [art(), art({ id: 'ar2', title: 'Programmé', status: 'scheduled', scheduledAt: '2026-12-20T10:00:00.000Z' })], total: 2, page: 1, size: 25 });
   api.getAdminContests.mockResolvedValue({ items: [], nextCursor: null });
   api.previewArticle.mockResolvedValue({ bodyHtml: '<p><strong>ok</strong></p>', readMinutes: 1 });
 });
@@ -39,8 +41,10 @@ describe('Articles admin (AD-8)', () => {
   it('lists articles with their state, and says « Aucun article » when empty', async () => {
     render(<ArticlesAdmin />);
     expect(await screen.findByText('Le concours est ouvert')).toBeInTheDocument();
-    expect(screen.getByText('Programmé', { selector: 'span *, span' })).toBeTruthy();
-    api.getAdminArticles.mockResolvedValue({ items: [], nextCursor: null });
+    expect(api.adminList).toHaveBeenCalledWith('/admin/articles', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
+    expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Auteur/ })).toBeInTheDocument();
+    api.adminList.mockResolvedValue({ items: [], total: 0, page: 1, size: 25 });
     render(<ArticlesAdmin />);
     expect(await screen.findByText('Aucun article')).toBeInTheDocument();
   });
@@ -86,9 +90,12 @@ describe('Articles admin (AD-8)', () => {
   });
 
   it('flags a refused draft in the list', async () => {
-    api.getAdminArticles.mockResolvedValue({ items: [art({ rejected: true, rejectionReason: 'Hors sujet' })], nextCursor: null });
+    api.adminList.mockResolvedValue({ items: [art({ rejected: true, rejectionReason: 'Hors sujet' })], total: 1, page: 1, size: 25 });
     render(<ArticlesAdmin mode="editor" />);
     expect(await screen.findByText('Refusé')).toBeInTheDocument();
+    // A publisher sorts and filters their own articles but never exports.
+    expect(screen.queryByRole('link', { name: 'Exporter' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: /Auteur/ })).toBeNull();
     expect(screen.getByRole('link', { name: /Le concours est ouvert/ })).toHaveAttribute('href', '/espace-editeur/actualites/ar1');
   });
 

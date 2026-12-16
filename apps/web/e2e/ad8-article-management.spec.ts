@@ -25,8 +25,8 @@ async function asStaff(page: Page, role: 'admin' | 'maintainer' = 'maintainer') 
 
 test('staff list the articles with their state', async ({ page }) => {
   await asStaff(page);
-  await page.route(`${API}/admin/articles**`, (route) =>
-    route.fulfill({ json: { items: [{ ...ARTICLE, status: 'scheduled', scheduledAt: '2027-01-05T09:00:00.000Z' }, { ...ARTICLE, id: 'a2', title: 'Retirée', status: 'unpublished' }], nextCursor: null } }),
+  await page.route(`${API}/admin/articles?**`, (route) =>
+    route.fulfill({ json: { items: [{ ...ARTICLE, status: 'scheduled', scheduledAt: '2027-01-05T09:00:00.000Z' }, { ...ARTICLE, id: 'a2', title: 'Retirée', status: 'unpublished' }], total: 2, page: 1, size: 25 } }),
   );
   await page.goto('/admin/articles');
   await expect(page.getByRole('link', { name: /L'atelier trames est ouvert/ })).toBeVisible();
@@ -40,7 +40,7 @@ test('staff write through the toolbar (bold, a video link), preview, publish, an
   let saved = '';
   // The mocked server echoes the body back as its sanitized HTML (the editor writes only allowlisted markup).
   await page.route(`${API}/admin/articles/preview`, (route) => route.fulfill({ json: { bodyHtml: JSON.parse(route.request().postData() ?? '{}').body ?? '', readMinutes: 1 } }));
-  await page.route(`${API}/admin/contests**`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route(`${API}/admin/contests?**`, (route) => route.fulfill({ json: { items: [], total: 0, page: 1, size: 100 } }));
   await page.route(`${API}/admin/articles/${ID}/publish`, (route) => {
     calls.push('publish');
     return route.fulfill({ json: { ...ARTICLE, body: saved, status: 'published', publishedAt: '2026-12-14T10:00:00.000Z' } });
@@ -100,7 +100,7 @@ test('staff write through the toolbar (bold, a video link), preview, publish, an
 
 test("an admin refuses an editor's pending article only with a reason", async ({ page }) => {
   await asStaff(page, 'admin');
-  await page.route(`${API}/admin/contests**`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route(`${API}/admin/contests?**`, (route) => route.fulfill({ json: { items: [], total: 0, page: 1, size: 100 } }));
   await page.route(`${API}/admin/articles/preview`, (route) => route.fulfill({ json: { bodyHtml: '', readMinutes: 1 } }));
   await page.route(`${API}/admin/articles/${ID}/reject`, (route) => route.fulfill({ json: { ...ARTICLE, rejectionReason: 'Hors sujet' } }));
   await page.route(`${API}/admin/articles/${ID}`, (route) => route.fulfill({ json: { ...ARTICLE, status: 'pending_review' } }));

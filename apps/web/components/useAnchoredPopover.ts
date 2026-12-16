@@ -15,7 +15,7 @@ export function useAnchoredPopover(
   open: boolean,
   /** Called on Escape (restoreFocus: true) and on an outside click (false — never steal focus). */
   dismiss: (restoreFocus: boolean) => void,
-  { width, placement = 'below', point }: { width: number; placement?: AnchorPlacement; point?: { x: number; y: number } | null },
+  { width, placement = 'below', point, align = 'end' }: { width: number; placement?: AnchorPlacement; point?: { x: number; y: number } | null; /** 'start' hangs the panel from the trigger's left edge instead of its right. */ align?: 'start' | 'end' },
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -54,7 +54,7 @@ export function useAnchoredPopover(
                 t.bottom + 6 + h > window.innerHeight - 8 && t.top - h - 6 >= 8
                   ? t.top - h - 6
                   : t.bottom + 6,
-              left: point ? t.left : t.right - width,
+              left: point || align === 'start' ? t.left : t.right - width,
             };
       setPos({
         top: clamp(raw.top, h, window.innerHeight),
@@ -84,7 +84,10 @@ export function useAnchoredPopover(
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) dismiss(false);
+      const t = e.target as Element;
+      // A listbox opened from inside the panel is portalled to <body>: not an outside click.
+      if (t.closest?.('[role="listbox"]')) return;
+      if (rootRef.current && !rootRef.current.contains(t)) dismiss(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') dismiss(true);

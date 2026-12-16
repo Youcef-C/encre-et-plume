@@ -4,7 +4,7 @@ import { csvCell, runAdminExport } from './csv-export';
 describe('csvCell', () => {
   it.each([
     ['a;b', '"a;b"'], ['say "hi"', '"say ""hi"""'], ['=SUM(A1)', "'=SUM(A1)"], ['@cmd', "'@cmd"],
-    [-5, '-5'], [new Date('2026-12-16T14:30:00Z'), '16/12/2026 15:30'], [null, ''], [undefined, ''], [true, 'Oui'], [false, 'Non'],
+    [-5, '-5'], [19.99, '19,99'], [-5.5, '-5,5'], [12, '12'], [0, '0'], [new Date('2026-12-16T14:30:00Z'), '16/12/2026 15:30'], [null, ''], [undefined, ''], [true, 'Oui'], [false, 'Non'],
   ])('%j', (v, out) => expect(csvCell(v as never)).toBe(out));
 });
 

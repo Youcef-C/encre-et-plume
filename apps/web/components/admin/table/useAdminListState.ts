@@ -9,7 +9,8 @@ import type { AdminListParams } from '../../../lib/api';
 
 const RESERVED = ['q', 'sort', 'dir', 'page', 'size', 'ids'];
 
-export function useAdminListState() {
+/** `ignoreKeys`: other query keys the page owns (never sent as filters). */
+export function useAdminListState(ignoreKeys: readonly string[] = []) {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
@@ -23,7 +24,7 @@ export function useAdminListState() {
     const dir = sp.get('dir');
     const filters: Record<string, string[]> = {};
     sp.forEach((v, k) => {
-      if (!RESERVED.includes(k) && v) filters[k] = v.split(',').filter(Boolean);
+      if (!RESERVED.includes(k) && !ignoreKeys.includes(k) && v) filters[k] = v.split(',').filter(Boolean);
     });
     return {
       q: debouncedQ || undefined,
@@ -57,18 +58,38 @@ export function useAdminListState() {
 
   // Debounce the search into both the fetch params and the URL.
   const first = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
     if (first.current) {
       first.current = false;
       return;
     }
-    const t = setTimeout(() => {
+    if (q === debouncedQ) return; // already applied (Enter, clear)
+    timer.current = setTimeout(() => {
       setDebouncedQ(q);
       setParam('q', q || null);
     }, 300);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
+
+  /** Apply a search now (Enter, clear, Escape): cancels the pending debounce. */
+  const commitQ = (value: string) => {
+    clearTimeout(timer.current);
+    setQ(value);
+    setDebouncedQ(value);
+    setParam('q', value || null);
+  };
+
+  // The URL stays the source of truth: back/forward and reload put its `q` back in the box.
+  const urlQ = sp.get('q') ?? '';
+  useEffect(() => {
+    if (urlQ === debouncedQ) return;
+    clearTimeout(timer.current);
+    setQ(urlQ);
+    setDebouncedQ(urlQ);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlQ]);
 
   const toggleSort = (key: string) =>
     write((n) => {
@@ -96,7 +117,17 @@ export function useAdminListState() {
     write((n) => [...n.keys()].forEach((k) => n.delete(k)));
   };
 
+  /** Clear these filter keys in ONE write (two setFilter calls would overwrite each other). */
+  const clearFilters = (keys?: string[]) =>
+    write((n) => {
+      const all = [...n.keys()].filter((k) => !RESERVED.includes(k) && !ignoreKeys.includes(k));
+      (keys ?? all).forEach((k) => n.delete(k));
+      n.delete('page');
+    });
+
   return {
+    commitQ,
+    clearFilters,
     params,
     q,
     setQ,

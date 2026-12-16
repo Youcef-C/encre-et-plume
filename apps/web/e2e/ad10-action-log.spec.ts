@@ -64,7 +64,7 @@ test("a maintainer finds a person and reads their log in the console's « Journa
     route.fulfill({
       json: {
         items: [row({ action: 'appeal_filed', targetType: 'sanction', targetId: 's1' }), row({ id: 'l3', action: 'login' })],
-        page: 1, pageSize: 20, total: 2, person: { id: 'u9', displayName: 'Hugo Meyer' },
+        page: 1, size: 25, total: 2, person: { id: 'u9', displayName: 'Hugo Meyer' },
       },
     }),
   );
@@ -74,7 +74,7 @@ test("a maintainer finds a person and reads their log in the console's « Journa
   await page.getByLabel('Rechercher une personne').fill('Hugo');
   await page.getByRole('link', { name: /Hugo Meyer/ }).click();
   await expect(page).toHaveURL(/\/admin\/journal\/u9$/);
-  const table = page.getByRole('table', { name: "Journal d'activité de Hugo Meyer" });
+  const table = page.getByRole('region', { name: "Journal d'activité de Hugo Meyer", exact: true });
   await expect(table.getByRole('cell', { name: 'Appel déposé' })).toBeVisible();
   await expect(table.getByRole('cell', { name: 'Connexion' })).toBeVisible();
 });

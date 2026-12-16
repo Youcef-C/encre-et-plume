@@ -389,7 +389,8 @@ export default function OnBrandSelect({
             )}
           </ul>
         </div>,
-          document.body,
+          // Inside a top-layer popover (an admin filter panel) the list must live in it to paint above it.
+          rootRef.current?.closest<HTMLElement>('[popover]') ?? document.body,
         )}
     </div>
   );

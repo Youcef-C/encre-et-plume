@@ -14,7 +14,8 @@ const CHUNK = 1000;
 /** One CSV field (`;` separated, Excel-FR friendly). Text starting with a formula character is neutralised. */
 export function csvCell(v: Cell): string {
   if (v === null || v === undefined) return '';
-  if (typeof v === 'number') return String(v);
+  // A number stays a number for Excel: French Excel wants the comma decimal (no formula guard).
+  if (typeof v === 'number') return String(v).replace('.', ',');
   if (typeof v === 'boolean') return v ? 'Oui' : 'Non';
   if (v instanceof Date) {
     // Intl may emit "16/12/26 15:30" or "16/12/2026, 15:30" depending on ICU: normalise to dd/mm/yyyy HH:mm.

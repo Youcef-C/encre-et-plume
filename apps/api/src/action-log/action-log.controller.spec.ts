@@ -1,6 +1,6 @@
 import { Reflector } from '@nestjs/core';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
-import { ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { ActionLogController } from './action-log.controller';
 import { ActionLogQueryDto } from './action-log.dto';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
@@ -12,8 +12,8 @@ const reflector = new Reflector();
 const roles = (m: keyof ActionLogController) => reflector.get<string[] | undefined>(ROLES_KEY, ActionLogController.prototype[m] as never);
 
 describe('ActionLogController', () => {
-  const svc = { page: jest.fn().mockResolvedValue({}), forStaff: jest.fn().mockResolvedValue({}), people: jest.fn().mockResolvedValue({ items: [] }) };
-  const ctl = new ActionLogController(svc as never);
+  const svc = { page: jest.fn().mockResolvedValue({}), staffList: jest.fn().mockResolvedValue({}), staffExport: jest.fn().mockResolvedValue({ total: 0, fetchChunk: jest.fn() }), recordOrFail: jest.fn(), people: jest.fn().mockResolvedValue({ items: [] }) };
+  const ctl = new ActionLogController(svc as never, { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } as never);
 
   it('is behind the session + role guards; staff endpoints are admin + maintainer, the self one any session', () => {
     expect(reflector.get(GUARDS_METADATA, ActionLogController)).toEqual([SessionGuard, RolesGuard]);
@@ -28,8 +28,19 @@ describe('ActionLogController', () => {
   });
 
   it('GET /admin/users/:id/action-log reads the given person, as the session viewer (whose role decides the ip)', async () => {
-    await ctl.person({ accountId: 'staff-1' } as AuthRequest, '11111111-1111-4111-8111-111111111111', { from: '2026-12-01T00:00:00.000Z' });
-    expect(svc.forStaff).toHaveBeenCalledWith('staff-1', '11111111-1111-4111-8111-111111111111', { page: undefined, limit: undefined, action: undefined, from: '2026-12-01T00:00:00.000Z', to: undefined });
+    await ctl.person({ accountId: 'staff-1' } as AuthRequest, '11111111-1111-4111-8111-111111111111', { createdFrom: '2026-12-01', action: 'login,logout' });
+    expect(svc.staffList).toHaveBeenCalledWith('staff-1', '11111111-1111-4111-8111-111111111111', expect.objectContaining({ sort: 'createdAt', dir: 'desc', page: 1, size: 25, filters: { createdFrom: ['2026-12-01'], action: ['login', 'logout'] } }));
+    expect(() => ctl.person({ accountId: 's' } as AuthRequest, 'x', { sort: 'ip' })).toThrow(BadRequestException);
+    expect(() => ctl.person({ accountId: 's' } as AuthRequest, 'x', { bogus: '1' })).toThrow(BadRequestException);
+  });
+
+  it('the export is the same list: admin + maintainer, header from the screen, logged as admin_export', async () => {
+    expect(roles('export')).toEqual(['admin', 'maintainer']);
+    const out: string[] = [];
+    const res = { setHeader: jest.fn(), write: jest.fn((x: string) => out.push(x)), end: jest.fn() };
+    await ctl.export({ accountId: 'staff-1', headers: {} } as never, res as never, 'u1', { action: 'login' });
+    expect(out[0]).toBe('﻿Date;Action;Cible;Identifiant de la cible;Adresse IP;Navigateur\r\n');
+    expect(svc.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ actorId: 'staff-1', action: 'admin_export', metadata: { list: 'action_log', filters: { action: ['login'], personId: 'u1' }, rows: 0 } }));
   });
 
   it('validates the query: bounded page and limit, a known action, ISO dates', async () => {

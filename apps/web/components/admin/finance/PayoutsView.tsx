@@ -5,22 +5,18 @@
 // versements » for its creator or the « Versements gelés » badge. A freeze stops withdrawals and the monthly run; the
 // earnings keep accruing (the creator's « Versements » page says it and sends them to the support).
 import { useState } from 'react';
-import type { FinanceTransaction, FinanceTxStatus } from '@encre-et-plume/shared';
-import { freezePayouts, getFinanceTransactions, getPayoutFreezes, getPayoutProjection, unfreezePayouts } from '../../../lib/api';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { FINANCE_TX_STATUS_LABEL, type FinanceTransaction, type FinanceTxStatus, type PayoutFreezeDto } from '@encre-et-plume/shared';
+import { freezePayouts, getPayoutProjection, unfreezePayouts } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
 import { useSession } from '../../../lib/session';
-import OnBrandSelect from '../../form/OnBrandSelect';
+import { MenuItem } from '../../OverflowMenu';
+import AdminTable, { type AdminColumn, type AdminFilter } from '../table/AdminTable';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
-import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, TxStatus, euros, financeChanged, fmtDay } from './shared';
-import { Section, TransactionDrawer, useToast } from './TransactionsView';
-
-const PAYOUT_FILTERS: { value: FinanceTxStatus | ''; label: string }[] = [
-  { value: '', label: 'Tous les versements' },
-  { value: 'pending', label: 'À venir' },
-  { value: 'succeeded', label: 'Versés' },
-  { value: 'failed', label: 'Échec' },
-];
+import { FinanceActionDialog, PersonLink, Pill, TxStatus, euros, financeChanged, fmtDay } from './shared';
+import { TransactionDrawer, useToast } from './TransactionsView';
 
 export interface Creator {
   id: string;
@@ -51,23 +47,53 @@ export function FreezeDialog({ creator, unfreeze, onClose, onDone }: { creator: 
   );
 }
 
+const PAYOUT_STATUSES: FinanceTxStatus[] = ['pending', 'held', 'succeeded', 'failed'];
+const PAYOUT_FILTERS: AdminFilter[] = [
+  { key: 'status', label: 'Statut', kind: 'multi', options: PAYOUT_STATUSES.map((v) => ({ value: v, label: FINANCE_TX_STATUS_LABEL[v] })) },
+  { key: 'at', label: 'Période', kind: 'daterange' },
+];
+const FREEZE_COLUMNS: AdminColumn<PayoutFreezeDto>[] = [
+  { key: 'frozenAt', label: 'Gelé le', sortable: true, render: (f) => fmtDay(f.frozenAt) },
+  { key: 'creator', label: 'Personne', sortable: true, render: (f) => <PersonLink id={f.creator.id} name={f.creator.displayName} deleted={f.creator.deleted} style={{ fontWeight: 700 }} /> },
+  { key: 'reason', label: 'Motif', maxWidth: 420, render: (f) => f.reason },
+  { key: 'frozenBy', label: 'Par', render: (f) => f.frozenBy ?? 'Compte supprimé' },
+];
+
+/** « Versements » (every payout, newest first) and « Versements gelés »: one table at a time, chosen by `?vue=geles`. */
 export default function PayoutsView() {
-  const [status, setStatus] = useState<FinanceTxStatus | ''>('');
-  const [page, setPage] = useState(1);
-  const [freezePage, setFreezePage] = useState(1);
+  const frozenView = useSearchParams().get('vue') === 'geles';
   const [acting, setActing] = useState<{ creator: Creator; unfreeze: boolean } | null>(null);
   const [open, setOpen] = useState<FinanceTransaction | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const { toast, say } = useToast();
   const me = useSession().account?.id;
   const projection = useFetchState(getPayoutProjection, []);
-  const freezes = useFetchState(() => getPayoutFreezes(freezePage), [freezePage]);
-  const payouts = useFetchState(() => getFinanceTransactions({ type: 'payout', status: status || undefined, page }), [status, page]);
   const reload = () => {
-    freezes.retry();
-    payouts.retry();
+    setRefresh((n) => n + 1);
     projection.retry();
   };
   const p = projection.data;
+
+  const columns: AdminColumn<FinanceTransaction>[] = [
+    { key: 'date', label: 'Demandé le', sortable: true, render: (t) => fmtDay(t.at) },
+    {
+      key: 'person',
+      label: 'Personne',
+      render: (t) => (
+        <>
+          <PersonLink id={t.to!.id} name={t.to!.name} deleted={t.to!.deleted} />
+          {t.to?.payoutsFrozen && (
+            <>
+              {' '}
+              <Pill>Versements gelés</Pill>
+            </>
+          )}
+        </>
+      ),
+    },
+    { key: 'amount', label: 'Net versé', sortable: true, render: (t) => euros(t.amountCents) },
+    { key: 'status', label: 'Statut', sortable: true, render: (t) => <TxStatus status={t.status} /> },
+  ];
 
   return (
     <div>
@@ -93,110 +119,73 @@ export default function PayoutsView() {
           </p>
         </section>
       )}
-      <Section title="Versements gelés">
-        {freezes.state === 'error' ? (
-          <ListState state="error" label="les versements gelés" empty="" retry={freezes.retry} />
-        ) : !freezes.data ? (
-          <ListState state="loading" label="les versements gelés" empty="" retry={freezes.retry} />
-        ) : freezes.data.items.length === 0 ? (
-          <ListState state="empty" label="les versements gelés" empty="Aucun versement gelé." retry={freezes.retry} />
-        ) : (
-          <ul className="ep-card" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {freezes.data.items.map((f) => (
-              <li key={f.creator.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
-                <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                  <PersonLink id={f.creator.id} name={f.creator.displayName} deleted={f.creator.deleted} style={{ fontWeight: 700 }} />{' '}
-                  <Pill>Versements gelés</Pill>
-                  <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-                    <Parts items={[f.reason, `le ${fmtDay(f.frozenAt)}`, f.frozenBy ? `par ${f.frozenBy}` : null]} />
-                  </div>
-                </div>
-                <button type="button" className="ep-btn-success" aria-label={`Réactiver les versements de ${f.creator.displayName}`} onClick={() => setActing({ creator: { id: f.creator.id, name: f.creator.displayName }, unfreeze: true })} style={{ minHeight: 44, padding: '0 14px' }}>
-                  Réactiver
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {freezes.data && <Pager page={freezes.data.page} pageSize={freezes.data.pageSize} total={freezes.data.total} onPage={setFreezePage} />}
-      </Section>
 
-      <Section title="Versements">
-        <OnBrandSelect
-          aria-label="Filtrer les versements"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as FinanceTxStatus | '');
-            setPage(1);
+      <nav aria-label="Vues des versements" className="ep-rev-tabs" style={{ margin: '14px 0' }}>
+        <Link href="/admin/finances/versements" aria-current={frozenView ? undefined : 'page'} className="ep-rev-tab">
+          Versements
+        </Link>
+        <Link href="/admin/finances/versements?vue=geles" aria-current={frozenView ? 'page' : undefined} className="ep-rev-tab">
+          Versements gelés
+        </Link>
+      </nav>
+
+      {frozenView ? (
+        <AdminTable<PayoutFreezeDto>
+          key="frozen"
+          path="/admin/finance/payout-freezes"
+          title="Versements gelés"
+          countLabel={(n) => (n === 1 ? '1 personne' : `${n} personnes`)}
+          columns={FREEZE_COLUMNS}
+          searchPlaceholder="Rechercher une personne ou un motif"
+          ignoreKeys={['vue']}
+          refreshKey={refresh}
+          rowActions={(f, close) =>
+            f.id === me ? (
+              <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Votre argent : une autre personne de l&apos;administration décide.</p>
+            ) : (
+              <MenuItem ariaLabel={`Réactiver les versements de ${f.creator.displayName}`} onClick={() => { close(); setActing({ creator: { id: f.creator.id, name: f.creator.displayName }, unfreeze: true }); }}>
+                Réactiver les versements
+              </MenuItem>
+            )
+          }
+          empty="Aucun versement gelé."
+          canExport
+        />
+      ) : (
+        <AdminTable<FinanceTransaction>
+          key="payouts"
+          path="/admin/finance/transactions"
+          title="Versements aux artistes"
+          countLabel={(n) => (n === 1 ? '1 versement' : `${n} versements`)}
+          columns={columns}
+          filters={PAYOUT_FILTERS}
+          searchPlaceholder="Rechercher une personne"
+          fixed={{ type: 'payout' }}
+          ignoreKeys={['vue']}
+          refreshKey={refresh}
+          rowActions={(t, close) => {
+            const creator = { id: t.to!.id, name: t.to!.name, deleted: t.to!.deleted };
+            return (
+              <>
+                <MenuItem ariaLabel={`Détails du versement à ${creator.name} du ${fmtDay(t.at)}`} onClick={() => { close(); setOpen(t); }}>
+                  Détails
+                </MenuItem>
+                {creator.id !== me && !creator.deleted && (
+                  <MenuItem
+                    accent={!t.to?.payoutsFrozen}
+                    ariaLabel={`${t.to?.payoutsFrozen ? 'Réactiver' : 'Geler'} les versements de ${creator.name}`}
+                    onClick={() => { close(); setActing({ creator, unfreeze: !!t.to?.payoutsFrozen }); }}
+                  >
+                    {t.to?.payoutsFrozen ? 'Réactiver les versements' : 'Geler les versements'}
+                  </MenuItem>
+                )}
+              </>
+            );
           }}
-          style={{ minHeight: 44, maxWidth: 240, margin: '4px 0 14px' }}
-        >
-          {PAYOUT_FILTERS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label}
-            </option>
-          ))}
-        </OnBrandSelect>
-        {payouts.state === 'error' ? (
-          <ListState state="error" label="les versements" empty="" retry={payouts.retry} />
-        ) : !payouts.data ? (
-          <ListState state="loading" label="les versements" empty="" retry={payouts.retry} />
-        ) : payouts.data.items.length === 0 ? (
-          <ListState state="empty" label="les versements" empty="Aucun versement." retry={payouts.retry} />
-        ) : (
-          <div className="ep-card" style={{ overflow: 'hidden' }}>
-            <table className="ep-rev-table" role="table" aria-label="Versements aux artistes">
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th role="columnheader" scope="col">Demandé le</th>
-                  <th role="columnheader" scope="col">Personne</th>
-                  <th role="columnheader" scope="col">Net versé</th>
-                  <th role="columnheader" scope="col">Statut</th>
-                  <th role="columnheader" scope="col">
-                    <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody role="rowgroup">
-                {payouts.data.items.map((t) => {
-                  const creator = { id: t.to!.id, name: t.to!.name, deleted: t.to!.deleted };
-                  return (
-                    <tr key={t.id} role="row">
-                      <td role="cell" data-label="Demandé le" style={{ whiteSpace: 'nowrap' }}>
-                        {fmtDay(t.at)}
-                      </td>
-                      <td role="cell" data-label="Personne" className="ep-rev-td-name">
-                        <PersonLink id={creator.id} name={creator.name} deleted={creator.deleted} />
-                      </td>
-                      <td role="cell" data-label="Net versé" className="ep-rev-td-mine" style={{ whiteSpace: 'nowrap' }}>
-                        {euros(t.amountCents)}
-                      </td>
-                      <td role="cell" data-label="Statut">
-                        <TxStatus status={t.status} />
-                      </td>
-                      <td role="cell" data-label="">
-                        <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
-                          <button type="button" className="ep-btn-secondary" aria-label={`Détails du versement à ${creator.name} du ${fmtDay(t.at)}`} onClick={() => setOpen(t)} style={{ minHeight: 44, padding: '0 14px' }}>
-                            Détails
-                          </button>
-                          {t.to?.payoutsFrozen ? (
-                            <Pill>Versements gelés</Pill>
-                          ) : creator.id === me ? null : (
-                            <button type="button" className="ep-btn-danger-outline" aria-label={`Geler les versements de ${creator.name}`} onClick={() => setActing({ creator, unfreeze: false })} style={{ minHeight: 44, padding: '0 14px' }}>
-                              Geler les versements
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {payouts.data && <Pager page={payouts.data.page} pageSize={payouts.data.pageSize} total={payouts.data.total} onPage={setPage} />}
-      </Section>
+          empty="Aucun versement."
+          canExport
+        />
+      )}
 
       {open && <TransactionDrawer row={open} onClose={() => setOpen(null)} onChanged={reload} say={say} />}
       {acting && (

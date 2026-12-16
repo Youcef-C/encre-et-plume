@@ -11,11 +11,13 @@ import {
   OVERSIGHT_MOTIVES,
   OVERSIGHT_MOTIVE_LABEL,
   OVERSIGHT_TYPE_LABEL,
+  CONVERSATION_TYPES,
   type OversightConversationItem,
+  type OversightConversationsResponse,
   type OversightMotive,
   type OversightPurpose,
 } from '@encre-et-plume/shared';
-import { getOversightConversations, getOversightThread } from '../../lib/api';
+import { getOversightSalon, getOversightThread } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { fmtDateTime } from '../../lib/sanctions';
 import Parts from '../Parts';
@@ -23,6 +25,7 @@ import OnBrandSelect from '../form/OnBrandSelect';
 import MessageQuote from '../messaging/MessageQuote';
 import ShareCardLink from '../messaging/ShareCardLink';
 import { PersonSearch } from './ActionLogAdmin';
+import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
 
 const heading = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', margin: '22px 0 8px' } as const;
 const muted = { color: 'var(--muted)', margin: 0 } as const;
@@ -102,7 +105,7 @@ function ConversationRow({ c, query = '' }: { c: OversightConversationItem; quer
 
 /** /admin/messages: the public salon, then a search by person. */
 export function MessageOversight() {
-  const { state, data, retry } = useFetchState(() => getOversightConversations({ type: 'salon' }), []);
+  const { state, data, retry } = useFetchState(() => getOversightSalon(), []);
   return (
     <section aria-labelledby="oversight-title">
       <h2 id="oversight-title" className="ep-page-title" style={{ fontSize: 28, marginBottom: 8 }}>
@@ -145,53 +148,50 @@ export function PersonConversations({ id, motive, reportId }: { id: string; moti
   );
 }
 
+const CONVERSATION_FILTERS: AdminFilter[] = [{ key: 'type', label: 'Type', kind: 'multi', options: CONVERSATION_TYPES.map((v) => ({ value: v, label: OVERSIGHT_TYPE_LABEL[v] })) },
+  { key: 'created', label: 'Création', kind: 'daterange' },
+];
+
+// Every read of the list states its purpose: `fixed` sends the person and the motive, `ignoreKeys` keeps the URL's
+// `motif` / `signalement` (the links' own names for them) out of the table's filters.
 function PersonConversationList({ id, purpose }: { id: string; purpose: OversightPurpose }) {
-  const [page, setPage] = useState(1);
-  const { state, data, error, retry } = useFetchState(() => getOversightConversations({ participantId: id, page, ...purpose }), [id, page]);
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  const [person, setPerson] = useState<OversightConversationsResponse['person']>(null);
+  const query = purposeQs(purpose);
+  const columns: AdminColumn<OversightConversationItem>[] = [
+    { key: 'title', label: 'Conversation', render: (c) => <Parts items={[titleOf(c), c.project ? `Projet : ${c.project.title}` : null]} /> },
+    { key: 'type', label: 'Type', sortable: true, render: (c) => OVERSIGHT_TYPE_LABEL[c.type] },
+    { key: 'messageCount', label: 'Messages', render: (c) => c.messageCount },
+    { key: 'participantCount', label: 'Membres', render: (c) => c.participantCount },
+    { key: 'createdAt', label: 'Créée le', sortable: true, render: (c) => fmtDateTime(c.createdAt) },
+    { key: 'lastMessageAt', label: 'Dernière activité', sortable: true, render: (c) => <time dateTime={c.lastMessageAt}>{fmtDateTime(c.lastMessageAt)}</time> },
+  ];
   return (
     <section aria-labelledby="oversight-title">
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <h2 id="oversight-title" className="ep-page-title" style={{ fontSize: 28, margin: 0 }}>
-          {data?.person ? `Conversations de ${data.person.displayName}` : 'Conversations'}
+          {person ? `Conversations de ${person.displayName}` : 'Conversations'}
         </h2>
         <Link href="/admin/messages" style={backLink}>
           Changer de personne
         </Link>
       </div>
       <p style={{ ...muted, fontSize: 13, marginBottom: 12 }}>{`Motif : ${OVERSIGHT_MOTIVE_LABEL[purpose.motive]}`}</p>
-      {state === 'error' && notFound(error) ? (
-        <div className="ep-card" role="alert" style={{ padding: 17 }}>
-          <p style={{ fontWeight: 700, margin: 0 }}>Ce compte n&apos;existe pas ou a été supprimé.</p>
-        </div>
-      ) : state === 'error' ? (
-        <Failed text="Impossible de charger les conversations." retry={retry} />
-      ) : !data ? (
-        <Skeleton label="Chargement des conversations" />
-      ) : data.items.length === 0 ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ ...muted, fontWeight: 500 }}>Aucune conversation.</p>
-        </div>
-      ) : (
-        <ul className="ep-card" aria-label="Conversations" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-          {data.items.map((c) => (
-            <ConversationRow key={c.id} c={c} query={purposeQs(purpose)} />
-          ))}
-        </ul>
-      )}
-      {data && data.total > data.pageSize && (
-        <nav aria-label="Pages des conversations" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginTop: 14 }}>
-          <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Précédent
-          </button>
-          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Page {data.page} sur {totalPages}
-          </span>
-          <button type="button" className="ep-btn-secondary" disabled={page >= totalPages} onClick={() => setPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Suivant
-          </button>
-        </nav>
-      )}
+      <AdminTable<OversightConversationItem>
+        key={id}
+        path="/admin/conversations"
+        title="Conversations"
+        countLabel={(n) => (n === 1 ? '1 conversation' : `${n} conversations`)}
+        columns={columns}
+        filters={CONVERSATION_FILTERS}
+        searchPlaceholder="Rechercher une conversation"
+        empty="Aucune conversation."
+        canExport
+        rowHref={(c) => `/admin/messages/${c.id}${query}`}
+        fixed={{ participantId: id, motive: purpose.motive, ...(purpose.reportId ? { reportId: purpose.reportId } : {}) }}
+        ignoreKeys={['motif', 'signalement']}
+        onLoaded={(r) => setPerson((r as OversightConversationsResponse).person)}
+        notFound="Ce compte n'existe pas ou a été supprimé."
+      />
     </section>
   );
 }

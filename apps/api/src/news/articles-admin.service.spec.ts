@@ -1,5 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ArticlesAdminService, publishDueArticles, type ArticleActor } from './articles-admin.service';
+import { parseAdminListQuery } from '../admin-list/admin-list';
+import { ArticlesAdminController } from './articles-admin.controller';
+import { ARTICLES_LIST_SPEC, ArticlesAdminService, publishDueArticles, type ArticleActor } from './articles-admin.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const staff: ArticleActor = { id: 's1', role: 'maintainer' };
@@ -7,6 +9,7 @@ const admin: ArticleActor = { id: 'a1', role: 'admin' };
 const editor: ArticleActor = { id: 'e1', role: 'editor' };
 const editorAuthor = { id: 'e1', displayName: 'Maison Kodama', role: 'editor' };
 const byEditor = { authorId: 'e1', author: editorAuthor, authorKind: 'editor' };
+const q = (raw: Record<string, unknown> = {}) => parseAdminListQuery(raw, ARTICLES_LIST_SPEC);
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 
 const art = (over: Record<string, unknown> = {}) => ({
@@ -20,7 +23,7 @@ function build(current: unknown = art()) {
     account: { findUnique: jest.fn() },
     contest: { findFirst: jest.fn().mockResolvedValue({ id: 'c1' }) },
     article: {
-      findFirst: jest.fn().mockResolvedValue(current), findUniqueOrThrow: jest.fn().mockResolvedValue(current), findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(current), findUniqueOrThrow: jest.fn().mockResolvedValue(current), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0),
       create: jest.fn().mockResolvedValue(art({ id: 'new1' })), updateMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     articleEvent: { create: jest.fn().mockResolvedValue({ id: 'ev9' }), findMany: jest.fn().mockResolvedValue([]) },
@@ -67,21 +70,25 @@ describe('ArticlesAdminService', () => {
     const { svc, prisma } = build(null);
     await expect(svc.get(editor, 'ar1')).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.article.findFirst.mock.calls[0][0].where).toEqual({ id: 'ar1', authorId: 'e1' });
-    await svc.list(editor, {});
+    await svc.list(editor, q());
     expect(prisma.article.findMany.mock.calls[0][0].where).toEqual({ authorId: 'e1' });
   });
 
   it('PE-6: « mine » narrows a staff list to the caller\'s own articles (the contest modal links one of them)', async () => {
     const { svc, prisma } = build();
-    await svc.list(staff, { mine: 'true' });
+    await svc.list(staff, q({ mine: 'true' }));
     expect(prisma.article.findMany.mock.calls[0][0].where).toEqual({ authorId: 's1' });
   });
 
   it('list filters by derived state (scheduled = draft with a date), paginated', async () => {
     const { svc, prisma } = build();
-    await svc.list(staff, { status: 'scheduled' });
-    expect(prisma.article.findMany.mock.calls[0][0]).toMatchObject({ where: { status: 'draft', scheduledAt: { not: null } }, take: 21 });
-    await expect(svc.list(staff, { status: 'nope' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.list(staff, q({ status: 'scheduled,published', category: 'concours', sort: 'author', dir: 'asc', page: '3', size: '25' }));
+    expect(prisma.article.findMany.mock.calls[0][0]).toMatchObject({
+      where: { AND: [{ OR: [{ status: 'draft', scheduledAt: { not: null } }, { status: 'published' }] }, { category: { in: ['concours'] } }] },
+      orderBy: [{ author: { displayName: 'asc' } }, { id: 'desc' }], skip: 50, take: 25,
+    });
+    await expect(svc.list(staff, q({ status: 'nope' }))).rejects.toBeInstanceOf(BadRequestException);
+    expect(() => q({ sort: 'body' })).toThrow(BadRequestException);
   });
 
   it('staff publish a draft now; approving an editor article is admin-only; a second publish is a 409', async () => {
@@ -260,16 +267,10 @@ describe('media and cursor guards (AD-8)', () => {
     await expect(svc.create(staff, { ...dto, coverImage: 'https://cdn.example.fr/article/x.webp' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('an unknown list cursor is a 400, not a 500', async () => {
-    const { svc, prisma } = build();
-    prisma.article.findFirst.mockResolvedValue(null);
-    await expect(svc.list(staff, { cursor: '0191a000-0000-7000-8000-000000000009' })).rejects.toBeInstanceOf(BadRequestException);
-  });
-
   it('flags a rejected draft in the list', async () => {
     const { svc, prisma } = build();
     prisma.article.findMany.mockResolvedValue([art({ rejectionReason: 'Non' })]);
-    expect((await svc.list(staff, {})).items[0].rejected).toBe(true);
+    expect((await svc.list(staff, q())).items[0].rejected).toBe(true);
   });
 });
 
@@ -284,5 +285,28 @@ describe('publishDueArticles', () => {
     expect(prisma.articleEvent.create.mock.calls[0][0].data).toMatchObject({ actorId: null, action: 'publish' });
     prisma.article.updateMany.mockResolvedValue({ count: 0 }); // already taken by another worker
     expect(await publishDueArticles(prisma as unknown as PrismaService)).toBe(0);
+  });
+});
+
+describe('ArticlesAdminController export (AD-1)', () => {
+  const mk = (role: 'editor' | 'admin') => {
+    const svc = { actor: jest.fn().mockResolvedValue({ id: 'x', role }), count: jest.fn().mockResolvedValue(0), exportRows: jest.fn() };
+    const actionLog = { recordOrFail: jest.fn() };
+    const out: string[] = [];
+    const res = { setHeader: jest.fn(), write: jest.fn((x: string) => out.push(x)), end: jest.fn() };
+    const c = new ArticlesAdminController(svc as never, { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } as never, actionLog as never);
+    return { c, svc, actionLog, out, res };
+  };
+  it('refuses a publisher before anything is read or logged', async () => {
+    const { c, svc, actionLog, res } = mk('editor');
+    await expect(c.export({ accountId: 'x', headers: {} } as never, res as never, {})).rejects.toBeInstanceOf(ForbiddenException);
+    expect(svc.count).not.toHaveBeenCalled();
+    expect(actionLog.recordOrFail).not.toHaveBeenCalled();
+  });
+  it('lets staff export, logged, with the header', async () => {
+    const { c, actionLog, out, res } = mk('admin');
+    await c.export({ accountId: 'x', headers: {} } as never, res as never, { status: 'draft' });
+    expect(out[0]).toBe('﻿Titre;Statut;Catégorie;Auteur;Concours;Créé le;Publié le;Programmé le\r\n');
+    expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ metadata: { list: 'articles', filters: { status: ['draft'] }, rows: 0 } }));
   });
 });

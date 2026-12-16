@@ -126,10 +126,6 @@ export interface AdminContestDto extends OrganizerContestDto {
   /** The editor's name, null for a platform contest. */
   owner: string | null;
 }
-export interface AdminContestsResponse {
-  items: AdminContestDto[];
-  nextCursor: string | null;
-}
 
 export interface ContestReviewerDto {
   accountId: string;

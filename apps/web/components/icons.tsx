@@ -220,6 +220,15 @@ export function XIcon(p: IconProps) {
   );
 }
 
+// AD-1 — « Filtres » button of the admin table toolbar: a funnel.
+export function FilterIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4 5h16l-6.5 8v5.5l-3 1.5V13z" />
+    </Svg>
+  );
+}
+
 // DR-2 — catalog "Découvrir" icons (replace the prototype's ⌕ ✓ 📖 ↑ ○ glyphs).
 
 export function SearchIcon(p: IconProps) {

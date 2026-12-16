@@ -5,7 +5,9 @@ import {
   ARTICLE_REJECTION_MAX,
   type AdminArticle,
   type AdminArticleItem,
-  type AdminArticlesResponse,
+  type AdminListResponse,
+  ARTICLE_ADMIN_STATUSES,
+  NEWS_CATEGORIES,
   type ArticleAdminStatus,
   type ArticlePreview,
   type ArticleWriteRequest,
@@ -15,8 +17,17 @@ import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { onMediaCdn, richTextExcerpt, richTextLength, richTextReadMinutes, sanitizeRichText } from '../richtext/richtext';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 
-const PAGE = 20;
+export const ARTICLES_LIST_SPEC = {
+  sorts: ['title', 'category', 'status', 'author', 'publishedAt', 'updatedAt', 'createdAt'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['status', 'category', 'mine', 'createdFrom', 'createdTo', 'publishedFrom', 'publishedTo'],
+} as const satisfies AdminListSpec<string, string>;
+const ARTICLE_STATUS_FR: Record<ArticleAdminStatus, string> = { draft: 'Brouillon', scheduled: 'Programmé', pending_review: "En attente d'approbation", published: 'Publié', unpublished: 'Dépublié' };
+const NEWS_CATEGORY_FR: Record<NewsCategory, string> = { concours: 'Concours', a_chaud: 'À chaud', evenement: 'Événement' };
+export type ArticlesListQuery = AdminListQuery<(typeof ARTICLES_LIST_SPEC.sorts)[number], (typeof ARTICLES_LIST_SPEC.filters)[number]>;
 const STAFF = ['admin', 'maintainer'];
 
 export interface ArticleActor { id: string; role: 'admin' | 'maintainer' | 'editor' }
@@ -106,20 +117,48 @@ export class ArticlesAdminService {
     return tx.articleEvent.create({ data: { articleId: article.id, articleTitle: article.title, actorId, action, detail } });
   }
 
-  async list(a: ArticleActor, q: { status?: string; category?: string; cursor?: string; mine?: string }): Promise<AdminArticlesResponse> {
+  private listWhere(a: ArticleActor, q: ArticlesListQuery): Prisma.ArticleWhereInput {
+    const status = oneOf(q.filters.status, ARTICLE_ADMIN_STATUSES, 'status');
+    const category = oneOf(q.filters.category, NEWS_CATEGORIES, 'category');
+    const mine = oneOf(q.filters.mine, ['true'] as const, 'mine');
+    const published = dateRange(q.filters, 'published');
+    const created = dateRange(q.filters, 'created');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    const byStatus = (s: (typeof ARTICLE_ADMIN_STATUSES)[number]): Prisma.ArticleWhereInput =>
+      s === 'scheduled' ? { status: 'draft', scheduledAt: { not: null } } : s === 'draft' ? { status: 'draft', scheduledAt: null } : { status: s };
+    const and: Prisma.ArticleWhereInput[] = [
+      ...(status ? [{ OR: status.map(byStatus) }] : []),
+      ...(category ? [{ category: { in: category } }] : []),
+      ...(published ? [{ publishedAt: published }] : []),
+      ...(created ? [{ createdAt: created }] : []),
+      ...(q.ids ? [{ id: { in: q.ids } }] : []),
+      ...(q.q ? [{ OR: [{ title: contains(q.q) }, { author: { displayName: contains(q.q) } }] }] : []),
+    ];
     // `mine`: the caller's own (PE-6 « Lier un article existant »); an editor only ever lists their own anyway.
-    const where: Prisma.ArticleWhereInput = this.isStaff(a) && q.mine !== 'true' ? {} : { authorId: a.id };
-    if (q.status === 'scheduled') Object.assign(where, { status: 'draft', scheduledAt: { not: null } });
-    else if (q.status === 'draft') Object.assign(where, { status: 'draft', scheduledAt: null });
-    else if (q.status === 'pending_review' || q.status === 'published' || q.status === 'unpublished') where.status = q.status;
-    else if (q.status) throw new BadRequestException('Statut inconnu.');
-    if (q.category) where.category = q.category as NewsCategory;
-    if (q.cursor && !(await this.prisma.article.findFirst({ where: { id: q.cursor, ...(this.isStaff(a) ? {} : { authorId: a.id }) }, select: { id: true } }))) throw new BadRequestException('Curseur invalide.');
-    const rows = await this.prisma.article.findMany({
-      where, orderBy: { id: 'desc' }, take: PAGE + 1, ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}), include,
-    });
-    const page = rows.slice(0, PAGE);
-    return { items: page.map(toItem), nextCursor: rows.length > PAGE ? page[PAGE - 1].id : null };
+    return { ...(this.isStaff(a) && !mine ? {} : { authorId: a.id }), ...(and.length ? { AND: and } : {}) };
+  }
+
+  private listOrder(q: ArticlesListQuery): Prisma.ArticleOrderByWithRelationInput[] {
+    return [q.sort === 'author' ? { author: { displayName: q.dir } } : { [q.sort]: q.dir }, { id: 'desc' }];
+  }
+
+  async list(a: ArticleActor, q: ArticlesListQuery): Promise<AdminListResponse<AdminArticleItem>> {
+    const where = this.listWhere(a, q);
+    const [rows, total] = await Promise.all([
+      this.prisma.article.findMany({ where, orderBy: this.listOrder(q), ...pageArgs(q), include }),
+      this.prisma.article.count({ where }),
+    ]);
+    return { items: rows.map(toItem), page: q.page, size: q.size, total };
+  }
+
+  /** The staff export: a CSV never leaves to a publisher (the controller refuses the role before this). */
+  count(a: ArticleActor, q: ArticlesListQuery): Promise<number> {
+    return this.prisma.article.count({ where: this.listWhere(a, q) });
+  }
+
+  async exportRows(a: ArticleActor, q: ArticlesListQuery, skip: number, take: number): Promise<(string | Date | null)[][]> {
+    const rows = await this.prisma.article.findMany({ where: this.listWhere(a, q), orderBy: this.listOrder(q), skip, take, include });
+    return rows.map((r) => [r.title, ARTICLE_STATUS_FR[stateOf(r)], NEWS_CATEGORY_FR[r.category as NewsCategory], r.author?.displayName ?? null, r.contest?.title ?? null, r.createdAt, r.publishedAt, r.scheduledAt]);
   }
 
   async get(a: ArticleActor, id: string): Promise<AdminArticle> {

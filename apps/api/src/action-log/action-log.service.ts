@@ -2,6 +2,10 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   ACTION_LOG_MAX_LIMIT,
+  ACTION_TARGET_LABEL,
+  ACTION_TYPES,
+  ACTION_TYPE_LABEL,
+  type ActionLogStaffPage,
   ACTION_LOG_PAGE_SIZE,
   type ActionLogPage,
   type ActionLogPeopleResponse,
@@ -11,8 +15,18 @@ import {
   type UserRole,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 
 const USER_AGENT_MAX = 300;
+
+/** AD-1: the per-person log list (« Journal d'activité » of one person). */
+export const ACTION_LOG_STAFF_SPEC = {
+  sorts: ['createdAt', 'action'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['action', 'createdFrom', 'createdTo'],
+} as const satisfies AdminListSpec<string, string>;
+export type ActionLogStaffQuery = AdminListQuery<(typeof ACTION_LOG_STAFF_SPEC.sorts)[number], (typeof ACTION_LOG_STAFF_SPEC.filters)[number]>;
 const PEOPLE_MAX = 20;
 
 export interface ActionLogEntry {
@@ -108,18 +122,73 @@ export class ActionLogService {
   }
 
   /**
-   * GET /admin/users/:id/action-log. An unknown or erased account (its rows lost their actor) is a 404.
-   * Only an admin sees the ip and browser of someone else's sessions; a maintainer never does (role read fresh).
+   * The per-person list scope. An unknown or erased account (its rows lost their actor) is a 404.
+   * Only an admin sees the ip and browser of someone else's sessions; a maintainer never does (role read fresh):
+   * the export applies the same redaction.
    */
-  async forStaff(viewerId: string, personId: string, q: ActionLogQuery): Promise<ActionLogPage> {
+  private async staffScope(viewerId: string, personId: string, q: ActionLogStaffQuery) {
+    const action = oneOf(q.filters.action, ACTION_TYPES, 'action');
+    const created = dateRange(q.filters, 'created');
     const [viewer, person] = await Promise.all([
       this.prisma.account.findUnique({ where: { id: viewerId }, select: { role: true } }),
       this.prisma.account.findUnique({ where: { id: personId }, select: { id: true, displayName: true, deletedAt: true } }),
     ]);
     if (!person || person.deletedAt) throw new NotFoundException('Compte introuvable.');
-    const log = await this.page(personId, q, false);
-    const items = viewer?.role === 'admin' ? log.items : log.items.map((i) => ({ ...i, ip: null, userAgent: null }));
-    return { ...log, items, person: { id: person.id, displayName: person.displayName } };
+    // The search matches what the screen shows: the French action label.
+    const needle = q.q?.toLowerCase();
+    const named = needle ? ACTION_TYPES.filter((t) => ACTION_TYPE_LABEL[t].toLowerCase().includes(needle)) : undefined;
+    const where: Prisma.UserActionLogWhereInput = {
+      actorId: personId,
+      ...(action || named ? { action: { in: action ? action.filter((t) => !named || named.includes(t)) : named } } : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+    };
+    return { where, redact: viewer?.role !== 'admin', person: { id: person.id, displayName: person.displayName } };
+  }
+
+  private readonly staffOrder = (q: ActionLogStaffQuery): Prisma.UserActionLogOrderByWithRelationInput[] => [{ [q.sort]: q.dir }, { id: 'desc' }];
+
+  /** GET /admin/users/:id/action-log */
+  async staffList(viewerId: string, personId: string, q: ActionLogStaffQuery): Promise<ActionLogStaffPage> {
+    const { where, redact, person } = await this.staffScope(viewerId, personId, q);
+    const [rows, total] = await Promise.all([
+      this.prisma.userActionLog.findMany({ where, orderBy: this.staffOrder(q), ...pageArgs(q) }),
+      this.prisma.userActionLog.count({ where }),
+    ]);
+    const hrefs = await this.targetHrefs(rows, false);
+    const items = rows.map(
+      (r): UserActionLogItem => ({
+        id: r.id,
+        action: r.action as ActionType,
+        targetType: r.targetType,
+        targetId: r.targetId,
+        targetHref: hrefs(r),
+        metadata: (r.metadata as Record<string, unknown> | null) ?? null,
+        ip: redact ? null : r.ip,
+        userAgent: redact ? null : r.userAgent,
+        createdAt: r.createdAt.toISOString(),
+      }),
+    );
+    return { items, page: q.page, size: q.size, total, person };
+  }
+
+  /** The CSV of the same list: the same scope, the same redaction (a maintainer's ip and browser cells are empty). */
+  async staffExport(viewerId: string, personId: string, q: ActionLogStaffQuery) {
+    const { where, redact } = await this.staffScope(viewerId, personId, q);
+    return {
+      total: await this.prisma.userActionLog.count({ where }),
+      fetchChunk: async (skip: number, take: number): Promise<(string | Date | null)[][]> => {
+        const rows = await this.prisma.userActionLog.findMany({ where, orderBy: this.staffOrder(q), skip, take });
+        return rows.map((r) => [
+          r.createdAt,
+          ACTION_TYPE_LABEL[r.action as ActionType] ?? r.action,
+          r.targetType ? (ACTION_TARGET_LABEL[r.targetType] ?? r.targetType) : null,
+          r.targetId,
+          redact ? null : r.ip,
+          redact ? null : r.userAgent,
+        ]);
+      },
+    };
   }
 
   /** The staff picker: live accounts by name. Never the e-mail (a maintainer does not see one). */

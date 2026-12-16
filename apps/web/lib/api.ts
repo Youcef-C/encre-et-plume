@@ -278,17 +278,13 @@ const queryOf = (q: object) => {
 /** The caller's own log (the actor is the session). */
 export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${queryOf(q)}`);
 
-/** Staff (admin + maintainer): one person's log. */
-export const getUserActionLog = (userId: string, q: ActionLogQuery = {}): Promise<ActionLogPage> =>
-  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${queryOf(q)}`);
-
 export const getActionLogPeople = (search: string): Promise<ActionLogPeopleResponse> =>
   request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
 
 // AD-11 « Surveillance des messages » (admin + maintainer; the API logs every read before serving it).
-import type { ConversationType, OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
-export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number } & Partial<OversightPurpose>): Promise<OversightConversationsResponse> =>
-  request<OversightConversationsResponse>(`/admin/conversations${queryOf(q)}`);
+import type { OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
+/** The public salon (no person, no motive). A person's conversations are an AdminTable on `/admin/conversations`. */
+export const getOversightSalon = (): Promise<OversightConversationsResponse> => request<OversightConversationsResponse>('/admin/conversations?type=salon');
 export const getOversightThread = (id: string, page: number, purpose: OversightPurpose): Promise<OversightThreadResponse> =>
   request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages${queryOf({ page, ...purpose })}`);
 
@@ -2020,7 +2016,6 @@ import type {
   OrganizerEntriesResponse,
   RankingRequest,
   AdminContestDto,
-  AdminContestsResponse,
   ContestRankingResponse,
   ContestReviewersResponse,
   ContestStatusAction,
@@ -2045,10 +2040,9 @@ export const rankContestEntries = (id: string, b: RankingRequest) =>
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
 
 // AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
-export const getAdminContests = (cursor?: string, status?: 'pending') => {
-  const p = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(status ? { status } : {}) }).toString();
-  return request<AdminContestsResponse>(`/admin/contests${p ? `?${p}` : ''}`);
-};
+/** The pickers' « Voir plus » feed over the paged list: the cursor is the next page number. */
+const asFeed = <T>(r: AdminListResponse<T>) => ({ items: r.items, nextCursor: r.page * r.size < r.total ? String(r.page + 1) : null });
+export const getAdminContests = (cursor?: string) => adminList<AdminContestDto>('/admin/contests', { page: Number(cursor ?? 1), size: 100, filters: {} }).then(asFeed);
 /** AD-9: the approval queue's size (the console's « Concours » badge). */
 export const getAdminContestCounts = () => request<import('@encre-et-plume/shared').AdminContestCounts>('/admin/contests/counts');
 export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
@@ -2077,14 +2071,11 @@ export const removeContestReviewer = (id: string, accountId: string) => request<
 export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/contests/${id}/judging`);
 
 // AD-8: article authoring (staff and verified editors).
-import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
+import type { AdminArticle, AdminArticleItem, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
 
-export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string; mine?: 'true' } = {}): Promise<AdminArticlesResponse> => {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
-  const qs = params.toString();
-  return request<AdminArticlesResponse>(`/admin/articles${qs ? `?${qs}` : ''}`);
-};
+/** « Lier un article existant »: the caller's own articles, as a « Voir plus » feed over the paged list. */
+export const getAdminArticles = (q: { mine?: 'true'; cursor?: string } = {}) =>
+  adminList<AdminArticleItem>('/admin/articles', { page: Number(q.cursor ?? 1), size: 100, filters: q.mine ? { mine: ['true'] } : {} }).then(asFeed);
 export const getAdminArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`);
 export const previewArticle = (body: string): Promise<ArticlePreview> => request<ArticlePreview>('/admin/articles/preview', { method: 'POST', body: JSON.stringify({ body }) });
 export const createArticle = (b: ArticleWriteRequest): Promise<AdminArticle> => request<AdminArticle>('/admin/articles', { method: 'POST', body: JSON.stringify(b) });
@@ -2119,37 +2110,21 @@ export const addSupportTicketNote = (id: string, body: string): Promise<AdminSup
 // ─── AD-12 « Finances » (admin only; the API re-checks the role) ─────────────────────────────────────
 import type {
   AdminRefundBody,
-  AdminRefundRequestsResponse,
   ApproveRefundRequestBody,
   BalanceAdjustmentBody,
-  BalanceAdjustmentsResponse,
   DenyRefundRequestBody,
-  DisputeStatus,
   FinanceActionResult,
   FinanceCounts,
-  FinanceDisputesResponse,
   FinancePaymentDetail,
   FinancePayoutDetail,
   FinanceReasonBody,
-  FinanceTransactionsQuery,
-  FinanceTransactionsResponse,
   FinanceUserSummary,
-  PayoutFreezesResponse,
   PayoutProjection,
-  RefundRequestStatus,
   UpdateDisputeBody,
 } from '@encre-et-plume/shared';
 
-const query = (q: Record<string, string | number | undefined>) => {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '' && !(k === 'page' && v === 1)) params.set(k, String(v));
-  const s = params.toString();
-  return s ? `?${s}` : '';
-};
 const post = <T>(path: string, body: unknown, method = 'POST') => request<T>(path, { method, body: JSON.stringify(body) });
 
-export const getFinanceTransactions = (q: FinanceTransactionsQuery): Promise<FinanceTransactionsResponse> =>
-  request(`/admin/finance/transactions${query({ ...q })}`);
 export const getFinanceCounts = (): Promise<FinanceCounts> => request('/admin/finance/counts');
 export const getFinancePayment = (id: string): Promise<FinancePaymentDetail> => request(`/admin/finance/payments/${encodeURIComponent(id)}`);
 export const getFinancePayout = (id: string): Promise<FinancePayoutDetail> => request(`/admin/finance/payouts/${encodeURIComponent(id)}`);
@@ -2157,23 +2132,16 @@ export const downloadAdminReceipt = (id: string, receiptNumber: string): Promise
   downloadPdf(`/admin/finance/payments/${encodeURIComponent(id)}/receipt`, `recu-${receiptNumber}.pdf`);
 export const refundPaymentAsAdmin = (id: string, b: AdminRefundBody): Promise<FinanceActionResult> => post(`/admin/finance/payments/${encodeURIComponent(id)}/refund`, b);
 export const getFinanceUserSummary = (id: string): Promise<FinanceUserSummary> => request(`/admin/finance/users/${encodeURIComponent(id)}/summary`);
-export const getFinanceRefundRequests = (q: { status?: RefundRequestStatus; page?: number }): Promise<AdminRefundRequestsResponse> =>
-  request(`/admin/finance/refund-requests${query(q)}`);
 export const approveRefundRequest = (id: string, b: ApproveRefundRequestBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/refund-requests/${encodeURIComponent(id)}/approve`, b);
 export const denyRefundRequest = (id: string, b: DenyRefundRequestBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/refund-requests/${encodeURIComponent(id)}/deny`, b);
-export const getFinanceDisputes = (q: { status?: DisputeStatus | 'open'; page?: number }): Promise<FinanceDisputesResponse> =>
-  request(`/admin/finance/disputes${query(q)}`);
 export const updateFinanceDispute = (id: string, b: UpdateDisputeBody): Promise<FinanceActionResult> => post(`/admin/finance/disputes/${encodeURIComponent(id)}`, b, 'PATCH');
 export const getPayoutProjection = (): Promise<PayoutProjection> => request('/admin/finance/payout-projection');
-export const getPayoutFreezes = (page?: number): Promise<PayoutFreezesResponse> => request(`/admin/finance/payout-freezes${query({ page })}`);
 export const freezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-freeze`, b);
 export const unfreezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-unfreeze`, b);
-export const getBalanceAdjustments = (q: { creatorId?: string; page?: number }): Promise<BalanceAdjustmentsResponse> =>
-  request(`/admin/finance/adjustments${query(q)}`);
 export const adjustBalance = (creatorId: string, b: BalanceAdjustmentBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/adjustments`, b);
 export const cancelSubscriptionAsAdmin = (id: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>

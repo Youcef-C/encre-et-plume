@@ -68,7 +68,7 @@ test('the brief carries the house banner, an existing announcement article and t
     return route.fulfill({ json: { items: [], nextCursor: null } });
   });
   await page.route(`${API}/admin/articles?**`, (route) =>
-    route.fulfill({ json: { items: [{ id: 'a1a1a1a1-1111-4111-8111-111111111111', title: 'Le prix est lancé', category: 'concours', status: 'pending_review', rejected: false, author: { id: 'e1', displayName: 'Kana' }, contest: null, publishedAt: null, scheduledAt: null, updatedAt: new Date().toISOString() }], nextCursor: null } }),
+    route.fulfill({ json: { items: [{ id: 'a1a1a1a1-1111-4111-8111-111111111111', title: 'Le prix est lancé', category: 'concours', status: 'pending_review', rejected: false, author: { id: 'e1', displayName: 'Kana' }, contest: null, publishedAt: null, scheduledAt: null, updatedAt: new Date().toISOString() }], total: 1, page: 1, size: 100 } }),
   );
   await page.route(`${API}/people/search?**`, (route) => route.fulfill({ json: { items: [{ userId: 'b2b2b2b2-2222-4222-8222-222222222222', slug: 'mina', name: 'Mina Sato', avatarUrl: null, role: null, location: null, connectionState: 'none' }] } }));
   await page.route(`${API}/contests/${CONTEST.id}/reviewers`, (route) => {

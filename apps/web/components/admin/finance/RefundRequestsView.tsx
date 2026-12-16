@@ -4,118 +4,94 @@
 // whole remainder, or a part; an optional note) and « Refuser » (a motif, sent to the requester); decided ones show
 // who decided and why.
 import { useState } from 'react';
-import { REFUND_REASON_LABEL, paymentLabel, type AdminRefundRequest, type RefundRequestStatus } from '@encre-et-plume/shared';
-import { approveRefundRequest, denyRefundRequest, getFinanceRefundRequests } from '../../../lib/api';
-import { useFetchState } from '../../../lib/useFetchState';
-import OnBrandSelect from '../../form/OnBrandSelect';
+import { REFUND_REASONS, REFUND_REASON_LABEL, paymentLabel, type AdminRefundRequest, type RefundRequestStatus } from '@encre-et-plume/shared';
+import { approveRefundRequest, denyRefundRequest } from '../../../lib/api';
+import { MenuItem } from '../../OverflowMenu';
+import AdminTable, { type AdminColumn, type AdminFilter } from '../table/AdminTable';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
-import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, euros, financeChanged, fmtDay } from './shared';
+import { FinanceActionDialog, PersonLink, Pill, euros, financeChanged, fmtDay } from './shared';
 import { useToast } from './TransactionsView';
 
-const FILTERS: { value: RefundRequestStatus; label: string; empty: string }[] = [
-  { value: 'pending', label: 'En attente', empty: 'Aucune demande en attente.' },
-  { value: 'approved', label: 'Approuvées', empty: 'Aucune demande approuvée.' },
-  { value: 'denied', label: 'Refusées', empty: 'Aucune demande refusée.' },
+const STATUS_LABEL: Record<RefundRequestStatus, string> = { pending: 'En attente', approved: 'Approuvée', denied: 'Refusée' };
+const FILTERS: AdminFilter[] = [
+  { key: 'status', label: 'Statut', kind: 'multi', options: (['pending', 'approved', 'denied'] as const).map((v) => ({ value: v, label: STATUS_LABEL[v] })) },
+  { key: 'reason', label: 'Motif', kind: 'multi', options: REFUND_REASONS.map((v) => ({ value: v, label: REFUND_REASON_LABEL[v] })) },
+  { key: 'created', label: 'Demandée le', kind: 'daterange' },
+];
+
+const COLUMNS: AdminColumn<AdminRefundRequest>[] = [
+  { key: 'createdAt', label: 'Demandée le', sortable: true, render: (r) => fmtDay(r.createdAt) },
+  { key: 'requester', label: 'Personne', sortable: true, render: (r) => <PersonLink id={r.requester.id} name={r.requester.displayName} deleted={r.requester.deleted} /> },
+  {
+    key: 'amount',
+    label: 'Paiement',
+    sortable: true,
+    maxWidth: 420,
+    render: (r) => <Parts items={[paymentLabel({ kind: r.payment.kind, tierName: null }), euros(r.payment.amountCents), r.payment.paidAt ? fmtDay(r.payment.paidAt) : null, r.payment.description]} />,
+  },
+  { key: 'reason', label: 'Motif', maxWidth: 360, render: (r) => <Parts items={[REFUND_REASON_LABEL[r.reason], r.details]} /> },
+  {
+    key: 'status',
+    label: 'Décision',
+    sortable: true,
+    maxWidth: 360,
+    render: (r) =>
+      r.status === 'pending' ? (
+        <Pill>En attente</Pill>
+      ) : (
+        <>
+          <Pill strong={r.status === 'approved'}>{STATUS_LABEL[r.status]}</Pill>{' '}
+          <Parts items={[r.decidedAt ? fmtDay(r.decidedAt) : null, r.decidedBy ? `par ${r.decidedBy}` : null, r.decisionNote]} />
+        </>
+      ),
+  },
 ];
 
 export default function RefundRequestsView() {
-  const [status, setStatus] = useState<RefundRequestStatus>('pending');
-  const [page, setPage] = useState(1);
   const [acting, setActing] = useState<{ request: AdminRefundRequest; approve: boolean } | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const { toast, say } = useToast();
-  const { state, data, retry } = useFetchState(() => getFinanceRefundRequests({ status, page }), [status, page]);
-  const filter = FILTERS.find((f) => f.value === status)!;
 
   const done = (message: string) => {
     setActing(null);
     financeChanged();
     say(message);
-    retry();
+    setRefresh((n) => n + 1);
   };
 
   return (
     <div>
-      <OnBrandSelect
-        aria-label="Filtrer les demandes"
-        value={status}
-        onChange={(e) => {
-          setStatus(e.target.value as RefundRequestStatus);
-          setPage(1);
-        }}
-        style={{ minHeight: 44, maxWidth: 240, marginBottom: 14 }}
-      >
-        {FILTERS.map((f) => (
-          <option key={f.value} value={f.value}>
-            {f.label}
-          </option>
-        ))}
-      </OnBrandSelect>
-
-      {state === 'error' ? (
-        <ListState state="error" label="les demandes de remboursement" empty="" retry={retry} />
-      ) : state === 'loading' || !data ? (
-        <ListState state="loading" label="les demandes de remboursement" empty="" retry={retry} />
-      ) : data.items.length === 0 ? (
-        <ListState state="empty" label="les demandes de remboursement" empty={filter.empty} retry={retry} />
-      ) : (
-        <div className="ep-card" style={{ overflow: 'hidden' }}>
-          <table className="ep-rev-table" role="table" aria-label="Demandes de remboursement">
-            <thead role="rowgroup">
-              <tr role="row">
-                <th role="columnheader" scope="col">Demandée le</th>
-                <th role="columnheader" scope="col">Personne</th>
-                <th role="columnheader" scope="col">Paiement</th>
-                <th role="columnheader" scope="col">Motif</th>
-                <th role="columnheader" scope="col">Décision</th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              {data.items.map((r) => (
-                <tr key={r.id} role="row">
-                  <td role="cell" data-label="Demandée le" style={{ whiteSpace: 'nowrap' }}>
-                    {fmtDay(r.createdAt)}
-                  </td>
-                  <td role="cell" data-label="Personne" className="ep-rev-td-name">
-                    <PersonLink id={r.requester.id} name={r.requester.displayName} deleted={r.requester.deleted} />
-                  </td>
-                  <td role="cell" data-label="Paiement">
-                    <Parts items={[paymentLabel({ kind: r.payment.kind, tierName: null }), euros(r.payment.amountCents), r.payment.paidAt ? fmtDay(r.payment.paidAt) : null]} />
-                    <div style={{ fontSize: 12 }}>{r.payment.description}</div>
-                  </td>
-                  <td role="cell" data-label="Motif" style={{ overflowWrap: 'anywhere' }}>
-                    <b style={{ color: 'var(--ink)' }}>{REFUND_REASON_LABEL[r.reason]}</b>
-                    {r.details && <div style={{ fontSize: 12 }}>{r.details}</div>}
-                  </td>
-                  <td role="cell" data-label="Décision">
-                    {r.status === 'pending' && r.ownMoney ? (
-                      <span style={{ fontSize: 12 }}>Votre argent : une autre personne de l&apos;administration décide.</span>
-                    ) : r.status === 'pending' ? (
-                      <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        <button type="button" className="ep-btn-success" aria-label={`Approuver la demande de ${r.requester.displayName}`} onClick={() => setActing({ request: r, approve: true })} disabled={r.payment.refundableCents === 0} style={{ minHeight: 44, padding: '0 14px' }}>
-                          Approuver
-                        </button>
-                        <button type="button" className="ep-btn-danger-outline" aria-label={`Refuser la demande de ${r.requester.displayName}`} onClick={() => setActing({ request: r, approve: false })} style={{ minHeight: 44, padding: '0 14px' }}>
-                          Refuser
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ textAlign: 'right', overflowWrap: 'anywhere' }}>
-                        <Pill strong={r.status === 'approved'}>{r.status === 'approved' ? 'Approuvée' : 'Refusée'}</Pill>
-                        <div style={{ fontSize: 12 }}>
-                          <Parts items={[r.decidedAt ? fmtDay(r.decidedAt) : null, r.decidedBy ? `par ${r.decidedBy}` : null]} />
-                        </div>
-                        {r.decisionNote && <div style={{ fontSize: 12 }}>{r.decisionNote}</div>}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {data && <Pager page={data.page} pageSize={data.pageSize} total={data.total} onPage={setPage} />}
+      <p style={{ margin: '0 0 8px', fontSize: 12, color: 'var(--muted)' }}>Sans filtre de statut : les demandes en attente.</p>
+      <AdminTable<AdminRefundRequest>
+        path="/admin/finance/refund-requests"
+        title="Demandes de remboursement"
+        countLabel={(n) => (n === 1 ? '1 demande' : `${n} demandes`)}
+        columns={COLUMNS}
+        filters={FILTERS}
+        searchPlaceholder="Rechercher une personne ou un paiement"
+        refreshKey={refresh}
+        rowActions={(r, close) =>
+          r.status !== 'pending' ? (
+            <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Demande déjà traitée</p>
+          ) : r.ownMoney ? (
+            <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Votre argent : une autre personne de l&apos;administration décide.</p>
+          ) : (
+            <>
+              {r.payment.refundableCents > 0 && (
+                <MenuItem ariaLabel={`Approuver la demande de ${r.requester.displayName}`} onClick={() => { close(); setActing({ request: r, approve: true }); }}>
+                  Approuver
+                </MenuItem>
+              )}
+              <MenuItem accent ariaLabel={`Refuser la demande de ${r.requester.displayName}`} onClick={() => { close(); setActing({ request: r, approve: false }); }}>
+                Refuser
+              </MenuItem>
+            </>
+          )
+        }
+        empty="Aucune demande dans cette liste."
+        canExport
+      />
 
       {acting?.approve && (
         <FinanceActionDialog
