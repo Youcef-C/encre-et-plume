@@ -39,4 +39,20 @@ describe('InfoTip', () => {
     fireEvent.click(btn);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
   });
+
+  it('a touch tap (focus then click) opens it, a second tap closes it', () => {
+    const { btn } = setup();
+    fireEvent.pointerDown(btn, { pointerType: 'touch' });
+    act(() => btn.focus());
+    fireEvent.click(btn);
+    expect(screen.getByRole('tooltip')).toBeInTheDocument();
+    fireEvent.click(btn);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('carries the class that enlarges its hit area on touch sizes', () => {
+    const { btn } = setup();
+    expect(btn).toHaveClass('ep-infotip');
+    expect(btn).toHaveStyle({ position: 'relative' });
+  });
 });

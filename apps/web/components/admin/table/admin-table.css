@@ -9,6 +9,7 @@
 .adm-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .adm-table tbody tr:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .adm-table td .adm-sort { min-height: 0; }
+.adm-table th .adm-sort { align-items: flex-end; }
 .adm-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font: inherit; text-transform: inherit; letter-spacing: inherit; }
 .adm-sort:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .adm-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 12px; font-size: 13px; }

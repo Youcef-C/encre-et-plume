@@ -1888,3 +1888,8 @@ body:has([data-ep-reader]) footer[aria-label="Informations légales"] [aria-hidd
   }
 }
 
+
+/* InfoTip: small visible icon, 44px hit area on touch and stacked-card sizes (no layout growth). */
+@media (pointer: coarse), (max-width: 767px) {
+  .ep-infotip::after { content: ''; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+}
