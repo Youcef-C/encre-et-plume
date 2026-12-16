@@ -67,7 +67,7 @@ export default function ContestsClient() {
 
   const h2 = { fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--muted2)', margin: '24px 0 10px' } as const;
   return (
-    <div style={{ maxWidth: 900, margin: '0 auto' }}>
+    <div style={{ maxWidth: 900, margin: '0 auto', padding: '40px 20px 60px' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
         <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 42, lineHeight: 0.94, textTransform: 'uppercase', margin: 0 }}>Concours</h1>
         <p style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>Participez avec une œuvre ou une illustration avant la date de clôture.</p>

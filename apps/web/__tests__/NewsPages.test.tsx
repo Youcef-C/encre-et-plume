@@ -48,6 +48,18 @@ beforeEach(() => {
   vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('') as unknown as ReturnType<typeof useSearchParams>);
 });
 
+describe('news page spacing', () => {
+  it('the feed and the article keep the public page padding, so the display title clears the header', async () => {
+    vi.mocked(api.getNews).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.getNewsArticle).mockResolvedValue(article());
+    const feed = render(<NewsFeedClient />);
+    expect((feed.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+    feed.unmount();
+    const page = render(<ArticleClient id="a1" />);
+    expect((page.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+  });
+});
+
 describe('NewsFeedClient', () => {
   it('lists articles with a category badge, excerpt, date and a link to the article', async () => {
     vi.mocked(api.getNews).mockResolvedValue({ items: [item(), item({ id: 'a2', title: 'Néon', category: 'a_chaud' })], nextCursor: null });

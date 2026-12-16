@@ -358,7 +358,7 @@ export default function ContestClient({ id }: { id: string }) {
   }
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '40px 20px 60px' }}>
       <BackButton fallbackHref="/concours" fallbackLabel="Concours" />
       {body}
       <Toast message={toast} />

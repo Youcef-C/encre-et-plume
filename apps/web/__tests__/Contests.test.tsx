@@ -45,6 +45,17 @@ beforeEach(() => {
   vi.mocked(api.getContestSubmissionOptions).mockResolvedValue({ works: [{ id: 'w9', title: 'Mon one-shot', image: null }], illustrations: [] });
 });
 
+describe('contest page spacing', () => {
+  it('the list and the detail keep the public page padding, so the display title clears the header', async () => {
+    vi.mocked(api.getContests).mockResolvedValue({ items: [] } as never);
+    const list = render(<ContestsClient />);
+    expect((list.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+    list.unmount();
+    const detail = render(<ContestClient id="c1" />);
+    expect((detail.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+  });
+});
+
 describe('contest wording', () => {
   it('counts days, closes, and pluralises', () => {
     const now = Date.parse('2026-12-01T12:00:00Z');

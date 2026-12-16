@@ -121,7 +121,7 @@ export default function NewsFeedClient() {
   ];
 
   return (
-    <div className="ep-news" style={{ maxWidth: 900, margin: '0 auto' }}>
+    <div className="ep-news" style={{ maxWidth: 900, margin: '0 auto', padding: '40px 20px 60px' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
         <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 42, lineHeight: 0.94, textTransform: 'uppercase', margin: 0 }}>
           Actualités
