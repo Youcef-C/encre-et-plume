@@ -122,6 +122,12 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(screen.getByText('Voir les 24 séries repérées')).toHaveAttribute('href', '/decouvrir?format=Manga&format=One-shot&format=Roman');
   });
 
+  it('never offers « Publier un appel » (owner rule 2026-12-16: a publisher does not start a call)', async () => {
+    wrap();
+    await screen.findByText('Exporter la veille');
+    expect(screen.queryByRole('button', { name: /Publier un appel/ })).not.toBeInTheDocument();
+  });
+
   it('the head links to the radar, the shortlist and the contracts', async () => {
     wrap();
     await screen.findByText('Marée noire');

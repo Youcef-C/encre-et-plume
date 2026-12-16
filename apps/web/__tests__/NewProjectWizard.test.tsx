@@ -162,6 +162,22 @@ describe('NewProjectWizard (CS-1)', () => {
     expect(await screen.findByRole('button', { name: 'Retirer Action' })).toBeInTheDocument();
   });
 
+  it('an editor account gets no « Je recherche » block and its submit carries no seeking', async () => {
+    const user = userEvent.setup();
+    render(
+      <SessionContext.Provider value={{ account: { ...account, role: 'editor', verified: true }, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <NewProjectWizard />
+      </SessionContext.Provider>,
+    );
+    await user.click(screen.getByRole('button', { name: /Continuer/ }));
+    expect(screen.queryByRole('button', { name: /Plus de scénaristes/ })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Titre du projet'), 'Nuit Blanche');
+    await user.click(screen.getByRole('button', { name: /Configurer plus tard/ }));
+    await waitFor(() => expect(createMock()).toHaveBeenCalled());
+    const body = createMock().mock.calls[0][0] as CreateProjectRequest;
+    expect(body.seeking).toBeUndefined();
+  });
+
   it('increments and decrements a "Je recherche" counter with a floor of 0', async () => {
     const user = userEvent.setup();
     renderWizard();

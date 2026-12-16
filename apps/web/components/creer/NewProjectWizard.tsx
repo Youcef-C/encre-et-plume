@@ -238,7 +238,9 @@ export default function NewProjectWizard() {
   const suggestions = results.filter((r) => r.userId !== owner.id && !invites.some((m) => m.id === r.userId));
 
   // P16 « Histoire (illustrée) » variant: « Je recherche » only offers the drawing seat.
-  const seekingOut = isStory ? { ...seeking, scenariste: 0 } : seeking;
+  // A publisher account never starts a call for projects (owner rule 2026-12-16): no « Je recherche », nothing seeded.
+  const canSeek = account?.role !== 'editor';
+  const seekingOut = !canSeek ? { scenariste: 0, dessinateur: 0 } : isStory ? { ...seeking, scenariste: 0 } : seeking;
 
   function addInvite(p: PartnerCard) {
     setInvites((cur) => (cur.some((m) => m.id === p.userId) ? cur : [...cur, { id: p.userId, name: p.name, role: p.role }]));
@@ -563,15 +565,17 @@ export default function NewProjectWizard() {
 
               {/* Je recherche | Visibilité */}
               <div className="np-pair" style={ruled}>
-                <div style={{ ...field, gap: 8 }}>
-                  <div style={eyebrow}>Je recherche</div>
-                  <div role="group" aria-label="Je recherche" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {!isStory && (
-                      <SeekingRow icon="scenariste" label="Scénario" aria="scénaristes" value={seeking.scenariste} onDec={() => bumpSeeking('scenariste', -1)} onInc={() => bumpSeeking('scenariste', 1)} />
-                    )}
-                    <SeekingRow icon="dessinateur" label="Dessin" aria="personnes au dessin" value={seeking.dessinateur} onDec={() => bumpSeeking('dessinateur', -1)} onInc={() => bumpSeeking('dessinateur', 1)} />
+                {canSeek && (
+                  <div style={{ ...field, gap: 8 }}>
+                    <div style={eyebrow}>Je recherche</div>
+                    <div role="group" aria-label="Je recherche" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {!isStory && (
+                        <SeekingRow icon="scenariste" label="Scénario" aria="scénaristes" value={seeking.scenariste} onDec={() => bumpSeeking('scenariste', -1)} onInc={() => bumpSeeking('scenariste', 1)} />
+                      )}
+                      <SeekingRow icon="dessinateur" label="Dessin" aria="personnes au dessin" value={seeking.dessinateur} onDec={() => bumpSeeking('dessinateur', -1)} onInc={() => bumpSeeking('dessinateur', 1)} />
+                    </div>
                   </div>
-                </div>
+                )}
                 <div style={{ ...field, gap: 8 }}>
                   <div style={eyebrow} id="np-visibility-label">
                     Visibilité

@@ -33,7 +33,6 @@ import { useMessaging } from '../../lib/messaging';
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import Cover18Overlay from '../age/Cover18Overlay';
-import PostCallModal from '../appels/PostCallModal';
 import { CaretDownIcon, CheckIcon } from '../icons';
 import Parts from '../Parts';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
@@ -186,7 +185,6 @@ export default function EspaceEditeurClient() {
   const [genres, setGenres] = useState<string[]>([]);
   const [statut, setStatut] = useState<CatalogStatut | undefined>();
   const [contact, setContact] = useState<{ title: string; members: WorkCreatorDto[] } | null>(null);
-  const [posting, setPosting] = useState(false);
 
   const query = filtersToQuery({ ...EMPTY_FILTERS, genre: genres, statut, format: SERIES_FORMATS });
   const catalog = useFetchState(() => api.getCatalog(query), [query.toString()]);
@@ -272,9 +270,7 @@ export default function EspaceEditeurClient() {
           <button type="button" onClick={exportVeille} className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}>
             Exporter la veille
           </button>
-          <button type="button" onClick={() => setPosting(true)} className="ep-btn-primary ed-tap" style={{ fontSize: 12, padding: '10px 15px', whiteSpace: 'nowrap' }}>
-            ＋ Publier un appel
-          </button>
+          {/* No « Publier un appel » here: the owner's rule (2026-12-16) overrides the redesign's ESPACE ÉDITEUR frame. */}
         </div>
       </div>
 
@@ -477,7 +473,6 @@ export default function EspaceEditeurClient() {
         <VitrineModal initial={vitrine} onClose={() => setEditingVitrine(false)} onSaved={(r) => { setSavedVitrine(r.slots); setEditingVitrine(false); }} />
       )}
       {contact && <EditorContactModal workTitle={contact.title} members={contact.members} onClose={() => setContact(null)} />}
-      {posting && <PostCallModal onClose={() => setPosting(false)} onCreated={() => setPosting(false)} />}
     </div>
   );
 }

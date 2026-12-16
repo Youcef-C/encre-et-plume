@@ -259,14 +259,17 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
                   Mes contrats
                 </Link>
               )}
-              <Link href="/candidatures-recues" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
-                Mes appels à projets
-                {counts.demandes > 0 && (
-                  <span style={countStyle} role="img" aria-label={`${counts.demandes} demandes en attente`}>
-                    {counts.demandes} reçue{counts.demandes > 1 ? 's' : ''}
-                  </span>
-                )}
-              </Link>
+              {/* Owner rule 2026-12-16: a publisher account does not start calls for projects. */}
+              {account.role !== 'editor' && (
+                <Link href="/candidatures-recues" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
+                  Mes appels à projets
+                  {counts.demandes > 0 && (
+                    <span style={countStyle} role="img" aria-label={`${counts.demandes} demandes en attente`}>
+                      {counts.demandes} reçue{counts.demandes > 1 ? 's' : ''}
+                    </span>
+                  )}
+                </Link>
+              )}
               <Link href="/contacts" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Contacts
               </Link>
