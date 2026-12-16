@@ -1,0 +1,20 @@
+.adm-table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
+.adm-table-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
+.adm-table-bar .ep-input { min-width: 220px; flex: 1 1 220px; }
+.adm-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); font-size: 13px; }
+.adm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.adm-table th { text-align: left; padding: 10px 12px; border-bottom: 2px solid var(--ink); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.adm-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.adm-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font: inherit; text-transform: inherit; letter-spacing: inherit; }
+.adm-sort:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.adm-foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 12px; font-size: 13px; }
+.adm-state { padding: 32px 16px; text-align: center; color: var(--muted2); font-size: 14px; }
+.adm-date { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
+
+@media (max-width: 767px) {
+  .adm-table thead { display: none; }
+  .adm-table, .adm-table tbody, .adm-table tr, .adm-table td { display: block; width: 100%; }
+  .adm-table tr { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  .adm-table td { border: none; padding: 4px 12px; display: flex; justify-content: space-between; gap: 12px; }
+  .adm-table td[data-label]::before { content: attr(data-label); color: var(--muted2); font-weight: 700; }
+}

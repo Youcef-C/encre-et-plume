@@ -2210,3 +2210,34 @@ export const adjustBalance = (creatorId: string, b: BalanceAdjustmentBody): Prom
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/adjustments`, b);
 export const cancelSubscriptionAsAdmin = (id: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/subscriptions/${encodeURIComponent(id)}/cancel`, b);
+
+// AD-1: the shared admin management table. Query keys: q, sort, dir, page, size, ids, plus one key
+// per filter with comma-separated values; the export lives at `<path>/export` with the same query.
+import type { AdminListResponse, AdminListSize, SortDir } from '@encre-et-plume/shared';
+
+export interface AdminListParams {
+  q?: string;
+  sort?: string;
+  dir?: SortDir;
+  page: number;
+  size: AdminListSize;
+  filters: Record<string, string[]>;
+}
+
+function adminListQuery(p: AdminListParams, ids?: string[]): string {
+  const qs = new URLSearchParams();
+  if (p.q) qs.set('q', p.q);
+  if (p.sort) qs.set('sort', p.sort);
+  if (p.sort && p.dir) qs.set('dir', p.dir);
+  qs.set('page', String(p.page));
+  qs.set('size', String(p.size));
+  for (const [k, v] of Object.entries(p.filters)) if (v.length > 0) qs.set(k, v.join(','));
+  if (ids && ids.length > 0) qs.set('ids', ids.join(','));
+  return qs.toString();
+}
+
+export const adminList = <T>(path: string, p: AdminListParams): Promise<AdminListResponse<T>> =>
+  request<AdminListResponse<T>>(`${path}?${adminListQuery(p)}`);
+
+export const adminExportUrl = (path: string, p: AdminListParams, ids?: string[]): string =>
+  `${API_ORIGIN}${path}/export?${adminListQuery(p, ids)}`;
