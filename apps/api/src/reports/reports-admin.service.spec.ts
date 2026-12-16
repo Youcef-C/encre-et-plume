@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
-import { ReportsAdminService } from './reports-admin.service';
+import { REPORTS_LIST_SPEC, ReportsAdminService } from './reports-admin.service';
+import { parseAdminListQuery } from '../admin-list/admin-list';
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'r1',
@@ -47,12 +48,12 @@ function make() {
         { status: 'dismissed', _count: { _all: 1 } },
       ]),
     },
-    comment: tx.comment,
-    review: tx.review,
-    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'u2' }]) },
-    message: { findUnique: jest.fn().mockResolvedValue({ senderId: 'u2', removedAt: null }) },
+    comment: { ...tx.comment, findMany: jest.fn().mockResolvedValue([]) },
+    review: { ...tx.review, findMany: jest.fn().mockResolvedValue([]) },
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'u2', workId: 'w9' }]) },
+    message: { findUnique: jest.fn().mockResolvedValue({ senderId: 'u2', removedAt: null }), findMany: jest.fn().mockResolvedValue([]) },
     work: tx.work,
-    illustration: tx.illustration,
+    illustration: { ...tx.illustration, findMany: jest.fn().mockResolvedValue([]) },
     account: tx.account,
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
@@ -70,14 +71,70 @@ function make() {
 }
 
 describe('ReportsAdminService', () => {
-  it('lists one status group, newest first, paginated', async () => {
+  const q = (o: object = {}) => ({ ...parseAdminListQuery({}, REPORTS_LIST_SPEC), ...o });
+
+  it('lists everything newest first, paginated', async () => {
     const { svc, prisma } = make();
-    const res = await svc.list('resolu', 2);
-    expect(prisma.report.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { status: { in: ['resolved', 'dismissed'] } }, orderBy: { createdAt: 'desc' }, skip: 20, take: 20 }),
-    );
-    expect(res).toMatchObject({ total: 1, page: 2, pageSize: 20 });
+    const res = await svc.list(q({ page: 2 }));
+    expect(prisma.report.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {}, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 25, take: 25 }));
+    expect(res).toMatchObject({ total: 1, page: 2, size: 25 });
     expect(res.items[0]).toMatchObject({ id: 'r1', targetTitle: 'Néon Sutra', status: 'queued' });
+  });
+
+  it('maps each status group to its statuses, and filters type, reason, reporter and search', async () => {
+    const { svc, prisma } = make();
+    const reporter = '0190aaaa-0000-7000-8000-000000000001';
+    await svc.list(q({ q: 'neon', sort: 'targetType', dir: 'asc', filters: { status: ['a_traiter', 'resolu'], targetType: ['work', 'comment'], reason: ['spam'], reporter: [reporter] } }));
+    const arg = prisma.report.findMany.mock.calls[0][0];
+    expect(arg.where).toEqual({
+      status: { in: ['queued', 'resolved', 'dismissed'] }, targetType: { in: ['work', 'comment'] }, reason: { in: ['spam'] }, reporterId: reporter,
+      OR: [{ targetTitle: { contains: 'neon', mode: 'insensitive' } }, { targetOwnerName: { contains: 'neon', mode: 'insensitive' } }],
+    });
+    expect(arg.orderBy).toEqual([{ targetType: 'asc' }, { id: 'desc' }]);
+  });
+
+  it('the target filter is the reports received by that account (same definition as the user page)', async () => {
+    const { svc, prisma } = make();
+    const target = '0190aaaa-0000-7000-8000-000000000002';
+    prisma.comment.findMany.mockResolvedValue([{ id: 'c1' }]);
+    await svc.list(q({ filters: { target: [target] } }));
+    const where = prisma.report.findMany.mock.calls[0][0].where;
+    expect(where.AND[0].OR[0]).toEqual({ targetType: 'profile', targetId: target });
+    expect(where.AND[0].OR[1]).toEqual({ targetType: 'comment', targetId: { in: ['c1'] } });
+  });
+
+  it('400s on an unknown value, a bad account id, an unknown sort or filter key', async () => {
+    const { svc } = make();
+    await expect(svc.list(q({ filters: { status: ['nope'] } }))).rejects.toThrow(BadRequestException);
+    await expect(svc.list(q({ filters: { targetType: ['nope'] } }))).rejects.toThrow(BadRequestException);
+    await expect(svc.list(q({ filters: { reason: ['nope'] } }))).rejects.toThrow(BadRequestException);
+    await expect(svc.list(q({ filters: { reporter: ['x'] } }))).rejects.toThrow(BadRequestException);
+    await expect(svc.list(q({ filters: { target: ['x'] } }))).rejects.toThrow(BadRequestException);
+    expect(() => parseAdminListQuery({ sort: 'reason' }, REPORTS_LIST_SPEC)).toThrow(BadRequestException);
+    expect(() => parseAdminListQuery({ foo: '1' }, REPORTS_LIST_SPEC)).toThrow(BadRequestException);
+  });
+
+  it('exports the table columns for a selection, as French labels', async () => {
+    const { svc, prisma } = make();
+    const rows = await svc.exportRows(q({ ids: ['r1'] }), 0, 1000);
+    expect(prisma.report.findMany.mock.calls[0][0]).toMatchObject({ where: { id: { in: ['r1'] } }, skip: 0, take: 1000 });
+    expect(rows).toEqual([[new Date('2026-12-01'), 'Œuvre « Néon Sutra »', 'Spam', 'à traiter']]);
+  });
+
+  it('bulk runs act once per id with the note, and collects the one failure', async () => {
+    const { svc } = make();
+    const ids = ['0190aaaa-0000-7000-8000-000000000001', '0190aaaa-0000-7000-8000-000000000002', '0190aaaa-0000-7000-8000-000000000003'];
+    const spy = jest.spyOn(svc, 'act').mockResolvedValueOnce({} as never).mockRejectedValueOnce(new ConflictException('Ce signalement a déjà été pris en charge ou clos.')).mockResolvedValueOnce({} as never);
+    const res = await svc.bulk('staff', 'resolve', ' Vu ', ids);
+    expect(spy.mock.calls).toEqual(ids.map((id) => [id, 'staff', { action: 'resolve', note: 'Vu' }]));
+    expect(res).toEqual({ done: 2, failed: [{ id: ids[1], reason: 'Ce signalement a déjà été pris en charge ou clos.' }] });
+  });
+
+  it('bulk needs a note and touches nothing without one', async () => {
+    const { svc } = make();
+    const spy = jest.spyOn(svc, 'act');
+    expect(() => svc.bulk('staff', 'dismiss', '  ', ['0190aaaa-0000-7000-8000-000000000001'])).toThrow(BadRequestException);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('counts the three groups, resolved + dismissed together', async () => {

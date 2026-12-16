@@ -1,3 +1,4 @@
+import type { AdminListResponse } from './admin-list.js';
 // AD-5 — hide, delete or restore a comment or a review (PATCH /comments/:id, PATCH /reviews/:id).
 export const MODERATION_ACTIONS = ['hide', 'unhide', 'delete'] as const;
 export type ModerationAction = (typeof MODERATION_ACTIONS)[number];
@@ -56,13 +57,13 @@ export interface AdminContentItem {
   cover: string | null;
   /** Credited names, in credit order. */
   creatorNames: string[];
+  /** ISO 8601 publication date. */
+  publishedAt: string | null;
   state: ContentState;
   openReports: number;
   moderation: ContentModeration | null;
 }
-export interface AdminContentResponse {
-  items: AdminContentItem[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
+export type AdminContentResponse = AdminListResponse<AdminContentItem>;
+/** POST /admin/content/bulk: hidden = revoke, visible = restore; the reason is required. */
+export const CONTENT_BULK_STATUSES = ['hidden', 'visible'] as const;
+export type ContentBulkStatus = (typeof CONTENT_BULK_STATUSES)[number];

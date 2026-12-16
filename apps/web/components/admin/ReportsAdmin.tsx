@@ -10,21 +10,26 @@ import {
   ADMIN_REPORT_FILTERS,
   ADMIN_REPORT_FILTER_LABEL,
   REPORT_NOTE_MAX,
+  REPORT_REASONS,
   REPORT_REASON_LABEL,
   REPORT_TARGET_LABEL,
+  REPORT_TARGET_TYPES,
   SUSPENSION_DURATIONS,
   SUSPENSION_DURATION_LABEL,
   type AdminReportDetail,
-  type AdminReportFilter,
   type AdminReportItem,
   type ReportAction,
+  type ReportBulkAction,
   type ReportStatus,
 } from '@encre-et-plume/shared';
-import { actOnReport, getAdminReport, getAdminReports } from '../../lib/api';
+import { actOnReport, adminBulk, getAdminReport } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
+import { MenuItem } from '../OverflowMenu';
+import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
+import BulkDialog from './table/BulkDialog';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import Parts from '../Parts';
 import Spinner from '../Spinner';
@@ -70,15 +75,20 @@ const targetName = (r: Pick<AdminReportItem, 'targetType' | 'targetTitle'>) =>
 const targetDetail = (r: Pick<AdminReportItem, 'targetType' | 'targetTitle' | 'targetOwnerName'>) =>
   r.targetType === 'message' ? (r.targetOwnerName ? `de ${r.targetOwnerName}` : 'privé') : r.targetTitle ? `« ${r.targetTitle} »` : 'indisponible';
 
+const PATH = '/admin/reports';
+const FILTERS: AdminFilter[] = [
+  { key: 'status', label: 'Statut', kind: 'multi', options: ADMIN_REPORT_FILTERS.map((f) => ({ value: f, label: ADMIN_REPORT_FILTER_LABEL[f].charAt(0).toUpperCase() + ADMIN_REPORT_FILTER_LABEL[f].slice(1) })) },
+  { key: 'targetType', label: 'Contenu', kind: 'multi', options: REPORT_TARGET_TYPES.map((t) => ({ value: t, label: REPORT_TARGET_LABEL[t] })) },
+  { key: 'reason', label: 'Motif', kind: 'multi', options: REPORT_REASONS.map((r) => ({ value: r, label: REPORT_REASON_LABEL[r] })) },
+];
+
 export default function ReportsAdmin() {
-  const [filter, setFilter] = useState<AdminReportFilter>('a_traiter');
-  const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<{ action: ReportBulkAction; rows: AdminReportItem[]; done: () => void } | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
-
-  const { state, data, retry } = useFetchState(() => getAdminReports({ status: filter, page }), [filter, page]);
 
   const say = (message: string) => {
     setToast(message);
@@ -86,15 +96,31 @@ export default function ReportsAdmin() {
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   };
   const changed = () => {
-    retry();
+    setRefresh((n) => n + 1);
     window.dispatchEvent(new Event(REPORTS_CHANGED));
   };
 
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  // An action may have emptied the last page: step back instead of stranding on « Aucun signalement ».
-  useEffect(() => {
-    if (data && page > 1 && data.items.length === 0) setPage(totalPages);
-  }, [data, page, totalPages]);
+  const columns: AdminColumn<AdminReportItem>[] = [
+    { key: 'createdAt', label: 'Date', sortable: true, render: (r) => fmt(r.createdAt) },
+    {
+      key: 'targetType',
+      label: 'Contenu',
+      sortable: true,
+      render: (r) => (
+        <button
+          type="button"
+          className="adm-sort"
+          aria-label={`Examiner, ${targetName(r)}, ${REPORT_REASON_LABEL[r.reason]}`}
+          onClick={() => setOpenId(r.id)}
+          style={{ textAlign: 'left', overflowWrap: 'anywhere' }}
+        >
+          <Parts items={[REPORT_TARGET_LABEL[r.targetType], targetDetail(r)]} />
+        </button>
+      ),
+    },
+    { key: 'reason', label: 'Motif', render: (r) => REPORT_REASON_LABEL[r.reason] },
+    { key: 'status', label: 'Statut', sortable: true, render: (r) => <StatusLabel status={r.status} /> },
+  ];
 
   return (
     <section aria-labelledby="admin-reports-title">
@@ -102,92 +128,50 @@ export default function ReportsAdmin() {
         Signalements
       </h2>
 
-      <div style={{ marginBottom: 16 }}>
-        <OnBrandSelect
-          aria-label="Filtrer par statut"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value as AdminReportFilter);
-            setPage(1);
+      <AdminTable<AdminReportItem>
+        path={PATH}
+        title="Signalements"
+        countLabel={(n) => (n === 1 ? '1 signalement' : `${n} signalements`)}
+        columns={columns}
+        filters={FILTERS}
+        searchPlaceholder="Rechercher un contenu ou une personne"
+        rowActions={(r, close) => (
+          <MenuItem ariaLabel={`Examiner, ${targetName(r)}, ${REPORT_REASON_LABEL[r.reason]}`} onClick={() => { close(); setOpenId(r.id); }}>
+            Examiner
+          </MenuItem>
+        )}
+        bulkActions={[
+          { label: 'Classer sans suite', intent: 'secondary', onRun: (rows, done) => setBulk({ action: 'dismiss', rows, done }) },
+          { label: 'Marquer comme traité', intent: 'success', onRun: (rows, done) => setBulk({ action: 'resolve', rows, done }) },
+        ]}
+        empty="Aucun signalement"
+        canExport
+        refreshKey={refresh}
+      />
+
+      {bulk && (
+        <BulkDialog
+          title={bulk.action === 'dismiss' ? 'Classer sans suite' : 'Marquer comme traité'}
+          confirmLabel={bulk.action === 'dismiss' ? 'Classer sans suite' : 'Marquer comme traité'}
+          intent={bulk.action === 'dismiss' ? 'primary' : 'success'}
+          reason={{ label: 'Note de décision (conservée dans l\'historique)', max: REPORT_NOTE_MAX }}
+          run={(note) => adminBulk(PATH, { action: bulk.action, note, ids: bulk.rows.map((r) => r.id) })}
+          labelOf={(id) => { const r = bulk.rows.find((x) => x.id === id); return r ? targetName(r) : id; }}
+          onClose={(done) => {
+            if (done) {
+              bulk.done();
+              changed();
+              say(bulk.action === 'dismiss' ? 'Signalements classés sans suite.' : 'Signalements marqués comme traités.');
+            }
+            setBulk(null);
           }}
-          style={{ minHeight: 44, minWidth: 200 }}
         >
-          {ADMIN_REPORT_FILTERS.map((f) => (
-            <option key={f} value={f}>
-              {ADMIN_REPORT_FILTER_LABEL[f].charAt(0).toUpperCase() + ADMIN_REPORT_FILTER_LABEL[f].slice(1)}
-            </option>
-          ))}
-        </OnBrandSelect>
-      </div>
-
-      {state === 'error' ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger les signalements.</p>
-          <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px' }}>
-            Réessayer
-          </button>
-        </div>
-      ) : state === 'loading' || !data ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des signalements" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} aria-hidden="true" style={{ height: 58, borderBottom: '1px solid var(--line)', background: 'var(--surface2)', opacity: 0.5 + i * 0.1 }} />
-          ))}
-        </div>
-      ) : data.items.length === 0 ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ margin: 0, color: 'var(--muted)', fontWeight: 500 }}>Aucun signalement</p>
-        </div>
-      ) : (
-        <div className="ep-card" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid var(--ink)', textAlign: 'left' }}>
-                <th scope="col" style={cell}>Contenu</th>
-                <th scope="col" style={cell}>Motif</th>
-                <th scope="col" style={cell}>Statut</th>
-                <th scope="col" style={cell}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((r) => (
-                <tr key={r.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                  <th scope="row" style={{ ...cell, fontWeight: 400, overflowWrap: 'anywhere' }}>
-                    <Parts items={[REPORT_TARGET_LABEL[r.targetType], targetDetail(r)]} />
-                  </th>
-                  <td style={cell}>{REPORT_REASON_LABEL[r.reason]}</td>
-                  <td style={cell}>
-                    <StatusLabel status={r.status} />
-                  </td>
-                  <td style={cell}>
-                    <button
-                      type="button"
-                      className="ep-btn-secondary"
-                      aria-label={`Examiner, ${targetName(r)}, ${REPORT_REASON_LABEL[r.reason]}`}
-                      onClick={() => setOpenId(r.id)}
-                      style={{ minHeight: 44, padding: '0 16px' }}
-                    >
-                      Examiner
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {data && data.total > data.pageSize && (
-        <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
-          <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Précédent
-          </button>
-          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Page {data.page} sur {totalPages}
-          </span>
-          <button type="button" className="ep-btn-secondary" disabled={page >= totalPages} onClick={() => setPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Suivant
-          </button>
-        </nav>
+          <p style={{ margin: 0 }}>
+            {bulk.action === 'dismiss'
+              ? `Classer sans suite ${bulk.rows.length} signalement${bulk.rows.length > 1 ? 's' : ''} ? Les personnes à l'origine des signalements sont prévenues.`
+              : `Marquer ${bulk.rows.length} signalement${bulk.rows.length > 1 ? 's' : ''} comme traité${bulk.rows.length > 1 ? 's' : ''} ? Les personnes à l'origine des signalements sont prévenues.`}
+          </p>
+        </BulkDialog>
       )}
 
       {openId && <ReportPanel id={openId} onClose={() => setOpenId(null)} onChanged={changed} say={say} />}
@@ -509,4 +493,3 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
 const heading = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase' } as const;
 const dt = { fontSize: 12, fontWeight: 700, color: 'var(--muted)', margin: 0 } as const;
 const dd = { margin: 0 } as const;
-const cell = { padding: '10px 14px' } as const;

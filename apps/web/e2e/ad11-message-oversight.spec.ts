@@ -84,7 +84,7 @@ test('a profile report jumps to the reported person’s conversations, the repor
   await mockOversight(page, seen);
   const report = { id: 'r2', targetType: 'profile', targetTitle: 'Yuki Moreau', targetOwnerName: null, reason: 'autre', status: 'queued', createdAt: '2026-12-14T08:00:00.000Z' };
   await page.route(`${API}/admin/reports/counts**`, (route) => route.fulfill({ json: { a_traiter: 1, en_cours: 0, resolu: 0 } }));
-  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, size: 25 } }));
   await page.route(`${API}/admin/reports/r2`, (route) =>
     route.fulfill({
       json: { ...report, targetId: 'u9', targetPath: '/yuki', details: 'Messages insistants', reporterName: 'Léa Martin', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, targetBanned: false, history: [] },

@@ -102,26 +102,24 @@ test('a reader never sees the moderation bar', async ({ page }) => {
   await expect(page.getByText('MODÉRATION', { exact: true })).toHaveCount(0);
 });
 
-test('the « Contenus » console filters by visibility at once and revokes a row', async ({ page }) => {
+test('the « Contenus » console reads its filter from the URL and revokes a row from the row menu', async ({ page }) => {
   await as(page, 'maintainer');
   const queries: string[] = [];
   await page.route(`${API}/admin/content?**`, (route) => {
     queries.push(new URL(route.request().url()).search);
-    return route.fulfill({ json: { items: [ROW], total: 1, page: 1, pageSize: 20 } });
+    return route.fulfill({ json: { items: [ROW], total: 1, page: 1, size: 25 } });
   });
   let sent: unknown = null;
   await page.route(`${API}/admin/content/work/w1/status`, (route) => {
     sent = route.request().postDataJSON();
     return route.fulfill({ json: { id: 'w1', type: 'work', moderation: NOTICE } });
   });
-  await page.goto('/admin/contenus');
+  await page.goto('/admin/contenus?visibility=signale');
   await expect(page.getByRole('link', { name: 'Contenus' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('link', { name: 'Lames de Brume' })).toBeVisible();
-  const filter = page.getByRole('group', { name: 'Filtrer par visibilité' });
-  await filter.getByRole('button', { name: 'Signalé' }).click();
-  await expect(filter).toHaveAttribute('data-oeuvrefilter', 'Signalé');
   await expect.poll(() => queries.at(-1)).toContain('visibility=signale');
-  await page.getByRole('button', { name: 'Révoquer, Lames de Brume' }).click();
+  await page.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Révoquer, Lames de Brume' }).click();
   await page.getByLabel('Motif de la révocation').fill('Plagiat avéré');
   await page.getByRole('button', { name: "Masquer l'œuvre" }).click();
   await expect.poll(() => sent).toEqual({ action: 'revoke', motif: 'Plagiat avéré' });
@@ -131,7 +129,7 @@ test('the console is usable at 375px without horizontal overflow', async ({ page
   await page.setViewportSize({ width: 375, height: 812 });
   await as(page, 'admin');
   await page.route(`${API}/admin/editor-accounts/counts`, (route) => route.fulfill({ json: { pending: 0 } }));
-  await page.route(`${API}/admin/content?**`, (route) => route.fulfill({ json: { items: [ROW], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/content?**`, (route) => route.fulfill({ json: { items: [ROW], total: 1, page: 1, size: 25 } }));
   await page.goto('/admin/contenus');
   await expect(page.getByRole('link', { name: 'Lames de Brume' })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

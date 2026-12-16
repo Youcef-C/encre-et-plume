@@ -1853,19 +1853,11 @@ export const getFollowers = (creatorId: string, opts: { cursor?: string; limit?:
 import type {
   AdminReportCounts,
   AdminReportDetail,
-  AdminReportFilter,
-  AdminReportsResponse,
   ReportActionRequest,
   AdminEditorAccountCounts,
   AdminEditorAccountItem,
   EditorDecisionRequest,
 } from '@encre-et-plume/shared';
-
-export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
-  const params = new URLSearchParams({ status: q.status });
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  return request<AdminReportsResponse>(`/admin/reports?${params}`);
-};
 
 export const getAdminReportCounts = (): Promise<AdminReportCounts> => request<AdminReportCounts>('/admin/reports/counts');
 
@@ -1883,13 +1875,10 @@ export const decideEditorAccount = (id: string, body: EditorDecisionRequest): Pr
   request<AdminEditorAccountItem>(`/admin/editor-accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
 // AD-4: revoke / restore a work or an illustration (staff; RolesGuard on the API) and the « Contenus » console.
-import type { AdminContentResponse, ContentStatusRequest, ContentStatusResponse, ContentType, ContentVisibilityFilter } from '@encre-et-plume/shared';
+import type { ContentStatusRequest, ContentStatusResponse, ContentType } from '@encre-et-plume/shared';
 
 export const setContentStatus = (type: ContentType, id: string, body: ContentStatusRequest): Promise<ContentStatusResponse> =>
   request<ContentStatusResponse>(`/admin/content/${type}/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify(body) });
-
-export const getAdminContent = (q: { type: ContentType; visibility: ContentVisibilityFilter; page: number }): Promise<AdminContentResponse> =>
-  request<AdminContentResponse>(`/admin/content?${new URLSearchParams({ type: q.type, visibility: q.visibility, page: String(q.page) })}`);
 
 // PUB-5: public share url + OpenGraph metadata (no auth needed).
 export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>

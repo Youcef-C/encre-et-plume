@@ -1,54 +1,32 @@
 'use client';
 
-// AD-4: « Contenus » section of the admin console (prototype « CONTENU », drawn with the redesign tokens).
-// Published works or illustrations with their moderation state. The « Tous / Visible / Signalé / Masqué »
-// filter (data-oeuvrefilter) auto-applies; « Révoquer » / « Rétablir » per row run the same flow as the
-// content pages. The API is the authority (RolesGuard): a stale action answers 409 and the list refreshes.
-import { useEffect, useState } from 'react';
+// AD-4: « Contenus » section of the admin console. Published works or illustrations with their moderation
+// state, on the shared admin table (AD-1): the type is a URL key, « Statut » a multi filter, « Révoquer » /
+// « Rétablir » per row run the same flow as the content pages, « Masquer » / « Rétablir » act on a selection.
+// The API is the authority (RolesGuard): a stale action answers 409 and the list refreshes.
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
+  CONTENT_MOTIF_MAX,
   CONTENT_TYPES,
-  CONTENT_VISIBILITY_FILTERS,
   CONTENT_VISIBILITY_LABEL,
   type AdminContentItem,
+  type ContentBulkStatus,
   type ContentType,
-  type ContentVisibilityFilter,
 } from '@encre-et-plume/shared';
-import { getAdminContent } from '../../lib/api';
+import { adminBulk } from '../../lib/api';
 import { coverStyle } from '../../lib/cover';
-import { useFetchState } from '../../lib/useFetchState';
 import Parts from '../Parts';
-import Spinner from '../Spinner';
+import Toast from '../Toast';
+import { MenuItem } from '../OverflowMenu';
 import { useContentModeration } from '../moderation/ContentModeration';
+import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTable';
+import BulkDialog from './table/BulkDialog';
 
+const TOAST_MS = 4000;
+const fmt = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const TYPE_LABEL: Record<ContentType, string> = { work: 'Œuvres', illustration: 'Illustrations' };
-
-/** A labelled group of toggle chips; the selected one carries aria-pressed. */
-function Chips<T extends string>({ label, value, options, labels, onChange, dataAttr }: {
-  label: string;
-  value: T;
-  options: readonly T[];
-  labels: Record<T, string>;
-  onChange: (v: T) => void;
-  dataAttr?: Record<string, string>;
-}) {
-  return (
-    <div role="group" aria-label={label} {...dataAttr} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-      {options.map((o) => (
-        <button
-          key={o}
-          type="button"
-          aria-pressed={o === value}
-          onClick={() => onChange(o)}
-          className={`ep-btn-compact ep-btn-compact--${o === value ? 'dark' : 'secondary'}`}
-          style={{ minHeight: 44, padding: '0 14px' }}
-        >
-          {labels[o]}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function State({ item }: { item: AdminContentItem }) {
   if (item.state === 'masque') {
@@ -66,19 +44,57 @@ function State({ item }: { item: AdminContentItem }) {
   return <span style={{ color: 'var(--muted)' }}>{CONTENT_VISIBILITY_LABEL.visible}</span>;
 }
 
-export default function ContentAdmin() {
-  const [type, setType] = useState<ContentType>('work');
-  const [filter, setFilter] = useState<ContentVisibilityFilter>('tous');
-  const [page, setPage] = useState(1);
-  const { state, data, retry } = useFetchState(() => getAdminContent({ type, visibility: filter, page }), [type, filter, page]);
-  // The row may leave the current filter: refetch rather than patch it in place.
-  const moderation = useContentModeration(type, () => retry());
+const FILTERS: AdminFilter[] = [
+  { key: 'visibility', label: 'Statut', kind: 'multi', options: (['visible', 'signale', 'masque'] as const).map((v) => ({ value: v, label: CONTENT_VISIBILITY_LABEL[v] })) },
+];
 
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
-  // A decision may have emptied the last page: step back instead of stranding on « Aucun contenu ».
-  useEffect(() => {
-    if (data && page > 1 && data.items.length === 0) setPage(totalPages);
-  }, [data, page, totalPages]);
+export default function ContentAdmin() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const sp = useSearchParams();
+  const type: ContentType = sp.get('type') === 'illustration' ? 'illustration' : 'work';
+  const [refresh, setRefresh] = useState(0);
+  const [bulk, setBulk] = useState<{ status: ContentBulkStatus; rows: AdminContentItem[]; done: () => void } | null>(null);
+  // The row may leave the current filter: refetch rather than patch it in place.
+  const moderation = useContentModeration(type, () => setRefresh((n) => n + 1));
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  const say = (message: string) => {
+    setToast(message);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+  };
+
+  // The type is a URL key like the table's own state; changing it drops the page and the selection.
+  const setType = (t: ContentType) => {
+    const next = new URLSearchParams(sp.toString());
+    if (t === 'work') next.delete('type');
+    else next.set('type', t);
+    next.delete('page');
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  const columns: AdminColumn<AdminContentItem>[] = [
+    {
+      key: 'title',
+      label: type === 'work' ? 'Œuvre' : 'Illustration',
+      sortable: true,
+      maxWidth: 360,
+      render: (item) => (
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span aria-hidden="true" style={{ width: 17, height: 22, flex: 'none', border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(item.id, item.cover) }} />
+          <Link href={item.path} style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {item.title}
+          </Link>
+        </span>
+      ),
+    },
+    { key: 'creators', label: 'Crédits', render: (item) => <span style={{ color: 'var(--muted)' }}>{item.creatorNames.join(', ')}</span> },
+    { key: 'publishedAt', label: 'Publication', sortable: true, render: (item) => (item.publishedAt ? fmt(item.publishedAt) : '') },
+    { key: 'state', label: 'Statut', render: (item) => <State item={item} /> },
+  ];
 
   return (
     <section aria-labelledby="admin-content-title">
@@ -87,122 +103,75 @@ export default function ContentAdmin() {
       </h2>
       <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>Révoquer rend un contenu invisible pour le public, sans le supprimer.</p>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-        <Chips
-          label="Type de contenu"
-          value={type}
-          options={CONTENT_TYPES}
-          labels={TYPE_LABEL}
-          onChange={(t) => {
-            setType(t);
-            setPage(1);
-          }}
-        />
-        <Chips
-          label="Filtrer par visibilité"
-          value={filter}
-          options={CONTENT_VISIBILITY_FILTERS}
-          labels={CONTENT_VISIBILITY_LABEL}
-          dataAttr={{ 'data-oeuvrefilter': CONTENT_VISIBILITY_LABEL[filter] }}
-          onChange={(f) => {
-            setFilter(f);
-            setPage(1);
-          }}
-        />
+      <div role="group" aria-label="Type de contenu" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+        {CONTENT_TYPES.map((t) => (
+          <button
+            key={t}
+            type="button"
+            aria-pressed={t === type}
+            onClick={() => setType(t)}
+            className={`ep-btn-compact ep-btn-compact--${t === type ? 'dark' : 'secondary'}`}
+            style={{ minHeight: 44, padding: '0 14px' }}
+          >
+            {TYPE_LABEL[t]}
+          </button>
+        ))}
       </div>
 
-      {state === 'error' ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger les contenus.</p>
-          <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px' }}>
-            Réessayer
-          </button>
-        </div>
-      ) : state === 'loading' || !data ? (
-        <div role="status" aria-busy="true" aria-label="Chargement des contenus" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} aria-hidden="true" style={{ height: 68, borderBottom: '1px solid var(--line)', background: 'var(--surface2)', opacity: 0.5 + i * 0.1 }} />
-          ))}
-        </div>
-      ) : data.items.length === 0 ? (
-        <div className="ep-card" style={{ padding: 17 }}>
-          <p style={{ margin: 0, color: 'var(--muted)', fontWeight: 500 }}>Aucun contenu</p>
-        </div>
-      ) : (
-        <div className="ep-card" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid var(--ink)', textAlign: 'left' }}>
-                <th scope="col" style={cell}>{type === 'work' ? 'Œuvre' : 'Illustration'}</th>
-                <th scope="col" style={cell}>Crédits</th>
-                <th scope="col" style={cell}>Statut</th>
-                <th scope="col" style={cell}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((item) => (
-                <tr key={item.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                  <td style={cell}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 180 }}>
-                      <span aria-hidden="true" style={{ width: 34, height: 44, flex: 'none', border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(item.id, item.cover) }} />
-                      <Link href={item.path} style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
-                        {item.title}
-                      </Link>
-                    </span>
-                  </td>
-                  <td style={{ ...cell, color: 'var(--muted)' }}>{item.creatorNames.join(', ')}</td>
-                  <td style={cell}>
-                    <State item={item} />
-                  </td>
-                  <td style={cell}>
-                    {item.state === 'masque' ? (
-                      <button
-                        type="button"
-                        className="ep-btn-success"
-                        aria-label={`Rétablir, ${item.title}`}
-                        aria-disabled={moderation.busyId === item.id}
-                        onClick={() => moderation.busyId !== item.id && moderation.restore(item.id)}
-                        style={{ minHeight: 44, padding: '0 14px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                      >
-                        {moderation.busyId === item.id && <Spinner />}
-                        Rétablir
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="ep-btn-danger-outline"
-                        aria-label={`Révoquer, ${item.title}`}
-                        onClick={() => moderation.revoke(item.id)}
-                        style={{ minHeight: 44, padding: '0 14px', whiteSpace: 'nowrap' }}
-                      >
-                        Révoquer
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <AdminTable<AdminContentItem>
+        path="/admin/content"
+        title={TYPE_LABEL[type]}
+        countLabel={(n) => `${n} ${type === 'work' ? (n === 1 ? 'œuvre' : 'œuvres') : n === 1 ? 'illustration' : 'illustrations'}`}
+        columns={columns}
+        filters={FILTERS}
+        searchPlaceholder="Rechercher un titre"
+        rowActions={(item, close) =>
+          item.state === 'masque' ? (
+            <MenuItem ariaLabel={`Rétablir, ${item.title}`} onClick={() => { close(); moderation.restore(item.id); }}>
+              Rétablir
+            </MenuItem>
+          ) : (
+            <MenuItem ariaLabel={`Révoquer, ${item.title}`} onClick={() => { close(); moderation.revoke(item.id); }}>
+              Révoquer
+            </MenuItem>
+          )
+        }
+        bulkActions={[
+          { label: 'Masquer', intent: 'danger', onRun: (rows, done) => setBulk({ status: 'hidden', rows, done }) },
+          { label: 'Rétablir', intent: 'success', onRun: (rows, done) => setBulk({ status: 'visible', rows, done }) },
+        ]}
+        empty="Aucun contenu"
+        canExport
+        refreshKey={refresh}
+      />
 
-      {data && data.total > data.pageSize && (
-        <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
-          <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Précédent
-          </button>
-          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Page {data.page} sur {totalPages}
-          </span>
-          <button type="button" className="ep-btn-secondary" disabled={page >= totalPages} onClick={() => setPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-            Suivant
-          </button>
-        </nav>
+      {bulk && (
+        <BulkDialog
+          title={bulk.status === 'hidden' ? 'Masquer les contenus' : 'Rétablir les contenus'}
+          confirmLabel={bulk.status === 'hidden' ? 'Masquer' : 'Rétablir'}
+          intent={bulk.status === 'hidden' ? 'danger' : 'success'}
+          reason={{ label: bulk.status === 'hidden' ? 'Motif, transmis aux personnes créditées' : 'Motif du rétablissement', max: CONTENT_MOTIF_MAX }}
+          run={(reason) => adminBulk('/admin/content', { status: bulk.status, reason, ids: bulk.rows.map((r) => ({ type: r.type, id: r.id })) })}
+          labelOf={(id) => bulk.rows.find((r) => r.id === id)?.title ?? id}
+          onClose={(done) => {
+            if (done) {
+              bulk.done();
+              setRefresh((n) => n + 1);
+              say(bulk.status === 'hidden' ? 'Contenus masqués.' : 'Contenus rétablis.');
+            }
+            setBulk(null);
+          }}
+        >
+          <p style={{ margin: 0 }}>
+            {bulk.status === 'hidden'
+              ? `Masquer ${bulk.rows.length} contenu${bulk.rows.length > 1 ? 's' : ''} ? Ils deviennent invisibles pour le public, sans être supprimés. Les personnes créditées reçoivent le motif.`
+              : `Rétablir ${bulk.rows.length} contenu${bulk.rows.length > 1 ? 's' : ''} ? Ils redeviennent visibles pour le public.`}
+          </p>
+        </BulkDialog>
       )}
 
       {moderation.element}
+      <Toast message={toast} />
     </section>
   );
 }
-
-const cell = { padding: '10px 14px', verticalAlign: 'middle' } as const;

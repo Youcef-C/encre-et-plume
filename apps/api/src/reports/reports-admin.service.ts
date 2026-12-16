@@ -1,16 +1,22 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
+  ADMIN_REPORT_FILTERS,
   ADMIN_REPORT_FILTER_STATUSES,
+  REPORT_REASONS,
+  REPORT_REASON_LABEL,
+  REPORT_TARGET_LABEL,
+  REPORT_TARGET_TYPES,
+  type AdminListResponse,
   type AdminReportCounts,
   type AdminReportDetail,
-  type AdminReportFilter,
   type AdminReportItem,
-  type AdminReportsResponse,
+  type ReportBulkAction,
   type ReportActionRequest,
   type ReportAction,
   type ModerationAction,
   type ModerationStatus,
 } from '@encre-et-plume/shared';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { applyModeration, type ModerationKind } from '../moderation/moderation';
@@ -24,8 +30,18 @@ import { MessagesService } from '../messaging/messages.service';
 import type { BanContext } from '@encre-et-plume/shared';
 import { EmailService } from '../email/email.service';
 import { frDay } from '../email/format';
+import { oneOf, pageArgs, runBulk, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+import { receivedReportsWhere } from './received-reports';
 
-const PAGE_SIZE = 20;
+export const REPORTS_LIST_SPEC = {
+  sorts: ['createdAt', 'status', 'targetType'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['status', 'targetType', 'reason', 'reporter', 'target'],
+} as const satisfies AdminListSpec<string, string>;
+export type ReportsListQuery = AdminListQuery<(typeof REPORTS_LIST_SPEC.sorts)[number], (typeof REPORTS_LIST_SPEC.filters)[number]>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REPORT_STATUS_LABEL = { queued: 'à traiter', reviewing: 'en cours', resolved: 'résolu', dismissed: 'résolu' } as const;
 
 /**
  * AD-2: the staff queue on top of Report. Every decision is one transaction: a conditional status
@@ -83,18 +99,60 @@ export class ReportsAdminService {
     return !!(await this.prisma.account.findFirst({ where: { id: author, bannedAt: { not: null } }, select: { id: true } }));
   }
 
-  async list(filter: AdminReportFilter, page: number): Promise<AdminReportsResponse> {
-    const where = { status: { in: ADMIN_REPORT_FILTER_STATUSES[filter] } };
+  private async where(q: ReportsListQuery): Promise<Prisma.ReportWhereInput> {
+    const f = q.filters;
+    const groups = oneOf(f.status, ADMIN_REPORT_FILTERS, 'status');
+    const targetType = oneOf(f.targetType, REPORT_TARGET_TYPES, 'targetType');
+    const reason = oneOf(f.reason, REPORT_REASONS, 'reason');
+    const account = (vals: string[] | undefined, key: string) => {
+      if (vals === undefined) return undefined;
+      if (vals.length !== 1 || !UUID.test(vals[0]!)) throw new BadRequestException(`Filtre invalide : ${key}`);
+      return vals[0]!;
+    };
+    const reporter = account(f.reporter, 'reporter');
+    const target = account(f.target, 'target');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    const and: Prisma.ReportWhereInput[] = [];
+    if (target) and.push(await receivedReportsWhere(this.prisma, target));
+    return {
+      ...(groups ? { status: { in: groups.flatMap((g) => ADMIN_REPORT_FILTER_STATUSES[g]) } } : {}),
+      ...(targetType ? { targetType: { in: targetType } } : {}),
+      ...(reason ? { reason: { in: reason } } : {}),
+      ...(reporter ? { reporterId: reporter } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ targetTitle: contains(q.q) }, { targetOwnerName: contains(q.q) }] } : {}),
+      ...(and.length ? { AND: and } : {}),
+    };
+  }
+
+  private orderBy(q: ReportsListQuery): Prisma.ReportOrderByWithRelationInput[] {
+    return [{ [q.sort]: q.dir }, { id: 'desc' }];
+  }
+
+  async list(q: ReportsListQuery): Promise<AdminListResponse<AdminReportItem>> {
+    const where = await this.where(q);
     const [rows, total] = await Promise.all([
-      this.prisma.report.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
-      }),
+      this.prisma.report.findMany({ where, orderBy: this.orderBy(q), ...pageArgs(q) }),
       this.prisma.report.count({ where }),
     ]);
-    return { items: rows.map(toItem), total, page, pageSize: PAGE_SIZE };
+    return { items: rows.map(toItem), total, page: q.page, size: q.size };
+  }
+
+  async count(q: ReportsListQuery): Promise<number> {
+    return this.prisma.report.count({ where: await this.where(q) });
+  }
+
+  /** CSV rows: the table's columns (no details text, no reporter). */
+  async exportRows(q: ReportsListQuery, skip: number, take: number): Promise<(string | Date)[][]> {
+    const rows = await this.prisma.report.findMany({ where: await this.where(q), orderBy: this.orderBy(q), skip, take });
+    return rows.map((r) => [r.createdAt, `${REPORT_TARGET_LABEL[r.targetType]}${r.targetTitle ? ` « ${r.targetTitle} »` : ''}`, REPORT_REASON_LABEL[r.reason], REPORT_STATUS_LABEL[r.status]]);
+  }
+
+  /** « Classer sans suite » / « Marquer comme traité » on many reports: the single-report `act`, one by one (the note is required). */
+  bulk(actorId: string, action: ReportBulkAction, note: string, ids: string[]) {
+    const n = note.trim();
+    if (!n) throw new BadRequestException('Une note est requise.');
+    return runBulk(ids, (id) => this.act(id, actorId, { action, note: n }));
   }
 
   async counts(): Promise<AdminReportCounts> {

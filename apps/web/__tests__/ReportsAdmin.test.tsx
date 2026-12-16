@@ -6,8 +6,10 @@ import type { AccountSummary } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 import ReportsAdmin from '../components/admin/ReportsAdmin';
 
-const api = vi.hoisted(() => ({ getAdminReports: vi.fn(), getAdminReport: vi.fn(), actOnReport: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'), getAdminReport: vi.fn(), actOnReport: vi.fn() }));
 vi.mock('../lib/api', () => api);
+let search = '';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/admin/signalements', useSearchParams: () => new URLSearchParams(search) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...rest}>
@@ -17,30 +19,30 @@ vi.mock('next/link', () => ({
 }));
 
 const item = { id: 'r1', targetType: 'work', targetTitle: 'Néon Sutra', targetOwnerName: 'Aya', reason: 'spam', status: 'queued', createdAt: '2026-12-01T10:00:00.000Z' } as const;
-const LIST: AdminReportsResponse = { items: [item, { ...item, id: 'r2', targetType: 'profile', targetTitle: 'Théo M.', reason: 'usurpation', status: 'reviewing' }], total: 2, page: 1, pageSize: 20 };
+const LIST: AdminReportsResponse = { items: [item, { ...item, id: 'r2', targetType: 'profile', targetTitle: 'Théo M.', reason: 'usurpation', status: 'reviewing' }], total: 2, page: 1, size: 25 };
 const DETAIL: AdminReportDetail = {
   ...item, targetId: 'w1', targetPath: '/oeuvre/neon-sutra', details: 'Pub répétée', reporterName: 'Sam', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, targetBanned: false, history: [],
 };
 
 beforeEach(() => {
-  api.getAdminReports.mockReset().mockResolvedValue(LIST);
+  api.adminList.mockReset().mockResolvedValue(LIST);
   api.getAdminReport.mockReset().mockResolvedValue(DETAIL);
   api.actOnReport.mockReset();
 });
 
 describe('ReportsAdmin (AD-2)', () => {
-  it('lists the queue with the four columns and text statuses, defaulting to à traiter', async () => {
+  it('lists the reports as a table with text statuses and row actions', async () => {
     render(<ReportsAdmin />);
     expect(await screen.findByText('« Néon Sutra »')).toBeInTheDocument();
-    for (const h of ['Contenu', 'Motif', 'Statut', 'Action']) expect(screen.getByRole('columnheader', { name: h })).toBeInTheDocument();
-    expect(api.getAdminReports).toHaveBeenCalledWith({ status: 'a_traiter', page: 1 });
+    for (const h of ['Date', 'Contenu', 'Motif', 'Statut', 'Actions']) expect(screen.getByRole('columnheader', { name: h })).toBeInTheDocument();
+    expect(api.adminList).toHaveBeenCalledWith('/admin/reports', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
     expect(screen.getByText('à traiter')).toBeInTheDocument();
     expect(screen.getByText('en cours')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Examiner, Œuvre « Néon Sutra », Spam/ })).toBeInTheDocument();
   });
 
   it('shows « Aucun signalement » for an empty queue', async () => {
-    api.getAdminReports.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+    api.adminList.mockResolvedValue({ items: [], total: 0, page: 1, size: 25 });
     render(<ReportsAdmin />);
     expect(await screen.findByText('Aucun signalement')).toBeInTheDocument();
   });
@@ -63,7 +65,7 @@ describe('ReportsAdmin (AD-2)', () => {
     await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
     await user.click(await screen.findByRole('button', { name: 'Prendre en charge' }));
     expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'claim', note: undefined });
-    expect(api.getAdminReports).toHaveBeenCalledTimes(2);
+    expect(api.adminList).toHaveBeenCalledTimes(2);
   });
 
   it('blocks « Marquer comme traité » until a note is given', async () => {
@@ -106,7 +108,7 @@ describe('ReportsAdmin (AD-2)', () => {
     await user.click(await screen.findByRole('button', { name: 'Rejeter' }));
     await screen.findByText('Ce signalement a déjà été pris en charge ou clos.');
     expect(api.getAdminReport).toHaveBeenCalledTimes(2);
-    expect(api.getAdminReports).toHaveBeenCalledTimes(2);
+    expect(api.adminList).toHaveBeenCalledTimes(2);
   });
 
   it('shows a spinner while the action runs and keeps focus on the acting button', async () => {
@@ -124,18 +126,41 @@ describe('ReportsAdmin (AD-2)', () => {
     await waitFor(() => expect(screen.queryByText('Enregistrement en cours')).not.toBeInTheDocument());
   });
 
-  it('steps back a page when the current one comes back empty', async () => {
-    api.getAdminReports
-      .mockResolvedValueOnce({ items: [item], total: 21, page: 1, pageSize: 20 })
-      .mockResolvedValueOnce({ items: [], total: 20, page: 2, pageSize: 20 })
-      .mockResolvedValue({ items: [item], total: 20, page: 1, pageSize: 20 });
-    const user = userEvent.setup();
+  it('reads the reporter and the target from the URL, so the user page links land filtered', async () => {
+    search = 'reporter=u1&target=u2';
     render(<ReportsAdmin />);
     await screen.findByText('« Néon Sutra »');
-    await user.click(screen.getByRole('button', { name: 'Suivant' }));
-    expect(await screen.findByText('« Néon Sutra »')).toBeInTheDocument();
-    expect(api.getAdminReports).toHaveBeenLastCalledWith({ status: 'a_traiter', page: 1 });
+    expect(api.adminList).toHaveBeenCalledWith('/admin/reports', expect.objectContaining({ filters: { reporter: ['u1'], target: ['u2'] } }));
+    search = '';
   });
+
+  it('the row menu offers « Examiner »', async () => {
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click((await screen.findAllByRole('button', { name: /Actions/ }))[0]);
+    await user.click(await screen.findByRole('menuitem', { name: /Examiner, Œuvre « Néon Sutra »/ }));
+    expect(await screen.findByRole('dialog', { name: 'Examiner le signalement' })).toBeInTheDocument();
+  });
+
+  it('bulk: a decision needs a note, then refreshes the nav badge', async () => {
+    const user = userEvent.setup();
+    const changed = vi.fn();
+    window.addEventListener('admin-reports-changed', changed);
+    api.adminBulk.mockResolvedValue({ done: 2, failed: [] });
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('checkbox', { name: 'Tout sélectionner' }));
+    await user.click(screen.getByRole('button', { name: 'Classer sans suite' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Classer sans suite' }));
+    expect(await within(dialog).findByText('Ce champ est obligatoire.')).toBeInTheDocument();
+    expect(api.adminBulk).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText(/Note de décision/), 'Sans objet');
+    await user.click(within(dialog).getByRole('button', { name: 'Classer sans suite' }));
+    expect(api.adminBulk).toHaveBeenCalledWith('/admin/reports', { action: 'dismiss', note: 'Sans objet', ids: ['r1', 'r2'] });
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    window.removeEventListener('admin-reports-changed', changed);
+  });
+
 
   describe('content moderation (AD-5)', () => {
     const COMMENT = { ...DETAIL, targetType: 'comment' as const, targetTitle: 'Commentaire de Aya', targetStatus: 'visible' as const };
@@ -200,7 +225,7 @@ describe('ReportsAdmin (MC-10 message reports)', () => {
   const message = { ...DETAIL, id: 'r7', targetType: 'message' as const, targetTitle: null, targetOwnerName: 'Nadia B.', targetId: 'm1', targetPath: '/admin/messages/conv-1' };
 
   it('lists a message report by its sender, never its text', async () => {
-    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    api.adminList.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
     render(<ReportsAdmin />);
     expect(await screen.findByRole('button', { name: 'Examiner, Message privé, Spam' })).toBeInTheDocument();
     expect(screen.getByText('de Nadia B.')).toBeInTheDocument();
@@ -208,7 +233,7 @@ describe('ReportsAdmin (MC-10 message reports)', () => {
   });
 
   it('the panel opens the conversation through AD-11 with this report as the purpose, and offers no content action', async () => {
-    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    api.adminList.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
     api.getAdminReport.mockResolvedValue(message);
     const user = userEvent.setup();
     render(<ReportsAdmin />);
@@ -222,7 +247,7 @@ describe('ReportsAdmin (MC-10 message reports)', () => {
   it('« Retirer le message » asks first, with a note, then removes it (AD-5 two-step destroy)', async () => {
     api.getAdminReport.mockResolvedValue({ ...message, targetStatus: 'visible' });
     api.actOnReport.mockResolvedValue({ ...message, targetStatus: 'deleted', status: 'resolved' });
-    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    api.adminList.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
     const user = userEvent.setup();
     render(<ReportsAdmin />);
     await user.click(await screen.findByRole('button', { name: /Examiner, Message/ }));
@@ -239,7 +264,7 @@ describe('ReportsAdmin (MC-10 message reports)', () => {
   it('a removed message can be put back (« Rétablir le message »)', async () => {
     api.getAdminReport.mockResolvedValue({ ...message, targetStatus: 'deleted', status: 'resolved' });
     api.actOnReport.mockResolvedValue({ ...message, targetStatus: 'visible', status: 'resolved' });
-    api.getAdminReports.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
+    api.adminList.mockResolvedValue({ ...LIST, items: [{ ...item, id: 'r7', targetType: 'message', targetTitle: null, targetOwnerName: 'Nadia B.' }] });
     const user = userEvent.setup();
     render(<ReportsAdmin />);
     await user.click(await screen.findByRole('button', { name: /Examiner, Message/ }));
