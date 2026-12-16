@@ -36,8 +36,7 @@ import { apiErrorMessage } from './apiError';
 import { useSession } from './session';
 import { useUnreadCounts } from './unread';
 
-const API_ORIGIN =
-  (process.env.NEXT_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3001';
+import { API_ORIGIN } from './api-origin';
 
 const TYPING_EXPIRY_MS = 4000;
 

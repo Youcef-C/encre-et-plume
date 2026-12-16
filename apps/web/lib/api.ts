@@ -62,8 +62,9 @@ import type {
   ShareTargetType,
 } from '@encre-et-plume/shared';
 
-const BASE =
-  (process.env.NEXT_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3001';
+import { API_ORIGIN } from './api-origin';
+
+const BASE = API_ORIGIN;
 
 // F-9/F-21: the last API response's correlation id, read from the x-request-id header
 // (needs CORS `exposedHeaders: ['x-request-id']`). Enriches the bug-report context.
