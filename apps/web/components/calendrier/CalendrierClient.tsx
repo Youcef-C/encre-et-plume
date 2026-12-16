@@ -5,7 +5,7 @@
 // the segmented « Semaine / Mois » switch reuses the Studio « Chemin de fer / Table / Atelier » idiom as buttons;
 // week days are day-grouped lists (headed columns on desktop, a single column under 1000px) rather than a
 // table; filters are the OnBrand multi-selects with removable chips; « Mes séries » only for signed-in viewers.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import Link from 'next/link';
 import { CATALOG_FORMATS, GENRES } from '@encre-et-plume/shared';
 import type { ReleaseContest, ReleaseItem } from '@encre-et-plume/shared';
@@ -14,7 +14,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
 import { coverStyle } from '../../lib/cover';
-import { addDays, dayKey, dayStart, periodRange, shiftAnchor, weekBands, type CalendarView } from '../../lib/calendrier';
+import { addDays, dayKey, dayStart, periodRange, shiftAnchor, weekBands, type CalendarView, type ContestBand } from '../../lib/calendrier';
 import Cover18Overlay from '../age/Cover18Overlay';
 import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import GenreChip from '../GenreChip';
@@ -40,12 +40,11 @@ function ReleaseCard({ item }: { item: ReleaseItem }) {
           <Cover18Overlay is18plus={item.is18plus} cleared={cleared} label="Œuvre 18+" />
         </span>
         <span className="ep-cal-text" aria-hidden="true">
-          <span className="ep-cal-l1"><span className="ep-cal-time">{time(item.releaseAt)}</span><b title={item.workTitle}>{item.workTitle}</b></span>
-          <Parts lead items={[`Chapitre ${item.chapterNumber}`, item.chapterTitle]} />
-        </span>
-        <span className="ep-cal-badges" aria-hidden="true">
-          {item.premium && <span className="ep-cal-badge"><LockIcon size={11} /> Premium</span>}
-          {out && <span className="ep-cal-badge" data-out="true">Sorti</span>}
+          <b className="ep-cal-title" title={item.workTitle}>{item.workTitle}</b>
+          <span className="ep-cal-l2">
+            <span className="ep-cal-chap">{[`Chapitre ${item.chapterNumber}`, item.chapterTitle].filter(Boolean).join(', ')}</span>
+            {item.premium && <span className="ep-cal-badge"><LockIcon size={11} /> Premium</span>}
+          </span>
         </span>
       </Link>
     </li>
@@ -55,8 +54,9 @@ function ReleaseCard({ item }: { item: ReleaseItem }) {
 const longDate = (iso: string) => fr(new Date(iso), { day: 'numeric', month: 'long' });
 
 /** The contests of one week row as bands over the 7 columns (the prototype's CALENDRIER idea); stacked lanes when they overlap. */
-function Bands({ weekStart, contests }: { weekStart: Date; contests: ReleaseContest[] }) {
-  const bands = weekBands(weekStart, contests);
+const laneCount = (bands: { lane: number }[]) => bands.reduce((m, b) => Math.max(m, b.lane + 1), 0);
+
+function Bands({ bands }: { bands: ContestBand[] }) {
   if (!bands.length) return null;
   return (
     <div className="ep-cal-bands">
@@ -116,7 +116,8 @@ export default function CalendrierClient() {
     ? `${fr(period.start, { day: 'numeric', month: 'long' })} au ${fr(addDays(period.end, -1), { day: 'numeric', month: 'long', year: 'numeric' })}`
     : fr(anchor, { month: 'long', year: 'numeric' });
   const noun = view === 'semaine' ? 'Semaine' : 'Mois';
-  const empty = !feed.data || feed.state !== 'ready' ? false : items.length === 0 && contests.length === 0;
+  const empty = !feed.data || feed.state !== 'ready' ? false : items.length === 0 && (contests.length === 0 || (scope === 'mine' && !!account));
+  const hasCal = items.length > 0 || contests.length > 0;
   const selectedItems = selected ? byDay.get(selected) ?? [] : [];
 
   return (
@@ -180,9 +181,9 @@ export default function CalendrierClient() {
         )}
       </div>
 
-      {feed.state === 'ready' && !empty && view === 'semaine' && (
-        <section className="ep-cal-wk" aria-label={`Semaine du ${label}`}>
-          <Bands weekStart={period.start} contests={contests} />
+      {feed.state === 'ready' && hasCal && view === 'semaine' && (
+        <section className="ep-cal-wk" aria-label={`Semaine du ${label}`} style={{ '--lanes': laneCount(weekBands(period.start, contests)) } as CSSProperties}>
+          <Bands bands={weekBands(period.start, contests)} />
           <div className="ep-cal-week">
             {days.map((d) => {
               const k = dayKey(d);
@@ -207,13 +208,13 @@ export default function CalendrierClient() {
         </section>
       )}
 
-      {feed.state === 'ready' && !empty && view === 'mois' && (
+      {feed.state === 'ready' && hasCal && view === 'mois' && (
         <>
           <div className="ep-cal-month" role="group" aria-label={`Mois de ${label}`}>
             <div className="ep-cal-wkcells">{days.slice(0, 7).map((d) => <span key={d.getDay()} className="ep-cal-dow" aria-hidden="true">{fr(d, { weekday: 'short' })}</span>)}</div>
             {Array.from({ length: period.days / 7 }, (_, w) => (
-              <div key={w} className="ep-cal-wkrow">
-                <Bands weekStart={addDays(period.start, w * 7)} contests={contests} />
+              <div key={w} className="ep-cal-wkrow" style={{ '--lanes': laneCount(weekBands(addDays(period.start, w * 7), contests)) } as CSSProperties}>
+                <Bands bands={weekBands(addDays(period.start, w * 7), contests)} />
                 <div className="ep-cal-wkcells">
             {days.slice(w * 7, w * 7 + 7).map((d) => {
               const k = dayKey(d);

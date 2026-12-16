@@ -54,7 +54,6 @@ describe('CalendrierClient (DR-15)', () => {
     render(<CalendrierClient />);
     expect(await screen.findByRole('link', { name: /Lames de Brume, chapitre 13/ })).toHaveAttribute('href', '/lecteur/lames-de-brume?chapitre=13');
     expect(screen.getByRole('link', { name: /Onibi.*premium verrouillé/ })).toHaveAttribute('href', '/oeuvre/onibi');
-    expect(screen.getAllByText('Sorti')).toHaveLength(2);
     expect(screen.getAllByText('Premium')).toHaveLength(1);
   });
 
@@ -105,21 +104,20 @@ describe('CalendrierClient (DR-15)', () => {
     expect(card).toBe(today[0]);
     expect(within(card).getAllByRole('listitem')).toHaveLength(1);
     expect(within(card).getByText('Premium')).toBeInTheDocument();
-    expect(within(card).getByText('Chapitre 13')).toBeInTheDocument();
-    expect(within(card).getByText(/^\d\d:\d\d$/)).toBeInTheDocument();
+    expect(within(card).getByText(/^Chapitre 13/)).toBeInTheDocument();
     expect(within(card).queryByRole('button')).not.toBeInTheDocument();
     expect(card.closest('.ep-cal-week')).not.toBeNull();
     expect(cards.filter((c) => within(c).queryByText('Aucune sortie'))).toHaveLength(6);
   });
 
-  it('Premium and Sorti badges are always rendered (never display:none), narrow screens wrap them to a second line in CSS', async () => {
+  it('rows show title, faded chapter and the Premium badge only (no time, no Sorti)', async () => {
     vi.mocked(api.getReleases).mockResolvedValue({ items: [item({ premium: true, status: 'published', releaseAt: at(0) })], truncated: false, contests: [] });
     render(<CalendrierClient />);
     await screen.findByRole('link', { name: /Lames de Brume/ });
-    for (const t of ['Premium', 'Sorti']) expect(screen.getByText(t)).toBeVisible();
-    expect(screen.getByText('Sorti').closest('.ep-cal-badges')).not.toHaveStyle({ display: 'none' });
+    expect(screen.getByText('Premium')).toBeVisible();
+    expect(screen.queryByText('Sorti')).not.toBeInTheDocument(); // the aria-label still says it
+    expect(screen.queryByText(/^\d\d:\d\d$/)).not.toBeInTheDocument();
     const css = readFileSync(resolve(__dirname, '../components/calendrier/calendrier.css'), 'utf8');
-    expect(css).not.toMatch(/\.ep-cal-badges \{ display: none/);
     expect(css).toMatch(/min-width: 1024px\) \{[^@]*\.ep-cal-week \{ grid-template-columns: repeat\(7, minmax\(0, 1fr\)\)/);
   });
 
@@ -165,6 +163,18 @@ describe('CalendrierClient contest bands (DR-15)', () => {
     const lines = screen.getAllByTestId('cal-cline');
     expect(lines.length).toBe(3 + 5);
     expect(lines[0]).toHaveTextContent(/Concours : Encrage, jusqu'au \d+ \w+/);
+  });
+
+  it('« Mes séries »: a contest never hides the Ma liste empty state; bands stay', async () => {
+    session.account = { id: 'me' };
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [], truncated: false, contests: [contest('k1', 'Encrage', 1, 3)] });
+    const user = userEvent.setup();
+    render(<CalendrierClient />);
+    await screen.findAllByTestId('cal-band');
+    expect(screen.queryByText(/Ajoutez une œuvre à Ma liste/)).not.toBeInTheDocument(); // « Toutes »: calendar only
+    await user.click(screen.getByRole('button', { name: 'Mes séries' }));
+    expect(await screen.findByText(/Ajoutez une œuvre à Ma liste pour retrouver ses sorties ici\./)).toBeInTheDocument();
+    expect(screen.getAllByTestId('cal-band').length).toBeGreaterThan(0);
   });
 
   it('a contest running past the week continues on the next week row of the month view', async () => {
