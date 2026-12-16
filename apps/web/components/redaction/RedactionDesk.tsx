@@ -26,7 +26,7 @@ const grid = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(20
 const LINKS = [
   { href: '/admin/signalements', label: 'Signalements', hint: 'Traiter la file des signalements' },
   { href: '/admin/contenus', label: 'Contenus', hint: 'Mettre une œuvre ou une illustration hors ligne, ou la rétablir' },
-  { href: '/admin/appels', label: 'Appels', hint: 'Suivre les appels à collaboration' },
+  { href: '/admin/appels', label: 'Appels de sanctions', hint: 'Trancher les contestations de sanctions' },
 ] as const;
 
 export default function RedactionDesk() {

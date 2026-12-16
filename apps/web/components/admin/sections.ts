@@ -15,7 +15,7 @@ export interface AdminSection {
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: '/admin/signalements', label: 'Signalements', roles: ['admin', 'maintainer'], badge: 'reports' },
   { href: '/admin/assistance', label: 'Assistance', roles: ['admin', 'maintainer'] },
-  { href: '/admin/appels', label: 'Appels', roles: ['admin', 'maintainer'] },
+  { href: '/admin/appels', label: 'Appels de sanctions', roles: ['admin', 'maintainer'] },
   { href: '/admin/contenus', label: 'Contenus', roles: ['admin', 'maintainer'] },
   { href: '/admin/concours', label: 'Concours', roles: ['admin', 'maintainer'], badge: 'contests' }, // AD-9: awaiting approval
   { href: '/admin/articles', label: 'Actualités', roles: ['admin', 'maintainer'] },

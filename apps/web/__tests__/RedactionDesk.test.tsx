@@ -25,6 +25,9 @@ describe('RedactionDesk (PE-7)', () => {
     const nav = await screen.findByRole('navigation', { name: 'Outils de la rédaction' });
     expect(within(nav).getByRole('link', { name: /Signalements/ })).toHaveAttribute('href', '/admin/signalements');
     expect(within(nav).getByRole('link', { name: /Contenus/ })).toHaveAttribute('href', '/admin/contenus');
+    const appels = within(nav).getByRole('link', { name: /Appels de sanctions/ });
+    expect(appels).toHaveAttribute('href', '/admin/appels');
+    expect(appels).toHaveTextContent('Trancher les contestations de sanctions');
   });
 
   it('offers a retry on a terminal failure', async () => {

@@ -89,5 +89,18 @@ describe('Articles admin (AD-8)', () => {
     expect(api.getMyContests).toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Voir plus de concours' })).toBeInTheDocument();
     expect(await screen.findByText('Voir le concours →')).toBeInTheDocument(); // the preview carries the CONCOURS LIÉ sidebar
+    expect(screen.getByRole('link', { name: /Voir le concours/ })).toHaveAttribute('href', '/espace-editeur/concours/c1');
+  });
+
+  it('the staff preview links the linked contest to the admin page', async () => {
+    role.effectiveRole = 'admin';
+    api.getAdminArticle.mockResolvedValue(art({ contest: { id: 'c1', title: 'Prix Kodama' } }));
+    api.getAdminContests.mockResolvedValue({ items: [{ id: 'c1', title: 'Prix Kodama', theme: 'Premiers pas', prizes: ['1re place'], deadline: '2027-03-01T00:00:00.000Z' }], nextCursor: null });
+    render(<ArticleEditor id="ar1" />);
+    expect(await screen.findByRole('link', { name: /Voir le concours/ })).toHaveAttribute('href', '/admin/concours/c1');
+  });
+
+  it('labels the sanction appeals section', () => {
+    expect(ADMIN_SECTIONS.find((x) => x.href === '/admin/appels')?.label).toBe('Appels de sanctions');
   });
 });

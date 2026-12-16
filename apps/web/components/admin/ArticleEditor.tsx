@@ -274,7 +274,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
               {/* Rendered and sanitized by the API (the public page's own renderer). */}
               <div className="ep-news-body" dangerouslySetInnerHTML={{ __html: html }} />
             </div>
-            {linked && <ContestSidebar contest={{ id: linked.id, title: linked.title, theme: linked.theme, prizes: linked.prizes, href: `/concours/${linked.id}`, endsAt: linked.deadline }} />}
+            {linked && <ContestSidebar contest={{ id: linked.id, title: linked.title, theme: linked.theme, prizes: linked.prizes, href: `${mode === 'editor' ? '/espace-editeur/concours' : '/admin/concours'}/${linked.id}`, endsAt: linked.deadline }} />}
           </div>
         </div>
       </div>
