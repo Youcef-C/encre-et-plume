@@ -8,18 +8,18 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CATALOG_FORMATS, GENRES } from '@encre-et-plume/shared';
-import type { ReleaseItem } from '@encre-et-plume/shared';
+import type { ReleaseContest, ReleaseItem } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
 import { coverStyle } from '../../lib/cover';
-import { addDays, dayKey, dayStart, periodRange, shiftAnchor, type CalendarView } from '../../lib/calendrier';
+import { addDays, dayKey, dayStart, periodRange, shiftAnchor, weekBands, type CalendarView } from '../../lib/calendrier';
 import Cover18Overlay from '../age/Cover18Overlay';
 import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import GenreChip from '../GenreChip';
 import Parts from '../Parts';
-import { ChevronLeftIcon, ChevronRightIcon, LockIcon } from '../icons';
+import { ChevronLeftIcon, ChevronRightIcon, FlagIcon, LockIcon } from '../icons';
 import './calendrier.css';
 
 const GENRE_OPTIONS = GENRES.map((g) => ({ value: g.fr, label: g.fr }));
@@ -36,12 +36,11 @@ function ReleaseCard({ item }: { item: ReleaseItem }) {
   return (
     <li className="ep-cal-item ep-row-hover">
       <Link href={out && !item.premium ? `/lecteur/${item.workSlug}?chapitre=${item.chapterNumber}` : `/oeuvre/${item.workSlug}`} aria-label={label} className="ep-cal-link">
-        <span className="ep-cal-time" aria-hidden="true">{time(item.releaseAt)}</span>
         <span className="ep-cal-cover" style={coverStyle(item.workId, item.cover)}>
           <Cover18Overlay is18plus={item.is18plus} cleared={cleared} label="Œuvre 18+" />
         </span>
         <span className="ep-cal-text" aria-hidden="true">
-          <b title={item.workTitle}>{item.workTitle}</b>
+          <span className="ep-cal-l1"><span className="ep-cal-time">{time(item.releaseAt)}</span><b title={item.workTitle}>{item.workTitle}</b></span>
           <Parts lead items={[`Chapitre ${item.chapterNumber}`, item.chapterTitle]} />
         </span>
         <span className="ep-cal-badges" aria-hidden="true">
@@ -50,6 +49,35 @@ function ReleaseCard({ item }: { item: ReleaseItem }) {
         </span>
       </Link>
     </li>
+  );
+}
+
+const longDate = (iso: string) => fr(new Date(iso), { day: 'numeric', month: 'long' });
+
+/** The contests of one week row as bands over the 7 columns (the prototype's CALENDRIER idea); stacked lanes when they overlap. */
+function Bands({ weekStart, contests }: { weekStart: Date; contests: ReleaseContest[] }) {
+  const bands = weekBands(weekStart, contests);
+  if (!bands.length) return null;
+  return (
+    <div className="ep-cal-bands">
+      {bands.map((b) => (
+        <Link
+          key={b.id}
+          href={`/concours/${b.id}`}
+          className="ep-cal-band"
+          data-testid="cal-band"
+          data-col={b.col}
+          data-span={b.span}
+          data-lane={b.lane}
+          style={{ gridColumn: `${b.col} / span ${b.span}`, gridRow: b.lane + 1 }}
+          title={b.title}
+          aria-label={`Concours ${b.title}, du ${longDate(b.startAt)} au ${longDate(b.endsAt)}`}
+        >
+          <FlagIcon size={12} />
+          <span>{b.fromPrev ? '↳ ' : ''}{b.title}</span>
+        </Link>
+      ))}
+    </div>
   );
 }
 
@@ -69,6 +97,7 @@ export default function CalendrierClient() {
     fetchKey,
   );
   const items = useMemo(() => feed.data?.items ?? [], [feed.data]);
+  const contests = useMemo(() => feed.data?.contests ?? [], [feed.data]);
   const byDay = useMemo(() => {
     const m = new Map<string, ReleaseItem[]>();
     for (const i of items) m.set(dayKey(new Date(i.releaseAt)), [...(m.get(dayKey(new Date(i.releaseAt))) ?? []), i]);
@@ -87,7 +116,7 @@ export default function CalendrierClient() {
     ? `${fr(period.start, { day: 'numeric', month: 'long' })} au ${fr(addDays(period.end, -1), { day: 'numeric', month: 'long', year: 'numeric' })}`
     : fr(anchor, { month: 'long', year: 'numeric' });
   const noun = view === 'semaine' ? 'Semaine' : 'Mois';
-  const empty = !feed.data || feed.state !== 'ready' ? false : items.length === 0;
+  const empty = !feed.data || feed.state !== 'ready' ? false : items.length === 0 && contests.length === 0;
   const selectedItems = selected ? byDay.get(selected) ?? [] : [];
 
   return (
@@ -124,6 +153,11 @@ export default function CalendrierClient() {
         {format.map((f) => <GenreChip key={f} label={f} onRemove={() => setFormat(format.filter((x) => x !== f))} />)}
       </div>
 
+      <div className="ep-cal-legend" aria-label="Légende">
+        <span><i className="ep-cal-sw" />{scope === 'mine' && account ? 'Sorties de Ma liste' : 'Sorties'}</span>
+        <span><i className="ep-cal-sw ep-cal-sw--contest" />Concours</span>
+      </div>
+
       {feed.data?.truncated && <p role="status" style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Trop de sorties sur cette période, la liste est incomplète. Choisissez une période plus courte ou ajoutez un filtre.</p>}
 
       <div aria-live="polite">
@@ -147,28 +181,41 @@ export default function CalendrierClient() {
       </div>
 
       {feed.state === 'ready' && !empty && view === 'semaine' && (
-        <section className="ep-cal-week" aria-label={`Semaine du ${label}`}>
-          {days.map((d) => {
-            const k = dayKey(d);
-            const ds = byDay.get(k) ?? [];
-            return (
-              <section key={k} className="ep-cal-day" data-today={k === todayKey} aria-labelledby={`cal-${k}`}>
-                <h3 id={`cal-${k}`}>
-                  <span>{fr(d, { weekday: 'long', day: 'numeric' })}</span>
-                  {k === todayKey && <span aria-current="date">Aujourd&apos;hui</span>}
-                </h3>
-                {ds.length ? list(ds) : <span style={{ fontSize: 12, color: 'var(--muted2)' }}>Aucune sortie</span>}
-              </section>
-            );
-          })}
+        <section className="ep-cal-wk" aria-label={`Semaine du ${label}`}>
+          <Bands weekStart={period.start} contests={contests} />
+          <div className="ep-cal-week">
+            {days.map((d) => {
+              const k = dayKey(d);
+              const ds = byDay.get(k) ?? [];
+              const running = contests.filter((c) => dayKey(new Date(c.startAt)) <= k && k <= dayKey(new Date(c.endsAt)));
+              return (
+                <section key={k} className="ep-cal-day" data-today={k === todayKey} data-empty={!ds.length} aria-labelledby={`cal-${k}`}>
+                  <h3 id={`cal-${k}`}>
+                    <span>{fr(d, { weekday: 'long', day: 'numeric' })}</span>
+                    {k === todayKey && <span aria-current="date">Aujourd&apos;hui</span>}
+                  </h3>
+                  {running.map((c) => (
+                    <Link key={c.id} href={`/concours/${c.id}`} className="ep-cal-cline" data-testid="cal-cline">
+                      <FlagIcon size={12} /> Concours : {c.title}, jusqu&apos;au {longDate(c.endsAt)}
+                    </Link>
+                  ))}
+                  {ds.length ? list(ds) : <span style={{ fontSize: 12, color: 'var(--muted2)' }}>Aucune sortie</span>}
+                </section>
+              );
+            })}
+          </div>
         </section>
       )}
 
       {feed.state === 'ready' && !empty && view === 'mois' && (
         <>
           <div className="ep-cal-month" role="group" aria-label={`Mois de ${label}`}>
-            {days.slice(0, 7).map((d) => <span key={d.getDay()} className="ep-cal-dow" aria-hidden="true">{fr(d, { weekday: 'short' })}</span>)}
-            {days.map((d) => {
+            <div className="ep-cal-wkcells">{days.slice(0, 7).map((d) => <span key={d.getDay()} className="ep-cal-dow" aria-hidden="true">{fr(d, { weekday: 'short' })}</span>)}</div>
+            {Array.from({ length: period.days / 7 }, (_, w) => (
+              <div key={w} className="ep-cal-wkrow">
+                <Bands weekStart={addDays(period.start, w * 7)} contests={contests} />
+                <div className="ep-cal-wkcells">
+            {days.slice(w * 7, w * 7 + 7).map((d) => {
               const k = dayKey(d);
               const n = byDay.get(k)?.length ?? 0;
               return (
@@ -188,6 +235,9 @@ export default function CalendrierClient() {
                 </button>
               );
             })}
+                </div>
+              </div>
+            ))}
           </div>
           {selected && (
             <section className="ep-cal-day" aria-label="Sorties du jour choisi">

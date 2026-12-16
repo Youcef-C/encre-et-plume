@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { CATALOG_FORMATS, isWork18Plus, RELEASES_MAX_RANGE_DAYS } from '@encre-et-plume/shared';
-import type { CatalogFormat, ReleaseFollowState, ReleaseItem } from '@encre-et-plume/shared';
+import type { CatalogFormat, ReleaseContest, ReleaseFollowState, ReleaseItem } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
@@ -37,14 +37,14 @@ export class ReleasesService {
     });
   }
 
-  async list(q: ReleasesQuery, viewerId?: string): Promise<{ items: ReleaseItem[]; truncated: boolean }> {
+  async list(q: ReleasesQuery, viewerId?: string): Promise<{ items: ReleaseItem[]; contests: ReleaseContest[]; truncated: boolean }> {
     const from = new Date(q.from ?? '');
     const to = new Date(q.to ?? '');
     if (Number.isNaN(+from) || Number.isNaN(+to) || to <= from) throw new BadRequestException('Période invalide.');
     // + 2 h: a 6-week local-midnight grid spans 42 days plus a DST hour
     if (+to - +from > RELEASES_MAX_RANGE_DAYS * DAY_MS + 2 * 3_600_000) throw new BadRequestException(`La période ne peut pas dépasser ${RELEASES_MAX_RANGE_DAYS} jours.`);
     const mine = q.scope === 'mine';
-    if (mine && !viewerId) return { items: [], truncated: false };
+    if (mine && !viewerId) return { items: [], contests: await this.contests(from, to), truncated: false };
     const genres = list(q.genre);
     const formats = list(q.format).filter((f): f is CatalogFormat => (CATALOG_FORMATS as readonly string[]).includes(f));
 
@@ -86,7 +86,22 @@ export class ReleasesService {
       status: c.status as 'scheduled' | 'published',
       isFollowed: followed.has(c.work.id),
     }));
-    return { items, truncated };
+    return { items, contests: await this.contests(from, to), truncated };
+  }
+
+  /** Published (so approved, not draft/pending/rejected) contests with a deadline that overlap the window; the start falls back to the publication date. */
+  private async contests(from: Date, to: Date): Promise<ReleaseContest[]> {
+    const rows = await this.prisma.contest.findMany({
+      where: {
+        publishedAt: { not: null },
+        endsAt: { gte: from },
+        OR: [{ startAt: { lt: to } }, { startAt: null, publishedAt: { lt: to } }],
+      },
+      orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
+      take: 20,
+      select: { id: true, title: true, startAt: true, publishedAt: true, endsAt: true },
+    });
+    return rows.map((c) => ({ id: c.id, title: c.title, startAt: (c.startAt ?? c.publishedAt!).toISOString(), endsAt: c.endsAt!.toISOString() }));
   }
 
   /** Unknown, unpublished and moderation-hidden works answer the same 404. */
