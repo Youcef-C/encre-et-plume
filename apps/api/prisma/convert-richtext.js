@@ -1,24 +1,20 @@
 'use strict';
 /**
  * AD-8 one-off: article bodies were Markdown and contest description/rules plain text; both are now stored as
- * sanitized HTML. Idempotent: a value that already starts with `<` is left alone, so a re-run converts nothing.
+ * sanitized HTML, and the public read path serves them as stored. So EVERY value goes through the API's own sanitizer
+ * (required straight from the TypeScript source: Node 24 strips the types); a leading `<` is never trusted alone.
  *
- * - Article body: Markdown → HTML (the former renderer: an image with a title becomes a captioned figure), then the
- *   API's own sanitizer (required straight from the TypeScript source: Node 24 strips the types).
- * - Contest text: HTML-escaped, blank-line-separated paragraphs become `<p>`, single newlines `<br>`.
+ * - Article body: one starting with `<` is sanitized as HTML; any other is Markdown, rendered (the former renderer: an
+ *   image with a title becomes a captioned figure) then sanitized.
+ * - Contest text: kept only when it already is sanitizer output (starts with `<` and sanitizing changes nothing);
+ *   otherwise it is plain text: HTML-escaped, blank-line paragraphs as `<p>`, single newlines `<br>`, then sanitized.
  *
+ * Idempotent: the sanitizer's output is a fixed point, so a second run changes no row.
  * Usage (env loaded, CDN_BASE_URL required so images on the CDN are kept): node prisma/convert-richtext.js
  */
 const { Marked } = require('marked');
 const { e2ePrisma } = require('./_e2e-prisma');
 const { sanitizeRichText } = require('../src/richtext/richtext.ts');
-
-const cdn = (process.env.CDN_BASE_URL || '').replace(/\/$/, '');
-if (!cdn) {
-  console.error('CDN_BASE_URL is not set: every image would be dropped. Load the env first.');
-  process.exit(1);
-}
-const mediaBase = `${cdn}/`;
 
 const md = new Marked({
   renderer: {
@@ -29,15 +25,24 @@ const md = new Marked({
   },
 });
 
-const markdownToHtml = (body) => sanitizeRichText(md.parse(body, { async: false }), { mediaBase });
+const startsAsHtml = (v) => v.trimStart().startsWith('<');
 const escape = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const textToHtml = (text) =>
+const paragraphs = (text) =>
   text.replace(/\r\n?/g, '\n').trim().split(/\n\s*\n/).map((p) => `<p>${escape(p.trim()).replace(/\n/g, '<br>')}</p>`).join('');
 
-const prisma = e2ePrisma(2);
+/** The stored form of one article body. */
+function articleHtml(body, mediaBase) {
+  return sanitizeRichText(startsAsHtml(body) ? body : md.parse(body, { async: false }), { mediaBase });
+}
 
-/** Converts every row of `model` whose `fields` are not HTML yet, 500 rows at a time. Returns the rows changed. */
-async function convert(model, fields, toHtml) {
+/** The stored form of one contest text. */
+function contestHtml(text, mediaBase) {
+  if (startsAsHtml(text) && sanitizeRichText(text, { mediaBase }) === text) return text;
+  return sanitizeRichText(paragraphs(text), { mediaBase });
+}
+
+/** Rewrites every row of `model` whose `fields` differ from their stored form, 500 rows at a time. Returns the rows changed. */
+async function convert(prisma, model, fields, toHtml) {
   let cursor;
   let changed = 0;
   for (;;) {
@@ -50,7 +55,10 @@ async function convert(model, fields, toHtml) {
     if (!rows.length) return changed;
     for (const row of rows) {
       const data = {};
-      for (const f of fields) if (row[f] && !row[f].trimStart().startsWith('<')) data[f] = toHtml(row[f]);
+      for (const f of fields) {
+        const next = row[f] ? toHtml(row[f]) : row[f];
+        if (next !== row[f]) data[f] = next;
+      }
       if (Object.keys(data).length) {
         await prisma[model].update({ where: { id: row.id }, data });
         changed++;
@@ -60,13 +68,25 @@ async function convert(model, fields, toHtml) {
   }
 }
 
-(async () => {
-  const articles = await convert('article', ['body'], markdownToHtml);
-  const contests = await convert('contest', ['description', 'rules'], textToHtml);
-  console.log(`convert-richtext: ${articles} article(s) and ${contests} contest(s) converted to HTML.`);
-})()
-  .catch((e) => {
+async function main() {
+  const cdn = (process.env.CDN_BASE_URL || '').replace(/\/$/, '');
+  if (!cdn) throw new Error('CDN_BASE_URL is not set: every image would be dropped. Load the env first.');
+  const mediaBase = `${cdn}/`;
+  const prisma = e2ePrisma(2);
+  try {
+    const articles = await convert(prisma, 'article', ['body'], (v) => articleHtml(v, mediaBase));
+    const contests = await convert(prisma, 'contest', ['description', 'rules'], (v) => contestHtml(v, mediaBase));
+    console.log(`convert-richtext: ${articles} article(s) and ${contests} contest(s) rewritten as sanitized HTML.`);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+module.exports = { articleHtml, contestHtml };
+
+if (require.main === module) {
+  main().catch((e) => {
     console.error(e);
     process.exitCode = 1;
-  })
-  .finally(() => prisma.$disconnect());
+  });
+}
