@@ -44,8 +44,8 @@ export interface UploadControlProps {
    * onUploaded to place each result. Omit for the single-kind behaviour used everywhere else.
    */
   documentKind?: MediaKind;
-  /** MC-4X: `filename` carries the original File.name (documents have no image variants to show). */
-  onUploaded: (media: MediaResponse, filename?: string) => void;
+  /** MC-4X: `filename` carries the original File.name (documents have no image variants to show); AD-8: `size` its bytes (a rich-text attachment shows it). */
+  onUploaded: (media: MediaResponse, filename?: string, size?: number) => void;
   /** Called whenever the busy state changes (busy = cropping | uploading | processing). */
   onBusyChange?: (busy: boolean) => void;
   /** MC-4X: parent cap gate — return a French message to reject a picked file (e.g. its family is full). */
@@ -86,6 +86,7 @@ export default function UploadControl({
   const [dragOver, setDragOver] = useState(false);
   // MC-4X: remember the picked file's name so a document (no image variants) can render it with the check pictogram.
   const fileNameRef = useRef<string | undefined>(undefined);
+  const fileSizeRef = useRef<number | undefined>(undefined);
   const combined = !!documentKind; // ONE box accepting both families
   const isDocument = DOCUMENT_KINDS.has(kind); // single-kind document box (legacy path)
   // The kind a picked file uploads as: doc content-types → documentKind, everything else → kind.
@@ -159,7 +160,7 @@ export default function UploadControl({
           if (abortedRef.current || !mountedRef.current) return;
           if (m.status === 'ready') {
             setPhase({ kind: 'ready', media: m });
-            onUploaded(m, fileNameRef.current);
+            onUploaded(m, fileNameRef.current, fileSizeRef.current);
           } else if (m.status === 'failed') {
             setPhase({ kind: 'error', message: 'Optimisation échouée. Réessayez.' });
           } else if (attempt + 1 >= POLL_MAX_ATTEMPTS) {
@@ -241,6 +242,7 @@ export default function UploadControl({
       return;
     }
     fileNameRef.current = file.name;
+    fileSizeRef.current = file.size;
     if (kind === 'avatar') {
       // Show crop UI first for avatar uploads — no distortion.
       const objectUrl = URL.createObjectURL(file);

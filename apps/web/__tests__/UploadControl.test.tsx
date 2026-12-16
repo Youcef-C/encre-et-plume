@@ -183,7 +183,7 @@ describe('UploadControl — document kind', () => {
     expect(onUploaded).not.toHaveBeenCalled();
   });
 
-  it('uploads a PDF and, once ready, shows the filename and passes it to onUploaded', async () => {
+  it('uploads a PDF and, once ready, shows the filename and passes it and its size to onUploaded', async () => {
     const onUploaded = vi.fn();
     vi.mocked(requestUpload).mockResolvedValue(mockUploadResponse);
     vi.mocked(finalizeMedia).mockResolvedValue({ ...mockMedia, status: 'pending' });
@@ -198,7 +198,7 @@ describe('UploadControl — document kind', () => {
 
     expect(await screen.findByText('scenario.pdf')).toBeInTheDocument();
     await waitFor(() =>
-      expect(onUploaded).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), 'scenario.pdf'),
+      expect(onUploaded).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), 'scenario.pdf', 8),
     );
   });
 });
