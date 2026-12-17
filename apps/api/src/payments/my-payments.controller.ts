@@ -22,7 +22,7 @@ export class MyPaymentsController {
   @UseGuards(SessionGuard)
   @Header('Cache-Control', 'private, no-store')
   async receipt(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest): Promise<StreamableFile> {
-    refuseInViewAs('file'); // Task 25: a private document, never in « Voir en tant que »
+    refuseInViewAs('file', req); // Task 25: a private document, never in « Voir en tant que »
     const { fileName, pdf } = await this.refunds.receipt(req.accountId, id);
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
   }
@@ -32,7 +32,7 @@ export class MyPaymentsController {
   @UseGuards(SessionGuard)
   @Header('Cache-Control', 'private, no-store')
   async creditNote(@Param('id', ParseUUIDPipe) id: string, @Param('refundId', ParseUUIDPipe) refundId: string, @Req() req: AuthRequest): Promise<StreamableFile> {
-    refuseInViewAs('file');
+    refuseInViewAs('file', req);
     const { fileName, pdf } = await this.refunds.creditNote(req.accountId, id, refundId);
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
   }

@@ -24,7 +24,7 @@ import BlockedAccounts from '../../components/settings/BlockedAccounts';
 import { CaretDownIcon } from '../../components/icons';
 import '../../components/settings/settings.css';
 import { useReadOnly } from '../../lib/viewAs';
-import { VIEW_AS_READ_ONLY_MESSAGE } from '@encre-et-plume/shared';
+import { VIEW_AS_READ_ONLY_MESSAGE, VIEW_AS_SECURITY_DATA_MESSAGE } from '@encre-et-plume/shared';
 
 /** One collapsible section card. The open/closed caret is induced: the redesign draws the cards
  *  always open, but the sections stay collapsible (accordion driven by the rail). */
@@ -55,6 +55,7 @@ function ReadOnlyFieldset({ children }: { children: React.ReactNode }) {
 export default function ParametresPage() {
   const { account, loading } = useSession();
   const router = useRouter();
+  const { readOnly } = useReadOnly();
 
   useEffect(() => {
     if (!loading && !account) {
@@ -110,9 +111,20 @@ export default function ParametresPage() {
 
           {/* F-18 — e-mail, mot de passe, 2FA, sessions: one row each, in the redesign's order */}
           <Section id="securite" title="Sécurité">
-            <SecurityIdentifiants />
-            <SecurityTwoFactor />
-            <SecuritySessions />
+            {/* Task 25: the person's sessions, IPs, browsers and pending e-mail are not shown in « Voir en tant que » (the API refuses them too). */}
+            {readOnly ? (
+              <div className="ep-set-row">
+                <span className="ep-set-text">
+                  <span className="ep-set-desc" role="status">{VIEW_AS_SECURITY_DATA_MESSAGE}</span>
+                </span>
+              </div>
+            ) : (
+              <>
+                <SecurityIdentifiants />
+                <SecurityTwoFactor />
+                <SecuritySessions />
+              </>
+            )}
             {/* AD-10 */}
             <div className="ep-set-row">
               <span className="ep-set-text">

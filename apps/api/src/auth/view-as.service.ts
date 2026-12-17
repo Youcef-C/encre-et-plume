@@ -127,8 +127,8 @@ export class ViewAsService {
 
 /**
  * Task 25 fix 3 (the `view-as-end` job, at the expiry): the end row of a session that ended without a request (60-minute
- * expiry, the admin demoted or banned, the session revoked or reset elsewhere). Exactly once per session: a mode still
- * stored is compare-and-deleted (the deleter logs); a mode already gone is logged only if no end row carries its id.
+ * expiry, the admin demoted or banned, the session revoked or reset elsewhere). Once per session: a mode still stored is
+ * compare-and-deleted (the deleter logs); otherwise it is logged only if no end row carries its id.
  * Fail-closed write: a failure retries the job (the id check keeps it idempotent).
  */
 export async function closeViewAsSession(
@@ -136,9 +136,10 @@ export async function closeViewAsSession(
   job: ViewAsEndJob,
 ): Promise<void> {
   const raw = await deps.redis.getOrThrow(viewAsKey(job.jti));
-  if (raw && (JSON.parse(raw) as Stored).sid === job.sid) {
-    if (!(await deps.redis.delIfEquals(viewAsKey(job.jti), raw))) return; // ended this instant by a request, which logs
-  } else {
+  const deleted = !!raw && (JSON.parse(raw) as Stored).sid === job.sid && (await deps.redis.delIfEquals(viewAsKey(job.jti), raw));
+  // Not deleted here: the mode is gone (ended by a request, which logged; its TTL lapsed, even between the read and the
+  // delete; a Redis error). Log only if no end row carries this session: a rare duplicate beats a missing row.
+  if (!deleted) {
     const logged = await deps.prisma.userActionLog.findFirst({
       where: { actorId: job.adminId, action: 'admin_view_as_end', metadata: { path: ['sessionId'], equals: job.sid } },
       select: { id: true },

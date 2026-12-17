@@ -209,6 +209,15 @@ describe('SecurityController — /me routes (F-18)', () => {
       expect(sessionStore.touch.mock.calls[0].slice(0, 2)).toEqual(['cuid-1', 'test-jti']);
     });
 
+    it('Task 25 fix 2: in « Voir en tant que » the sessions and the security overview answer 403 « Données de sécurité »', async () => {
+      const controller = app.get(SecurityController);
+      const req = { accountId: 'target-1', realAccountId: 'admin-1', jti: 'admin-jti', headers: {}, viewAs: { jti: 'j', adminId: 'admin-1', adminName: 'Awa', targetId: 'me', until: '2099-01-01T00:00:00.000Z' } } as never;
+      sessionStore.list.mockClear();
+      await expect(controller.listSessions(req)).rejects.toMatchObject({ status: 403, response: expect.objectContaining({ message: 'Données de sécurité : non visibles en lecture seule.', error: 'VIEW_AS_SECURITY_DATA' }) });
+      await expect(controller.securityOverview(req)).rejects.toMatchObject({ status: 403 });
+      expect(sessionStore.list).not.toHaveBeenCalled();
+    });
+
     it('Task 25: in the « Voir en tant que » mode it lists the viewed account’s sessions without adding the admin’s browser to them', async () => {
       sessionStore.touch.mockClear();
       const controller = app.get(SecurityController);

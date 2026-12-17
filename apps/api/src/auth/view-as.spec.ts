@@ -5,7 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import request = require('supertest');
 const cookieParser = require('cookie-parser') as typeof import('cookie-parser');
 import { VIEW_AS_PRIVATE_FILE, VIEW_AS_PRIVATE_MESSAGES, VIEW_AS_READ_ONLY } from '@encre-et-plume/shared';
-import { ViewAsGuard } from './guards/view-as.guard';
+import { PrivateMessagesGuard, ViewAsGuard } from './guards/view-as.guard';
 import { ViewAsService, VIEW_AS_END_JOB, VIEW_AS_TTL_S, closeViewAsSession } from './view-as.service';
 import { ViewAsController } from './view-as.controller';
 import { AuthController } from './auth.controller';
@@ -459,6 +459,14 @@ describe('Task 25 fix 3: closeViewAsSession (the end row of a session nobody end
     expect(t.actionLog.recordOrFail).not.toHaveBeenCalled();
   });
 
+  it('fix round 2: a mode that vanished before the delete (TTL lapse, Redis error) still gets its end row', async () => {
+    const t = setup({ stored: raw() });
+    t.redis.delIfEquals.mockResolvedValueOnce(false); // the key expired between the read and the eval, or Redis failed
+    await t.run();
+    expect(t.prisma.userActionLog.findFirst).toHaveBeenCalled();
+    expect(t.actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ sessionId: 's1' }) }));
+  });
+
   it('never touches a newer session on the same token', async () => {
     const t = setup({ stored: raw('s2'), logged: true });
     await t.run();
@@ -473,5 +481,29 @@ describe('Task 25 fix 3: closeViewAsSession (the end row of a session nobody end
     const t = setup({ stored: raw(), ...o });
     await t.run();
     expect(t.actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ reason: 'revoked' }) }));
+  });
+});
+
+describe('Task 25 fix round 2: the view-as checks fail closed', () => {
+  const ctxFor = (req: Record<string, unknown>) =>
+    ({ getType: () => 'http', switchToHttp: () => ({ getRequest: () => req }) }) as never;
+
+  it('PrivateMessagesGuard reads the mode from the request: refused even without the request context', () => {
+    const guard = new PrivateMessagesGuard();
+    expect(() => guard.canActivate(ctxFor({ viewAs: { jti: 'j', adminId: 'a', adminName: 'A', targetId: 't', until: 'x' } }))).toThrow(
+      expect.objectContaining({ status: 403 }),
+    );
+    expect(guard.canActivate(ctxFor({}))).toBe(true);
+  });
+
+  it('the global guard refuses a request in the mode that has no request context (every service-side check would be blind)', async () => {
+    const jwt = new JwtService({ secret: 's' });
+    const token = jwt.sign({ sub: 'a', jti: 'j' });
+    const viewAs = { resolve: jest.fn().mockResolvedValue({ jti: 'j', adminId: 'a', adminName: 'A', targetId: 't', until: 'x' }) };
+    const guard = new ViewAsGuard(jwt, viewAs as never);
+    const req = { method: 'GET', path: '/me/list', cookies: { ep_session: token } };
+    await expect(guard.canActivate(ctxFor(req))).rejects.toMatchObject({ status: 403 });
+    // With the context (CorrelationIdMiddleware, every route), the same read passes.
+    await expect(requestContext.run({ requestId: 'r' }, () => guard.canActivate(ctxFor({ ...req })))).resolves.toBe(true);
   });
 });

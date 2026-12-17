@@ -27,6 +27,12 @@ describe('ActionLogController', () => {
     expect(svc.page).toHaveBeenCalledWith('me', { page: 2, limit: 10, action: 'login', from: undefined, to: undefined }, true);
   });
 
+  it('Task 25 fix 2: in « Voir en tant que » the own log shows no IP address nor browser', async () => {
+    svc.page.mockResolvedValueOnce({ items: [{ id: 'l1', action: 'login', ip: '203.0.113.9', userAgent: 'Firefox' }], page: 1, pageSize: 25, total: 1 });
+    const res = await ctl.mine({ accountId: 'me', viewAs: { jti: 'j', adminId: 'admin-1', adminName: 'Awa', targetId: 'me', until: '2099-01-01T00:00:00.000Z' } } as unknown as AuthRequest, {});
+    expect(res.items[0]).toMatchObject({ action: 'login', ip: null, userAgent: null });
+  });
+
   it('GET /admin/users/:id/action-log reads the given person, as the session viewer (whose role decides the ip)', async () => {
     await ctl.person({ accountId: 'staff-1' } as AuthRequest, '11111111-1111-4111-8111-111111111111', { createdFrom: '2026-12-01', action: 'login,logout' });
     expect(svc.staffList).toHaveBeenCalledWith('staff-1', '11111111-1111-4111-8111-111111111111', expect.objectContaining({ sort: 'createdAt', dir: 'desc', page: 1, size: 25, filters: { createdFrom: ['2026-12-01'], action: ['login', 'logout'] } }));
