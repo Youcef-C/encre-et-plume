@@ -3,6 +3,8 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { UserRole } from '@encre-et-plume/shared';
 
 let role: UserRole = 'admin';
@@ -84,6 +86,21 @@ describe('StaffShell', () => {
     const nav = screen.getByRole('navigation', { name: 'N' });
     expect(links(nav).at(-1)).toEqual(["Retour à l'administration", '/admin']);
     expect(within(nav).getByRole('link', { name: "Retour à l'administration" })).not.toHaveAttribute('aria-current');
+  });
+
+  it('every row, the cross-space links included, takes the shared row hover; the current row keeps its ink fill', () => {
+    render(
+      <StaffShell eyebrow="E" title="T" navLabel="N" sections={SECTIONS} extraLinks={[{ href: '/admin', label: "Retour à l'administration" }]}>
+        x
+      </StaffShell>,
+    );
+    for (const a of within(screen.getByRole('navigation', { name: 'N' })).getAllByRole('link')) expect(a).toHaveClass('adm-nav-link');
+    // jsdom does not apply :hover, so the rule itself is asserted: the tables' --surface2 tint on hover and keyboard
+    // focus, never on the aria-current row, with the pointer cursor.
+    const css = readFileSync(join(__dirname, '../components/staff/staff-shell.css'), 'utf8');
+    expect(css).toMatch(/\.adm-nav-link:not\(\[aria-current="page"\]\):hover,\s*\.adm-nav-link:not\(\[aria-current="page"\]\):focus-visible\s*\{\s*background: var\(--surface2\);/);
+    expect(css).toMatch(/\.adm-nav-link \{[^}]*cursor: pointer;/);
+    expect(css).toMatch(/\.adm-nav-link\[aria-current="page"\] \{ background: var\(--ink\); color: var\(--paper\); \}/);
   });
 
   it('fetches a pending count only for a badged section', async () => {
