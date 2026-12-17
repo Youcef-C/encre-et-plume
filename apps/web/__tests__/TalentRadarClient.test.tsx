@@ -57,6 +57,13 @@ describe('TalentRadarClient (PE-2)', () => {
     expect(css.lastIndexOf('@media (min-width: 1024px) and (pointer: fine)', rule)).toBeGreaterThan(css.indexOf('.ep-row-actions > :is(button, a) { font-size: 12px; padding: 8px 12px; }'));
   });
 
+  it('Task 23 polish: no page eyebrow, the side panel names the space', async () => {
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    await screen.findByRole('link', { name: 'Yuki Moreau' });
+    expect(screen.queryByText('Espace édition')).toBeNull();
+  });
+
   it('hides the compatibility when the editor declared no editorial line', async () => {
     vi.mocked(api.getTalents).mockResolvedValue(page([talent({ editorialCompatibility: null })]));
     render(<TalentRadarClient />);

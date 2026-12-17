@@ -41,7 +41,7 @@ function usePending(wanted: boolean, pathname: string, load: () => Promise<numbe
       live = false;
       if (event) window.removeEventListener(event, read);
     };
-  }, [wanted, pathname]); // eslint-disable-line react-hooks/exhaustive-deps -- `load` is a module-level fetcher
+  }, [wanted, pathname]); // eslint-disable-line react-hooks/exhaustive-deps -- `load` is rebuilt each render but always fetches the same count, so it need not re-run the effect
   return n;
 }
 

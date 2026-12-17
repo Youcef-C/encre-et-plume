@@ -59,17 +59,35 @@ describe('VitrineModal', () => {
     expect(list).toHaveStyle({ overflowY: 'auto' });
   });
 
-  it('says it is searching, then « Aucun résultat » when nothing matches', async () => {
+  it('one live region, mounted empty before the search, says searching, then « Aucun résultat »', async () => {
     let answer: (v: unknown) => void = () => {};
     vi.mocked(api.getCatalog).mockImplementation(() => new Promise((r) => (answer = r)) as never);
     const user = userEvent.setup();
     render(<VitrineModal initial={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Remplacer le 1ᵉʳ emplacement' }));
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('');
     await user.type(screen.getByLabelText('Chercher une série'), 'zz');
-    expect(await screen.findByRole('status')).toHaveTextContent('Recherche…');
+    expect(status).toHaveTextContent('Recherche…');
     await waitFor(() => expect(api.getCatalog).toHaveBeenCalled());
     answer({ items: [], total: 0, page: 1, pageSize: 12, totalPages: 0 });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Aucun résultat'));
+    await waitFor(() => expect(status).toHaveTextContent('Aucun résultat'));
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toBe(status); // the same node: its text changes, it is never remounted
+  });
+
+  it('announces the results it shows, and a failed search says so instead of « Aucun résultat »', async () => {
+    const user = userEvent.setup();
+    render(<VitrineModal initial={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Remplacer le 1ᵉʳ emplacement' }));
+    const status = screen.getByRole('status');
+    await user.type(screen.getByLabelText('Chercher une série'), 'fil');
+    await waitFor(() => expect(status).toHaveTextContent('2 résultats'));
+    vi.mocked(api.getCatalog).mockRejectedValue(new Error('500'));
+    await user.type(screen.getByLabelText('Chercher une série'), 'x');
+    await waitFor(() => expect(status).toHaveTextContent('Impossible de charger les résultats.'));
+    expect(status).not.toHaveTextContent('Aucun résultat');
+    expect(screen.queryByRole('list', { name: 'Résultats de la recherche' })).toBeNull();
   });
 
   it('is keyboard reachable: Tab from the search reaches « Ajouter », Enter places the series', async () => {

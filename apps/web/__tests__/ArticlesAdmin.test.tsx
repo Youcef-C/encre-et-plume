@@ -120,6 +120,19 @@ describe('Articles admin (AD-8)', () => {
     expect(screen.getByRole('link', { name: /Voir le concours/ })).toHaveAttribute('href', '/espace-editeur/concours/c1');
   });
 
+  it('Task 23 polish: an admin saving from the publisher space gets the console\'s draft wording (the API keeps a staff draft)', async () => {
+    role.effectiveRole = 'admin';
+    api.getMyContests.mockResolvedValue({ items: [], nextCursor: null });
+    api.getAdminArticle.mockResolvedValue(art({ contest: { id: 'c1', title: 'Prix Kodama' } }));
+    api.updateArticle.mockResolvedValue(art());
+    render(<ArticleEditor id="ar1" mode="editor" />);
+    const save = await screen.findByRole('button', { name: 'Brouillon' });
+    expect(screen.queryByRole('button', { name: 'Envoyer pour approbation' })).toBeNull();
+    await userEvent.setup().click(save);
+    expect(await screen.findByText('Brouillon enregistré.')).toBeInTheDocument();
+    expect(screen.queryByText('Article envoyé pour approbation.')).toBeNull();
+  });
+
   it('the staff preview links the linked contest to the admin page', async () => {
     role.effectiveRole = 'admin';
     api.getAdminArticle.mockResolvedValue(art({ contest: { id: 'c1', title: 'Prix Kodama' } }));

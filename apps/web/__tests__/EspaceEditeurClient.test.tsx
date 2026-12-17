@@ -133,6 +133,7 @@ describe('EspaceEditeurClient (P22)', () => {
     await screen.findByText('Marée noire');
     expect(screen.getByRole('heading', { level: 2, name: 'Repérer, suivre, contacter' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Exporter la veille' })).toBeInTheDocument();
+    expect(screen.queryByText('Espace édition')).toBeNull(); // Task 23 polish: the side panel names the space
     for (const name of ['Radar de talents', 'Shortlist', 'Tendances', 'Concours', 'Actualités', 'Contrats']) {
       expect(screen.queryByRole('link', { name })).toBeNull();
     }

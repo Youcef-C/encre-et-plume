@@ -164,9 +164,6 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
-            <Link href="/espace-editeur" style={{ color: 'inherit' }}>Espace édition</Link>
-          </div>
           <h2 className="ed-title">{isShortlist ? 'Shortlist' : 'Radar de talents'}</h2>
           <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
             {isShortlist ? 'Les talents que vous suivez de près, visibles par vous seul.' : 'Des artistes déjà suivis et lus, classés pour votre repérage.'}

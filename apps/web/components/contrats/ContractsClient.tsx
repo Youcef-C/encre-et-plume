@@ -246,13 +246,6 @@ export default function ContractsClient({ side }: { side: ContractSide }) {
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          {isEditor && (
-            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
-              <Link href="/espace-editeur" style={{ color: 'inherit' }}>
-                Espace édition
-              </Link>
-            </div>
-          )}
           {isEditor ? <h2 className="ed-title">Contrats proposés</h2> : <h1 className="ed-title">Mes contrats</h1>}
           <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
             {isEditor ? 'Le suivi de vos propositions.' : "Les propositions de contrat reçues des maisons d'édition."}

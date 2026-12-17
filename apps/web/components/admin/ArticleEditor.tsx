@@ -41,6 +41,9 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
   const { account } = useSession();
   const base = mode === 'editor' ? '/espace-editeur/actualites' : '/admin/articles';
   const { effectiveRole } = useEffectiveRole();
+  // Only a publisher's save waits for approval; an admin writing from the publisher space keeps a staff draft (the API
+  // decides by role), so they get the console's own wording.
+  const forApproval = mode === 'editor' && effectiveRole === 'editor';
   const { state, data: loaded, retry } = useFetchState<AdminArticle | null>(() => (id ? getAdminArticle(id) : Promise.resolve(null)), [id]);
   const [article, setArticle] = useState<AdminArticle | null>(null);
   const cur = article ?? loaded;
@@ -124,7 +127,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
         return created;
       }
       return updateArticle(id, { ...fields(), ...(cur?.status === 'draft' || cur?.status === 'scheduled' ? { scheduledAt: when ? new Date(when).toISOString() : null } : {}) });
-    }, mode === 'editor' ? 'Article envoyé pour approbation.' : 'Brouillon enregistré.');
+    }, forApproval ? 'Article envoyé pour approbation.' : 'Brouillon enregistré.');
   const saveThen = (next: (aid: string) => Promise<AdminArticle>, done: string) =>
     act(async () => {
       let aid = id;
@@ -249,7 +252,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16, alignItems: 'center' }}>
         <button type="button" className="ep-btn-secondary" disabled={busy || !valid} onClick={save} style={btn}>
-          {mode === 'editor' ? 'Envoyer pour approbation' : 'Brouillon'}
+          {forApproval ? 'Envoyer pour approbation' : 'Brouillon'}
         </button>
         <Link href={base} className="ep-btn-secondary" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
           Annuler
