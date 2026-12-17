@@ -2,7 +2,7 @@
  * AD-1 · click-through sweep: no link inside a staff panel lands on a missing page.
  * Real backend, the seeded staff accounts (apps/api/prisma/seed.js). For each role the sweep visits every
  * panel page it can reach, opens each tab and menu (row « Actions » included), collects every same-origin
- * link and visits it. A target that answers 404/5xx or shows an « … introuvable » screen fails the test,
+ * link and visits it. A target that answers 404/5xx, shows an « … introuvable » screen or the error screen fails the test,
  * listed as source → target.
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
@@ -64,16 +64,16 @@ async function login(page: Page, email: string) {
 }
 
 /**
- * The « … introuvable » text the page shows as its own state, if any: any short visible text of the page body
- * ending with it (a heading, « Compte introuvable. », the studio's « Projet introuvable » block). A widget's
- * `role="status"` notice is not the page's state.
+ * The broken state the page shows, if any: any short visible text of the page body ending with « introuvable » (a
+ * heading, « Compte introuvable. », the studio's « Projet introuvable » block) or the error screen (« Une erreur est
+ * survenue »). A widget's `role="status"` notice is not the page's state.
  */
-async function missingText(page: Page): Promise<string | undefined> {
+async function brokenText(page: Page): Promise<string | undefined> {
   return page.evaluate(() => {
     for (const el of document.querySelectorAll('main *')) {
       if (el.children.length > 0 || el.closest('[role="status"]') || el.getClientRects().length === 0) continue;
       const text = (el.textContent ?? '').trim();
-      if (text.length < 60 && /introuvable\.?$/i.test(text)) return text;
+      if ((text.length < 60 && /introuvable\.?$/i.test(text)) || text === 'Une erreur est survenue') return text;
     }
     return undefined;
   });
@@ -153,7 +153,7 @@ async function sweep(page: Page, roots: string[]): Promise<{ broken: string[]; v
     const response = await page.goto(target);
     await settle(page);
     const status = response?.status() ?? 0;
-    const missing = await missingText(page);
+    const missing = await brokenText(page);
     if (status === 404 || status >= 500 || missing) {
       broken.push(`${source.get(target)} → ${target} (${missing ?? `HTTP ${status}`})`);
       continue;

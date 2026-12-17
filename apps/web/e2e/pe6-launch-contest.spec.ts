@@ -72,6 +72,8 @@ test('the brief carries the house banner, an existing announcement article and t
   );
   await page.route(`${API}/people/search?**`, (route) => route.fulfill({ json: { items: [{ userId: 'b2b2b2b2-2222-4222-8222-222222222222', slug: 'mina', name: 'Mina Sato', avatarUrl: null, role: null, location: null, connectionState: 'none' }] } }));
   await page.route(`${API}/contests/${CONTEST.id}/reviewers`, (route) => {
+    // The detail page reads the jury (GET) too; only an appointment (POST) is recorded.
+    if (route.request().method() !== 'POST') return route.fulfill({ json: { items: [], entryCount: 0, owner: null, canManage: true } });
     jurors.push((route.request().postDataJSON() as { accountId: string }).accountId);
     return route.fulfill({ status: 204, body: '' });
   });
