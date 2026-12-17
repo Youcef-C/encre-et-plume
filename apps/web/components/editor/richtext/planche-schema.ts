@@ -6,7 +6,8 @@
 // caseBlock is `isolating` so Backspace/Enter at block edges can never merge two cases — the
 // "structure preserved on edit" acceptance criterion becomes a schema guarantee, not app code.
 import { Extension, Node } from '@tiptap/core';
-import { Selection } from '@tiptap/pm/state';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { Selection, type Transaction } from '@tiptap/pm/state';
 import type { Editor, Extensions, JSONContent } from '@tiptap/react';
 import { CommentHighlight } from './comment-highlight';
 import { PaginationExtension } from './pagination';
@@ -136,8 +137,45 @@ export const AddCaseShortcut = Extension.create({
   },
 });
 
+/** Task 28b (owner) — plain Enter in an EMPTY case that is not the first removes it (removeCase: caret at
+ *  the end of the previous case, renumbered, one undoable change). A case with text, the first case, or a
+ *  case `isAttached` reports (a comment or correction filed on it) keeps Enter's usual line split. Cases
+ *  mode only, like AddCaseShortcut. */
+export const EmptyCaseEnter = Extension.create<{ isAttached: (caseNo: number) => boolean }>({
+  name: 'emptyCaseEnter',
+  priority: 1000,
+  addOptions() {
+    return { isAttached: () => false };
+  },
+  addKeyboardShortcuts() {
+    return {
+      Enter: () => {
+        const { selection } = this.editor.state;
+        const { $from } = selection;
+        if (!selection.empty || $from.depth < 1 || $from.index(0) === 0) return false;
+        const node = $from.node(1);
+        if (node.type.name !== 'caseBlock' || !isEmptyCase(node) || this.options.isAttached(node.attrs.no as number)) return false;
+        removeCase(this.editor, $from.before(1));
+        return true;
+      },
+    };
+  },
+});
+
+/** Only empty lines in its fields: nothing typed, only the placeholders show. */
+function isEmptyCase(node: PMNode): boolean {
+  let empty = true;
+  node.descendants((child) => {
+    if (child.type.name === 'caseDescription' || child.type.name === 'caseDialogue') return true;
+    if (!child.isTextblock || child.content.size > 0) empty = false;
+    return false;
+  });
+  return empty;
+}
+
 /** Item 19 — remove the caseBlock at `pos`, then renumber the survivors 1..N so the "CASE N" labels
- *  and comment anchors stay contiguous (and appendCase's next-number is never a collision). */
+ *  and comment anchors stay contiguous (and appendCase's next-number is never a collision). One
+ *  transaction (task 28b): a single undo step and a single collaborative change. */
 export function removeCase(editor: Editor, pos: number): void {
   if (editor.state.doc.childCount <= 1) return; // keep at least one case (schema: caseBlock+)
   const node = editor.state.doc.nodeAt(pos);
@@ -146,21 +184,26 @@ export function removeCase(editor: Editor, pos: number): void {
   // Land the caret in the nearest text before the removed case so focus/scroll stay put.
   const near = Selection.findFrom(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), -1, true);
   if (near) tr.setSelection(near);
+  renumberIn(tr);
   editor.view.dispatch(tr);
-  renumberCases(editor);
 }
 
 /** Set each caseBlock's `no` to its 1-based position. */
 export function renumberCases(editor: Editor): void {
-  const tr = editor.state.tr;
+  const tr = renumberIn(editor.state.tr);
+  if (tr.docChanged) editor.view.dispatch(tr);
+}
+
+function renumberIn(tr: Transaction): Transaction {
   let i = 0;
-  editor.state.doc.forEach((child, offset) => {
+  // Attribute steps keep every size, so the offsets of the doc being walked stay valid.
+  tr.doc.forEach((child, offset) => {
     if (child.type.name === 'caseBlock') {
       i += 1;
       if (child.attrs.no !== i) tr.setNodeAttribute(offset, 'no', i);
     }
   });
-  if (tr.docChanged) editor.view.dispatch(tr);
+  return tr;
 }
 
 // Item 25 — Backspace at the start of an EMPTY case-field line would default-`joinBackward`, flinging

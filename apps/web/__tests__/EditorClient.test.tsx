@@ -817,6 +817,15 @@ describe('EditorClient (Éditeur shell)', () => {
     ...over,
   });
 
+  // Task 28b — Enter removes an empty non-first case (EmptyCaseEnter), never one a comment or correction is
+  // filed on: the editor tells the extension which cases carry one.
+  it('task 28b: Enter-to-remove is wired in cases mode and spares a case with a comment', async () => {
+    await renderEditor(makeDoc({ comments: [mkComment({ caseNo: 2 })] }));
+    const ext = editorOptions.current!.extensions.find((e) => e?.name === 'emptyCaseEnter') as unknown as { options: { isAttached: (no: number) => boolean } };
+    expect(ext.options.isAttached(2)).toBe(true);
+    expect(ext.options.isAttached(3)).toBe(false);
+  });
+
   it('CS-15: shows "modifié" + the current text only when the anchored text differs from the quote', async () => {
     liveTextsHolder.map = new Map([
       ['changed', 'bonsoir la lune'], // differs from its quote → modifié
@@ -1247,6 +1256,7 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(container.querySelector('.ep-ed--chapter')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '＋ Ajouter une case' })).not.toBeInTheDocument();
     expect(editorOptions.current!.extensions.map((e) => e?.name)).not.toContain('addCaseShortcut'); // Shift+Enter keeps its line break
+    expect(editorOptions.current!.extensions.map((e) => e?.name)).not.toContain('emptyCaseEnter'); // one continuous text: Enter splits
     expect(screen.getByText('Le scénario complet du chapitre, 3 mots.')).toBeInTheDocument();
 
     // A comment goes to the chapter route; « Corriger » stays off (a correction is filed on a planche).

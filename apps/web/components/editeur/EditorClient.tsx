@@ -36,7 +36,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import { LINK_PROPOSED_NOTICE, PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { EditorCollabProvider, type CollabStatus } from '../../lib/editor-collab';
 import { buildRichTextExtensions } from '../editor/richtext/core';
-import { AddCaseShortcut, plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
+import { AddCaseShortcut, EmptyCaseEnter, plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
 import { commentRangesFrom, commentColor, resolveCommentTexts } from '../editor/richtext/comment-highlight';
 import { novelExtensions } from '../editor/richtext/novel-schema';
 import { useMaybeStudioProject } from '../studio/StudioProject';
@@ -291,6 +291,9 @@ export function EditorLoaded({
   const [canWrite, setCanWrite] = useState(true);
   const [peers, setPeers] = useState<Peer[]>([]);
   const [comments, setComments] = useState<CaseCommentDto[]>(initial.comments);
+  // Task 28b — read by EmptyCaseEnter (built once per provider) to spare a case something is filed on.
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const toastSeq = useRef(0);
   const [provider, setProvider] = useState<EditorCollabProvider | null>(null);
@@ -410,7 +413,7 @@ export function EditorLoaded({
           placeholder: ({ editor: ed, pos }) => (cases ? casePlaceholder({ editor: ed, pos }) : chapterPlaceholder(ed, pos, !!novel)),
         }),
         ...plancheExtensions,
-        ...(cases ? [AddCaseShortcut] : []),
+        ...(cases ? [AddCaseShortcut, EmptyCaseEnter.configure({ isAttached: (no) => commentsRef.current.some((c) => c.caseNo === no) })] : []),
         ...(novel ? novelExtensions : []),
         Collaboration.configure({ document: ydoc }),
         ...(provider
