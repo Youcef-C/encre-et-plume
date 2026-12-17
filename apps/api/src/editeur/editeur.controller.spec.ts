@@ -41,6 +41,17 @@ describe('EditeurController guard stack', () => {
     expect(service.setVitrine).toHaveBeenCalledWith('ed-1', ['w1']);
   });
 
+  it('Task 33: the editorial-line routes keep the verified-editor default and act on the session account only', async () => {
+    for (const h of [proto.editorialLine, proto.setEditorialLine]) expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
+    const line = { tags: ['Seinen'], profileTags: [] };
+    const talents = { editorialLine: jest.fn().mockResolvedValue(line), setEditorialLine: jest.fn().mockResolvedValue(line) };
+    const c = new EditeurController({} as never, talents as never, {} as never, {} as never, {} as never);
+    expect(await c.editorialLine({ accountId: 'ed-1' } as never)).toBe(line);
+    expect(await c.setEditorialLine({ accountId: 'ed-1' } as never, { tags: ['Seinen'] })).toBe(line);
+    expect(talents.editorialLine).toHaveBeenCalledWith('ed-1');
+    expect(talents.setEditorialLine).toHaveBeenCalledWith('ed-1', ['Seinen']);
+  });
+
   it('the contract routes keep the verified-editor default (no opt-out)', () => {
     for (const h of [proto.propose, proto.contractsList, proto.moveContract, proto.talentWorks]) {
       expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);

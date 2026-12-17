@@ -5,6 +5,7 @@ import type {
   ContractsResponse,
   CreateContractResponse,
   EditorAccessDto,
+  EditorialLineDto,
   EditorVerificationRequestDto,
   EditorVitrineResponse,
   TalentsResponse,
@@ -26,6 +27,7 @@ import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 import { rightsAllowWhere } from '../projects/rights';
 import { SetVitrineDto } from './dto/vitrine.dto';
+import { SetEditorialLineDto } from './dto/editorial-line.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB; an admin passes too),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor (or a member) must reach
@@ -80,6 +82,17 @@ export class EditeurController {
     @Query('pageSize') pageSize?: string,
   ): Promise<TalentsResponse> {
     return this.talents.list(req.accountId, q, page, pageSize);
+  }
+
+  /** Task 33: the viewer's own editorial line, read by the radar's « ligne éditoriale » score. Class default applies. */
+  @Get('editorial-line')
+  editorialLine(@Req() req: AuthRequest): Promise<EditorialLineDto> {
+    return this.talents.editorialLine(req.accountId);
+  }
+
+  @Put('editorial-line')
+  setEditorialLine(@Req() req: AuthRequest, @Body() dto: SetEditorialLineDto): Promise<EditorialLineDto> {
+    return this.talents.setEditorialLine(req.accountId, dto.tags);
   }
 
   /** PE-3: the editor's private shortlist, same row shape and sorts as the radar. */
