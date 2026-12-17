@@ -32,24 +32,38 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 
 interface RoleSimCtx {
   effectiveRole: UserRole;
+  /** The demo simulation in force, null when none (always null when the switcher is off). */
+  simulatedRole: UserRole | null;
   setSimulatedRole: (role: UserRole | null) => void;
 }
 
 const RoleSimContext = createContext<RoleSimCtx>({
   effectiveRole: 'utilisateur',
+  simulatedRole: null,
   setSimulatedRole: () => {},
 });
 
 export function RoleSimulationProvider({ children }: { children: ReactNode }) {
   const { account } = useSession();
-  const [simulatedRole, setSimulatedRole] = useState<UserRole | null>(null);
-  const effectiveRole: UserRole = (demoRolesEnabled() && simulatedRole) || account?.role || 'utilisateur';
+  const [simulated, setSimulatedRole] = useState<UserRole | null>(null);
+  const simulatedRole = (demoRolesEnabled() && simulated) || null;
+  const effectiveRole: UserRole = simulatedRole || account?.role || 'utilisateur';
 
   return (
-    <RoleSimContext.Provider value={{ effectiveRole, setSimulatedRole }}>
+    <RoleSimContext.Provider value={{ effectiveRole, simulatedRole, setSimulatedRole }}>
       {children}
     </RoleSimContext.Provider>
   );
 }
 
 export const useEffectiveRole = () => useContext(RoleSimContext);
+
+/** Task 24: staff controls on public pages (the moderation band, the sanction entry points, the work page « Éditeur »
+ *  section) follow the viewed role. `can(required)` holds only when BOTH the account's own role and the viewed one reach
+ *  it: a simulated role hides a control, never reveals one the account lacks (a real publisher never sees moderation).
+ *  Takes the page's account, so outside the provider the account's role decides. The API stays the authority. */
+export function useStaffView(account: AccountSummary | null) {
+  const { simulatedRole } = useEffectiveRole();
+  const own = account?.role ?? 'utilisateur';
+  return (required: UserRole | readonly UserRole[]) => canReach(required, own, account) && canReach(required, simulatedRole ?? own, account);
+}

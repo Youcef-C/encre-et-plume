@@ -32,8 +32,9 @@ import InviteModal from '../collab/InviteModal';
 import SupportChooser from '../soutien/SupportChooser';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
-import { canBan, useBan } from '../moderation/BanDialog';
-import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
+import { useBan } from '../moderation/BanDialog';
+import { RevokedBanner, useContentModeration } from '../moderation/ContentModeration';
+import { useStaffView } from '../../lib/role';
 import './oeuvre.css';
 
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
@@ -97,7 +98,9 @@ export default function WorkHero({
   const fail = (e: unknown) => setToast((e as { message?: string })?.message ?? 'Une erreur est survenue, réessayez.');
   // AD-4: a revoked work reaches only its creators and the staff: read-only, with the notice.
   const revoked = work.moderation ?? null;
-  const staff = isModerationStaff(account);
+  // Task 24: the band follows the viewed role (an admin viewing as « Édition » loses it); the API stays the authority.
+  const can = useStaffView(account);
+  const staff = can('maintainer');
   const moderation = useContentModeration('work', (m) => onModerationChange?.(m));
   const ban = useBan('oeuvre');
   const report = useReport(account);
@@ -394,7 +397,7 @@ export default function WorkHero({
                     <FlagIcon size={12} /> Révoquer l&apos;œuvre
                   </button>
                 )}
-                {canBan(account) && work.team.some((c) => c.id !== account?.id) && (
+                {can('admin') && work.team.some((c) => c.id !== account?.id) && (
                   <button type="button" onClick={() => ban.open(work.team.filter((c) => c.id !== account?.id).map((c) => ({ id: c.id, name: c.name })), work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
                     <BanIcon size={12} /> Sanctionner ce compte
                   </button>

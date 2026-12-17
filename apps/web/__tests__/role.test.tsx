@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionContext } from '../lib/session';
 import type { AccountSummary, UserRole } from '@encre-et-plume/shared';
-import { RoleSimulationProvider, useEffectiveRole, canReach, demoRolesEnabled, ROLE_LABELS } from '../lib/role';
+import { RoleSimulationProvider, useEffectiveRole, useStaffView, canReach, demoRolesEnabled, ROLE_LABELS } from '../lib/role';
 
 const base: AccountSummary = {
   id: 'a1',
@@ -154,5 +154,72 @@ describe('canReach', () => {
 describe('ROLE_LABELS', () => {
   it('Task 22: the editorial role is shown as « Modération » (the stored key stays maintainer)', () => {
     expect(ROLE_LABELS.maintainer).toBe('Modération');
+  });
+});
+
+// Task 24: staff controls on public pages follow the viewed role, and a simulation only ever hides one.
+describe('useStaffView', () => {
+  function StaffConsumer({ account }: { account: AccountSummary | null }) {
+    const can = useStaffView(account);
+    const { setSimulatedRole } = useEffectiveRole();
+    return (
+      <div>
+        <span data-testid="moderation">{String(can('maintainer'))}</span>
+        <span data-testid="editor">{String(can('editor'))}</span>
+        <span data-testid="admin">{String(can('admin'))}</span>
+        {(['editor', 'maintainer', 'utilisateur', 'admin'] as UserRole[]).map((r) => (
+          <button key={r} onClick={() => setSimulatedRole(r)}>
+            view {r}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  const view = (account: AccountSummary | null) =>
+    render(
+      <SessionContext.Provider value={{ account, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <RoleSimulationProvider>
+          <StaffConsumer account={account} />
+        </RoleSimulationProvider>
+      </SessionContext.Provider>,
+    );
+  const flags = () => ['moderation', 'editor', 'admin'].map((k) => screen.getByTestId(k).textContent);
+
+  it('follows the account role with no simulation (an admin holds every staff power)', () => {
+    view({ ...base, role: 'admin' });
+    expect(flags()).toEqual(['true', 'true', 'true']);
+  });
+
+  it('an admin viewing as « Édition » keeps the publisher tools and loses the moderation and admin ones', async () => {
+    view({ ...base, role: 'admin' });
+    await userEvent.setup().click(screen.getByText('view editor'));
+    expect(flags()).toEqual(['false', 'true', 'false']);
+  });
+
+  it('an admin viewing as « Membre » sees no staff control', async () => {
+    view({ ...base, role: 'admin' });
+    await userEvent.setup().click(screen.getByText('view utilisateur'));
+    expect(flags()).toEqual(['false', 'false', 'false']);
+  });
+
+  it('a real publisher never sees moderation controls, even simulating a staff role', async () => {
+    view({ ...base, role: 'editor', verified: true });
+    expect(flags()).toEqual(['false', 'true', 'false']);
+    await userEvent.setup().click(screen.getByText('view maintainer'));
+    expect(flags()).toEqual(['false', 'false', 'false']);
+  });
+
+  it('an unverified publisher and a member simulating « Édition » get no publisher tools', async () => {
+    const { unmount } = view({ ...base, role: 'editor', verified: false });
+    expect(screen.getByTestId('editor')).toHaveTextContent('false');
+    unmount();
+    view(base);
+    await userEvent.setup().click(screen.getByText('view admin'));
+    expect(flags()).toEqual(['false', 'false', 'false']);
+  });
+
+  it('outside the provider, the account role decides', () => {
+    render(<StaffConsumer account={{ ...base, role: 'maintainer' }} />);
+    expect(flags()).toEqual(['true', 'false', 'false']);
   });
 });
