@@ -322,6 +322,7 @@ model Profile {
   seekingGenres        String[]        @default([])
   seekingProjectLength String?
   tags                 String[]        @default([])
+  editorialTags        String[]        @default([]) // Task 33: a publisher's own editorial line (F-20 fr labels); the radar falls back to `tags` while empty
   portfolio            PortfolioItem[]
   trendingScore        Int             @default(0) // DR-1: denormalized "of the moment" rank; engagement pipeline recomputes later
   country              String? // MC-1: ISO 3166-1 alpha-2 — directory location unit ('Hors France' bucket retired)

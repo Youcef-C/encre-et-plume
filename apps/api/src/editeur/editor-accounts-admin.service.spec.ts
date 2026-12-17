@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import type { AddEditorAccountRequest } from '@encre-et-plume/shared';
 import { EDITOR_ACCOUNTS_LIST_SPEC, EditorAccountsAdminService } from './editor-accounts-admin.service';
 import { parseAdminListQuery } from '../admin-list/admin-list';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -12,8 +13,12 @@ const row = (over = {}) => ({
 
 function build() {
   const tx = {
-    editorVerificationRequest: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ accountId: 'a1' }) },
-    account: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    editorVerificationRequest: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ accountId: 'a1' }),
+      create: jest.fn().mockResolvedValue({ id: 'r9' }), update: jest.fn().mockResolvedValue({}),
+    },
+    account: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ role: 'utilisateur', verified: false, deletedAt: null }) },
+    roleChangeAudit: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
     editorVerificationRequest: {
@@ -125,6 +130,92 @@ describe('EditorAccountsAdminService (AD-3)', () => {
     notifications.create.mockClear();
     await expect(service.decide('r1', 'admin-1', { decision: 'verify' })).rejects.toThrow(ConflictException);
     expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('Task 26: approving a member converts the account to a verified editor, audited, in the same transaction', async () => {
+    const { service, tx, notifications } = build();
+    tx.account.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    await service.decide('r1', 'admin-1', { decision: 'verify' });
+    expect(tx.account.updateMany).toHaveBeenLastCalledWith({ where: { id: 'a1', role: 'utilisateur', deletedAt: null }, data: { role: 'editor', verified: true } });
+    expect(tx.roleChangeAudit.create).toHaveBeenCalledWith({
+      data: { userId: 'a1', oldRole: 'utilisateur', newRole: 'editor', changedBy: 'admin-1', reason: "Demande d'accès à l'espace édition approuvée" },
+    });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'a1', message: expect.stringContaining('vérifié') }));
+  });
+
+  it('Task 26: an already editor account is only verified (no role change, no audit row)', async () => {
+    const { service, tx } = build();
+    await service.decide('r1', 'admin-1', { decision: 'verify' });
+    expect(tx.account.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.roleChangeAudit.create).not.toHaveBeenCalled();
+  });
+
+  it('Task 26: any other role or a deleted account at decision time is a 409 (rolled back), and a rejection never changes the role', async () => {
+    const { service, tx } = build();
+    tx.account.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.decide('r1', 'admin-1', { decision: 'verify' })).rejects.toThrow(ConflictException);
+    expect(tx.roleChangeAudit.create).not.toHaveBeenCalled();
+    tx.account.updateMany.mockClear();
+    await service.decide('r1', 'admin-1', { decision: 'reject', reason: 'Site introuvable' });
+    expect(tx.account.updateMany).not.toHaveBeenCalled();
+    expect(tx.roleChangeAudit.create).not.toHaveBeenCalled();
+  });
+
+  describe('Task 26: add (an admin adds a publisher account)', () => {
+    const dto = (o: Partial<AddEditorAccountRequest> = {}): AddEditorAccountRequest => ({ accountId: 'a1', houseName: '  Éditions Lotus ', ...o });
+
+    it('creates an approved request and converts the member, audited, in one transaction, then notifies', async () => {
+      const { service, tx, prisma, notifications } = build();
+      tx.account.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+      prisma.editorVerificationRequest.findUnique.mockResolvedValue(row({ id: 'r9', status: 'approved' }));
+      const r = await service.add('admin-1', dto({ website: ' https://lotus.fr ', note: ' Rencontrée au salon ' }));
+      expect(tx.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a1', houseName: 'Éditions Lotus', website: 'https://lotus.fr', decidedById: 'admin-1' } });
+      expect(tx.editorVerificationRequest.update).toHaveBeenCalledWith({
+        where: { id: 'r9' },
+        data: { status: 'approved', decidedAt: expect.any(Date), decidedById: 'admin-1', decisionNote: 'Rencontrée au salon' },
+      });
+      expect(tx.roleChangeAudit.create).toHaveBeenCalledWith({
+        data: { userId: 'a1', oldRole: 'utilisateur', newRole: 'editor', changedBy: 'admin-1', reason: "Compte éditeur ajouté par l'administration" },
+      });
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'a1', refId: 'r9', type: 'editor_verification' }));
+      expect(r).toMatchObject({ id: 'r9', status: 'approved' });
+    });
+
+    it('verifies an unverified editor without a role change; empty optional fields are null', async () => {
+      const { service, tx } = build();
+      tx.account.findUnique.mockResolvedValue({ role: 'editor', verified: false, deletedAt: null });
+      await service.add('admin-1', dto({ website: ' ', note: '' }));
+      expect(tx.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a1', houseName: 'Éditions Lotus', website: null, decidedById: 'admin-1' } });
+      expect(tx.editorVerificationRequest.update.mock.calls[0][0].data.decisionNote).toBeNull();
+      expect(tx.roleChangeAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('404 for a missing or deleted account, 400 for staff, 409 for a verified editor; nothing written', async () => {
+      const cases: [unknown, unknown, string?][] = [
+        [null, NotFoundException],
+        [{ role: 'utilisateur', verified: false, deletedAt: new Date() }, NotFoundException],
+        [{ role: 'maintainer', verified: false, deletedAt: null }, BadRequestException],
+        [{ role: 'admin', verified: false, deletedAt: null }, BadRequestException],
+        [{ role: 'editor', verified: true, deletedAt: null }, ConflictException, 'Compte déjà vérifié'],
+      ];
+      for (const [account, err, message] of cases) {
+        const { service, tx, notifications } = build();
+        tx.account.findUnique.mockResolvedValue(account);
+        const p = service.add('admin-1', dto());
+        await expect(p).rejects.toThrow(err as never);
+        if (message) await expect(p).rejects.toThrow(message);
+        expect(tx.editorVerificationRequest.create).not.toHaveBeenCalled();
+        expect(notifications.create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a pending request already open for the account is a 409 that points to the list', async () => {
+      const { service, tx, notifications } = build();
+      tx.editorVerificationRequest.create.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+      await expect(service.add('admin-1', dto())).rejects.toThrow('Une demande est déjà en attente : traitez-la dans la liste.');
+      expect(tx.roleChangeAudit.create).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
   });
 
   it('a failing notification never undoes the decision', async () => {

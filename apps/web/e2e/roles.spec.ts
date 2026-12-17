@@ -333,23 +333,36 @@ test('FE-AC7: switcher fieldset has aria-label "Changer de rôle (démo)"', asyn
 const STAFF_PAGES = ['/espace-editeur', '/espace-redaction', '/admin'];
 
 test('F-2: a signed-out visitor gets the sign-in prompt on every staff space', async ({ page }) => {
-  for (const path of STAFF_PAGES) {
+  for (const path of STAFF_PAGES.filter((p) => p !== '/espace-editeur')) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: 'Espace réservé' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Se connecter' }).last()).toHaveAttribute('href', `/connexion?redirect=${encodeURIComponent(path)}`);
     await expect(page.getByRole('heading', { name: /repérer, suivre, contacter|espace modération|panneau admin/i })).toHaveCount(0);
   }
+  // Task 26: the publisher space is also a member's door to ask for it, so a visitor goes straight to the login page.
+  await page.goto('/espace-editeur');
+  await expect(page).toHaveURL('/connexion?redirect=%2Fespace-editeur');
 });
 
-test('F-2: a member without a staff role gets the 404 block on every staff space', async ({ page }) => {
+test('F-2: a member without a staff role gets the 404 block on the staff desks', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Plain Member');
-  for (const path of STAFF_PAGES) {
+  for (const path of STAFF_PAGES.filter((p) => p !== '/espace-editeur')) {
     await page.goto(path);
     await expect(page.getByRole('heading', { name: /page introuvable/i })).toBeVisible();
   }
 });
 
-// PE-1: an unverified editor gets the verification guard (not the 404); other roles keep the 404.
+// Task 26: a member asks for the publisher space from it (the request form); the space itself stays closed.
+test('F-2: a member gets the access request on the publisher space, never the space', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Plain Member');
+  await page.route('**/editeur/access', (route) => route.fulfill({ json: { verified: false, request: null } }));
+  await page.goto('/espace-editeur');
+  await expect(page.getByText("Vous représentez une maison d'édition ? Demandez l'accès à l'espace édition. L'équipe vérifie chaque demande.")).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Demander la vérification' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /repérer, suivre, contacter/i })).toHaveCount(0);
+});
+
+// PE-1: an unverified editor gets the verification guard (not the 404); staff other than admin keep the 404.
 test('F-2: an editor the admin has not verified yet sees the verification guard on the editor space', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Unverified Real Editor', false, 'editor');
   await page.route('**/editeur/access', (route) => route.fulfill({ json: { verified: false, request: null } }));

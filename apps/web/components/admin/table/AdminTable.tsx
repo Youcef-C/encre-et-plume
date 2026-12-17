@@ -79,6 +79,8 @@ export default function AdminTable<T extends { id: string }>(props: {
   onLoaded?: (r: AdminListResponse<T>) => void;
   /** Replaces the generic error on a 404 (the list's subject does not exist). */
   notFound?: string;
+  /** Page actions at the end of the toolbar (Task 26 « Ajouter un compte »). */
+  toolbar?: ReactNode;
 }) {
   const { path, columns, filters = [], bulkActions = [], rowHref, rowActions } = props;
   const st = useAdminListState(props.ignoreKeys);
@@ -398,6 +400,7 @@ export default function AdminTable<T extends { id: string }>(props: {
             <span style={{ marginLeft: 6 }}>Exporter</span>
           </a>
         )}
+        {props.toolbar}
       </div>
       {active.length > 0 && (
         <ul className="adm-chips" aria-label="Filtres actifs">

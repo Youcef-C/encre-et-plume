@@ -1,6 +1,6 @@
 'use client';
 
-// PE-1: what an editor whose maison is not verified yet sees instead of the space. Never renders the
+// PE-1: what an editor whose maison is not verified yet (or, Task 26, a member) sees instead of the space. Never renders the
 // space itself; the API's RolesGuard refuses the data regardless. The request is what AD-3's admin
 // queue lists and decides on.
 import { useEffect, useState } from 'react';
@@ -9,7 +9,8 @@ import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
 
-export default function EditorVerificationGuard() {
+/** `member` (Task 26): a member asking for the space, who gets an intro above the form. */
+export default function EditorVerificationGuard({ member = false }: { member?: boolean }) {
   const { refresh } = useSession();
   const access = useFetchState(() => api.getEditorAccess(), []);
   // The DB wins over a stale session flag: once verified there, reload the session so the gate opens.
@@ -71,6 +72,11 @@ export default function EditorVerificationGuard() {
         L’espace éditeur est réservé aux maisons vérifiées par l’équipe. Votre compte n’est pas encore vérifié.
       </p>
 
+      {member && !pending && (
+        <p style={{ fontSize: 15, marginBottom: 14 }}>
+          Vous représentez une maison d&apos;édition ? Demandez l&apos;accès à l&apos;espace édition. L&apos;équipe vérifie chaque demande.
+        </p>
+      )}
       {pending ? (
         <section className="ep-card" role="status" style={{ padding: 18 }}>
           <b>Demande envoyée</b>

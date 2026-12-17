@@ -51,6 +51,11 @@ describe('LegalFooter', () => {
     expect(link).toHaveAttribute('href', '/contact');
   });
 
+  it('Task 26: « Maisons d\'édition » links to the publisher space (members ask for it there)', () => {
+    renderFooter();
+    expect(screen.getByRole('link', { name: "Maisons d'édition" })).toHaveAttribute('href', '/espace-editeur');
+  });
+
   it('renders the redesign brand + tagline', () => {
     renderFooter();
     expect(screen.getByText(/^encre & plume$/i)).toBeInTheDocument();

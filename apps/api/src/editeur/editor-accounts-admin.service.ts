@@ -1,7 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import {
   EDITOR_VERIFICATION_STATUSES,
   EDITOR_VERIFICATION_STATUS_LABEL,
+  type AddEditorAccountRequest,
   type AdminEditorAccountCounts,
   type AdminEditorAccountItem,
   type AdminListResponse,
@@ -24,9 +26,22 @@ export type EditorAccountsListQuery = AdminListQuery<(typeof EDITOR_ACCOUNTS_LIS
 const include = { account: { select: { displayName: true, email: true } }, decidedBy: { select: { displayName: true } } } as const;
 
 /**
+ * Task 26: what an approval does to the account, inside the decision's transaction. An unverified editor is verified;
+ * a member becomes a verified editor with an audited role change (RoleChangeAudit, mirrored into the action log by
+ * its trigger). Any other role, or a deleted account, throws a 409 that rolls the whole decision back.
+ */
+async function approveAccount(tx: Prisma.TransactionClient, accountId: string, actorId: string, reason: string): Promise<void> {
+  const live = { id: accountId, deletedAt: null };
+  if ((await tx.account.updateMany({ where: { ...live, role: 'editor' }, data: { verified: true } })).count) return;
+  const member = await tx.account.updateMany({ where: { ...live, role: 'utilisateur' }, data: { role: 'editor', verified: true } });
+  if (!member.count) throw new ConflictException('Ce compte n’est plus un compte membre ou éditeur actif.');
+  await tx.roleChangeAudit.create({ data: { userId: accountId, oldRole: 'utilisateur', newRole: 'editor', changedBy: actorId, reason } });
+}
+
+/**
  * AD-3: the admin queue over PE-1's requests. A decision is ONE transaction: a conditional update of the
- * request (a stale second click gets a 409) plus, on approval, `Account.verified = true`. The request row
- * keeps who decided and when, so every verification is attributable and never silent.
+ * request (a stale second click gets a 409) plus, on approval, the account change (`approveAccount`). The request
+ * row keeps who decided and when, so every verification is attributable and never silent.
  */
 @Injectable()
 export class EditorAccountsAdminService {
@@ -94,11 +109,7 @@ export class EditorAccountsAdminService {
       });
       if (!count) return null;
       const req = await tx.editorVerificationRequest.findUnique({ where: { id }, select: { accountId: true } });
-      if (verify) {
-        // only a live editor account can be verified; a throw here rolls the request decision back too
-        const ok = await tx.account.updateMany({ where: { id: req!.accountId, role: 'editor', deletedAt: null }, data: { verified: true } });
-        if (!ok.count) throw new ConflictException('Ce compte n’est plus un compte éditeur actif.');
-      }
+      if (verify) await approveAccount(tx, req!.accountId, actorId, "Demande d'accès à l'espace édition approuvée");
       return req!.accountId;
     });
     if (!accountId) {
@@ -107,15 +118,53 @@ export class EditorAccountsAdminService {
       throw new ConflictException('Cette demande a déjà été traitée.');
     }
 
+    return this.notifyAndRead(id, accountId, actorId, verify ? null : reason);
+  }
+
+  /**
+   * Task 26 « Ajouter un compte »: one transaction creates the request and approves it at once, with the same account
+   * change as an approval. The row is born pending (with the admin as decider) and decided right away, so the AD-10
+   * triggers log the admin's request and decision on the member's account; the partial unique index (one pending
+   * request per account) answers the 409.
+   */
+  async add(actorId: string, dto: AddEditorAccountRequest): Promise<AdminEditorAccountItem> {
+    let id: string;
+    try {
+      id = await this.prisma.$transaction(async (tx) => {
+        const a = await tx.account.findUnique({ where: { id: dto.accountId }, select: { role: true, verified: true, deletedAt: true } });
+        if (!a || a.deletedAt) throw new NotFoundException('Compte introuvable.');
+        if (a.role !== 'utilisateur' && a.role !== 'editor') throw new BadRequestException('Un compte de l’équipe ne peut pas devenir un compte éditeur.');
+        if (a.role === 'editor' && a.verified) throw new ConflictException('Compte déjà vérifié');
+        // decidedById at insert: the AD-10 insert trigger then logs the request as the admin's, on the member's account
+        // (migration 20261222020000), never as a request the member made.
+        const req = await tx.editorVerificationRequest.create({
+          data: { accountId: dto.accountId, houseName: dto.houseName.trim(), website: dto.website?.trim() || null, decidedById: actorId },
+        });
+        await tx.editorVerificationRequest.update({
+          where: { id: req.id },
+          data: { status: 'approved', decidedAt: new Date(), decidedById: actorId, decisionNote: dto.note?.trim() || null },
+        });
+        await approveAccount(tx, dto.accountId, actorId, "Compte éditeur ajouté par l'administration");
+        return req.id;
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Une demande est déjà en attente : traitez-la dans la liste.');
+      throw e;
+    }
+    return this.notifyAndRead(id, dto.accountId, actorId, null);
+  }
+
+  /** The decision notice (a null reason = verified), best-effort: the decision is saved either way. */
+  private async notifyAndRead(id: string, accountId: string, actorId: string, rejectReason: string | null): Promise<AdminEditorAccountItem> {
     try {
       await this.notifications.create({
         recipientId: accountId,
         type: 'editor_verification',
         refId: id,
         sourceUserId: actorId,
-        message: verify
+        message: rejectReason === null
           ? 'Votre compte éditeur est vérifié : l’espace éditeur est ouvert.'
-          : `Votre demande de vérification a été rejetée : ${reason}`,
+          : `Votre demande de vérification a été rejetée : ${rejectReason}`,
       });
     } catch {
       /* best-effort: the decision is saved */

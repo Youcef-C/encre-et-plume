@@ -9,7 +9,7 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { exportFilters, parseAdminListQuery } from '../admin-list/admin-list';
 import { runAdminExport } from '../admin-list/csv-export';
 import { EDITOR_ACCOUNTS_LIST_SPEC, EditorAccountsAdminService } from './editor-accounts-admin.service';
-import { BulkEditorDecisionDto, EditorDecisionDto } from './dto/editor-account-admin.dto';
+import { AddEditorAccountDto, BulkEditorDecisionDto, EditorDecisionDto } from './dto/editor-account-admin.dto';
 
 /** AD-3: admin only (role re-read from the DB by RolesGuard). `:id` is the verification REQUEST id. */
 @Controller('admin/editor-accounts')
@@ -44,6 +44,12 @@ export class EditorAccountsAdminController {
       header: ['Demande du', 'Maison', 'Nom', 'Courriel', 'Site', 'Statut', 'Décidé le', 'Décidé par', 'Motif'],
       fetchChunk: (skip, take) => this.service.exportRows(q, skip, take),
     });
+  }
+
+  /** Task 26 « Ajouter un compte »: an existing member (or unverified editor) becomes a verified publisher. */
+  @Post()
+  add(@Req() req: AuthRequest, @Body() dto: AddEditorAccountDto): Promise<AdminEditorAccountItem> {
+    return this.service.add(req.accountId, dto);
   }
 
   @Post('bulk')

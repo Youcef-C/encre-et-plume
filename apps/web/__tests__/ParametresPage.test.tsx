@@ -41,6 +41,9 @@ vi.mock('../components/settings/ConfidentialiteSettings', () => ({
 vi.mock('../components/SupprimerCompteModal', () => ({
   default: () => <div>SupprimerCompteModal stub</div>,
 }));
+vi.mock('../components/settings/MaisonEditionSettings', () => ({
+  default: () => <div>MaisonEditionSettings stub</div>,
+}));
 
 import ParametresPage from '../app/parametres/page';
 
@@ -84,8 +87,16 @@ describe('ParametresPage', () => {
       'Sécurité',
       'Contenu 18+',
       'Comptes bloqués',
+      "Maison d'édition",
       'Mes données',
     ]);
+  });
+
+  it('Task 26: « Maison d\'édition » is for members only (publishers and staff never ask)', () => {
+    sessionState.account = { ...mockAccount, role: 'editor' };
+    render(<ParametresPage />);
+    expect(screen.queryByRole('heading', { level: 2, name: "Maison d'édition" })).not.toBeInTheDocument();
+    expect(screen.queryByText('MaisonEditionSettings stub')).not.toBeInTheDocument();
   });
 
   it('renders the section nav with its label', () => {
@@ -103,6 +114,7 @@ describe('ParametresPage', () => {
       'securite',
       'contenu-adulte',
       'comptes-bloques',
+      'maison-edition',
       'mes-donnees',
     ]);
     sections.forEach((d) => {

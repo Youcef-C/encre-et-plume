@@ -6,6 +6,7 @@ import type {
   ContractsResponse,
   CreateContractResponse,
   EditorAccessDto,
+  EditorialLineDto,
   EditorVerificationRequestDto,
   EditorVitrineResponse,
   TalentsResponse,
@@ -27,9 +28,10 @@ import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 import { rightsAllowWhere } from '../projects/rights';
 import { ScoutAddDto, SetVitrineDto } from './dto/vitrine.dto';
+import { SetEditorialLineDto } from './dto/editorial-line.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB; an admin passes too),
- *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
+ *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor (or a member) must reach
  *  to ask for verification opt out, with an empty `@Roles()`; the service re-checks role from the DB. */
 @Controller('editeur')
 @UseGuards(SessionGuard, RolesGuard)
@@ -85,13 +87,13 @@ export class EditeurController {
   }
 
   @Get('access')
-  @Roles() // session-only: an unverified editor reads its own status
+  @Roles() // session-only: an unverified editor or a member (Task 26) reads its own status
   access(@Req() req: AuthRequest): Promise<EditorAccessDto> {
     return this.service.access(req.accountId);
   }
 
   @Post('verification-request')
-  @Roles() // session-only: an unverified editor files the request
+  @Roles() // session-only: an unverified editor or a member (Task 26) files the request
   request(@Req() req: AuthRequest, @Body() dto: VerificationRequestDto): Promise<EditorVerificationRequestDto> {
     return this.service.request(req.accountId, dto);
   }
@@ -105,6 +107,17 @@ export class EditeurController {
     @Query('pageSize') pageSize?: string,
   ): Promise<TalentsResponse> {
     return this.talents.list(req.accountId, q, page, pageSize);
+  }
+
+  /** Task 33: the viewer's own editorial line, read by the radar's « ligne éditoriale » score. Class default applies. */
+  @Get('editorial-line')
+  editorialLine(@Req() req: AuthRequest): Promise<EditorialLineDto> {
+    return this.talents.editorialLine(req.accountId);
+  }
+
+  @Put('editorial-line')
+  setEditorialLine(@Req() req: AuthRequest, @Body() dto: SetEditorialLineDto): Promise<EditorialLineDto> {
+    return this.talents.setEditorialLine(req.accountId, dto.tags);
   }
 
   /** PE-3: the editor's private shortlist, same row shape and sorts as the radar. */

@@ -16,6 +16,8 @@ const LINKS = [
   { href: '/confidentialite', label: 'Confidentialité', name: 'Politique de confidentialité' },
   { href: '/mentions-legales', label: 'Mentions légales' },
   { href: '/contact', label: 'Contact', name: 'Aide & contact' },
+  // Task 26: the publishers' door (a member asks for the publisher space there; not drawn by the redesign).
+  { href: '/espace-editeur', label: "Maisons d'édition" },
 ] as const satisfies readonly { href: string; label: string; name?: string }[];
 
 // Redesign footer (Studio - Directions, 4A Accueil): rail band, brand, five links, tagline.

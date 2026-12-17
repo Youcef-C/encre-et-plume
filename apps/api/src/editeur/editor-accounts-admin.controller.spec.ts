@@ -20,3 +20,13 @@ describe('EditorAccountsAdminController export (AD-1)', () => {
     await expect(c.export({ accountId: 'a', headers: {} } as never, res as never, { bogus: '1' })).rejects.toThrow('Paramètre inconnu');
   });
 });
+
+describe('EditorAccountsAdminController add (Task 26)', () => {
+  it('adds for the session admin, never a body actor', async () => {
+    const svc = { add: jest.fn().mockResolvedValue({ id: 'r9' }) };
+    const c = new EditorAccountsAdminController(svc as never, {} as never, {} as never);
+    const dto = { accountId: '0190aaaa-0000-7000-8000-000000000001', houseName: 'Éditions Lotus' };
+    await expect(c.add({ accountId: 'admin-1' } as never, dto)).resolves.toEqual({ id: 'r9' });
+    expect(svc.add).toHaveBeenCalledWith('admin-1', dto);
+  });
+});

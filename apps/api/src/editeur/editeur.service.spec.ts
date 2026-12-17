@@ -15,10 +15,26 @@ function build(account: unknown, over: { create?: jest.Mock } = {}) {
 const unverified = { role: 'editor', verified: false, deletedAt: null };
 
 describe('EditeurService', () => {
-  it('refuses non-editor accounts, on both calls', async () => {
-    const { service } = build({ role: 'utilisateur', verified: false, deletedAt: null });
-    await expect(service.access('a')).rejects.toThrow(ForbiddenException);
-    await expect(service.request('a', { houseName: 'X' })).rejects.toThrow(ForbiddenException);
+  it('refuses staff and deleted accounts, on both calls (staff do not need the publisher space)', async () => {
+    for (const account of [{ role: 'maintainer', verified: false, deletedAt: null }, { role: 'admin', verified: false, deletedAt: null }, { ...unverified, deletedAt: new Date() }, null]) {
+      const { service } = build(account);
+      await expect(service.access('a')).rejects.toThrow(ForbiddenException);
+      await expect(service.request('a', { houseName: 'X' })).rejects.toThrow(ForbiddenException);
+    }
+  });
+
+  it('Task 26: a member reads their status and files a request like an unverified editor', async () => {
+    const member = { role: 'utilisateur', verified: false, deletedAt: null };
+    const { service, prisma } = build(member);
+    expect(await service.access('a')).toEqual({ verified: false, request: null });
+    await service.request('a', { houseName: 'Maison Kodama' });
+    expect(prisma.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a', houseName: 'Maison Kodama', website: null, message: null } });
+  });
+
+  it('Task 26: a stale verified flag on a member is not a verified publisher', async () => {
+    const { service } = build({ role: 'utilisateur', verified: true, deletedAt: null });
+    expect(await service.access('a')).toEqual({ verified: false, request: null });
+    await expect(service.request('a', { houseName: 'X' })).resolves.toMatchObject({ status: 'pending' });
   });
 
   it('access reports the DB flag and the latest request', async () => {
