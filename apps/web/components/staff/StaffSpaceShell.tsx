@@ -25,6 +25,7 @@ const EDITOR_SECTIONS: readonly StaffSection[] = [
   { href: '/espace-editeur/concours', label: 'Concours' },
   { href: '/espace-editeur/actualites', label: 'Actualités' },
   { href: '/espace-editeur/contrats', label: 'Contrats' },
+  { href: '/espace-editeur/maison', label: 'Ma maison' }, // Task 35
 ];
 const OTHER_SPACES: readonly StaffLink[] = [
   { href: '/espace-editeur', label: 'Espace édition' },

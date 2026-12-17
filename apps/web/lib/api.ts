@@ -1995,6 +1995,20 @@ export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAcc
 export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
   request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });
 
+// Task 35 « Ma maison »: the publisher's own house; a name change waits for an admin.
+import type { HouseNameDecisionRequest, PublisherHouseResponse, UpdatePublisherHouseRequest } from '@encre-et-plume/shared';
+
+export const getPublisherHouse = (): Promise<PublisherHouseResponse> => request<PublisherHouseResponse>('/editeur/house');
+export const updatePublisherHouse = (body: UpdatePublisherHouseRequest): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>('/editeur/house', { method: 'PUT', body: JSON.stringify(body) });
+export const requestHouseNameChange = (name: string): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>('/editeur/house/name-change', { method: 'POST', body: JSON.stringify({ name }) });
+export const cancelHouseNameChange = (): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>('/editeur/house/name-change', { method: 'DELETE' });
+/** The admin's « Valider » / « Refuser » on a waiting house name (`name` = the requested name shown; a changed one is a 409). */
+export const decideHouseName = (accountId: string, body: HouseNameDecisionRequest): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>(`/admin/editor-accounts/${encodeURIComponent(accountId)}/house-name/decision`, { method: 'POST', body: JSON.stringify(body) });
+
 // ─── Release calendar (DR-15) ─────────────────────────────────────────────────
 import type { ReleaseFollowState, ReleasesResponse } from '@encre-et-plume/shared';
 

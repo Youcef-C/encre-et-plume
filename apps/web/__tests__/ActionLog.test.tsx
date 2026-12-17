@@ -87,6 +87,9 @@ describe('Mon activité (AD-10, self view)', () => {
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reject' } }))).toBe('Participation refusée');
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reviewer-add', accountId: 'p1' } }))).toBe('Membre du jury ajouté');
     expect(actionDetail(item({ action: 'moderation', metadata: { action: 'delete' } }))).toBe('Contenu supprimé');
+    // Task 35: a house name decision says which way, from what to what.
+    expect(actionDetail(item({ action: 'house_name_decided', metadata: { action: 'approve', from: 'Maison Kodama', to: 'Kodama Manga' } }))).toBe('Nouveau nom validé : Maison Kodama → Kodama Manga');
+    expect(actionDetail(item({ action: 'house_name_decided', metadata: { action: 'refuse', from: 'A', to: 'B', reason: 'Doublon' } }))).toBe('Nouveau nom refusé : A → B');
     // CS-11: a rights change or consent names its agreement version; a contract co-signature carries nothing more.
     expect(actionDetail(item({ action: 'rights_agreement_updated', metadata: { version: 3 } }))).toBe('Version 3');
     expect(actionDetail(item({ action: 'rights_consented', metadata: { version: 3 } }))).toBe('Version 3');

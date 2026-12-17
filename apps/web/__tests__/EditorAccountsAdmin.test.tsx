@@ -6,7 +6,7 @@ import EditorAccountsAdmin from '../components/admin/EditorAccountsAdmin';
 import { EDITOR_ACCOUNTS_CHANGED } from '../components/admin/editorAccountsEvents';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'),  getAdminEditorAccountCounts: vi.fn(), decideEditorAccount: vi.fn(), addEditorAccount: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'),  getAdminEditorAccountCounts: vi.fn(), decideEditorAccount: vi.fn(), addEditorAccount: vi.fn(), decideHouseName: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 let search = '';
@@ -15,7 +15,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), use
 const item: AdminEditorAccountItem = {
   id: 'q1', accountId: 'a1', accountName: 'Mathilde Vasseur', accountEmail: 'm@kodama.fr', houseName: 'Éditions Kodama',
   website: 'https://kodama.example.fr', message: 'Collection seinen.', status: 'pending', createdAt: '2026-12-01T10:00:00.000Z',
-  decidedAt: null, decidedByName: null, decisionNote: null,
+  decidedAt: null, decidedByName: null, decisionNote: null, pendingHouseName: null,
 };
 const page = (items: AdminEditorAccountItem[]): AdminListResponse<AdminEditorAccountItem> => ({ items, total: items.length, page: 1, size: 25 });
 
@@ -26,6 +26,7 @@ beforeEach(() => {
   api.getAdminEditorAccountCounts.mockReset().mockResolvedValue({ pending: 2 });
   api.decideEditorAccount.mockReset().mockResolvedValue({ ...item, status: 'approved' });
   api.addEditorAccount.mockReset().mockResolvedValue({ ...item, id: 'q9', status: 'approved' });
+  api.decideHouseName.mockReset().mockResolvedValue({ house: null });
 });
 
 async function openMenu(user: ReturnType<typeof userEvent.setup>, row: number, item: RegExp) {
@@ -215,5 +216,76 @@ describe('EditorAccountsAdmin (AD-3)', () => {
       expect(await within(dialog).findByText('Une demande est déjà en attente : traitez-la dans la liste.')).toBeInTheDocument();
       expect(screen.getByRole('dialog', { name: 'Ajouter un compte éditeur' })).toBeInTheDocument();
     });
+  });
+});
+
+describe('EditorAccountsAdmin, house name changes (Task 35)', () => {
+  const renamed: AdminEditorAccountItem = { ...item, status: 'approved', decidedAt: '2026-12-02T10:00:00.000Z', decidedByName: 'Sam', pendingHouseName: 'Kodama Manga' };
+
+  it('offers the « Changement de nom en attente » filter, read from the URL', async () => {
+    search = 'nameChange=yes';
+    render(<EditorAccountsAdmin />);
+    await waitFor(() => expect(api.adminList).toHaveBeenCalledWith('/admin/editor-accounts', expect.objectContaining({ filters: { nameChange: ['yes'] } })));
+    expect(await screen.findByText(/Changement de nom en attente : Oui/)).toBeInTheDocument();
+  });
+
+  it('a callout counts the waiting names and links to that filter', async () => {
+    api.getAdminEditorAccountCounts.mockResolvedValue({ pending: 0, pendingNames: 2 });
+    render(<EditorAccountsAdmin />);
+    expect(await screen.findByText('2 changements de nom en attente')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Examiner' })).toHaveAttribute('href', '/admin/comptes-editeurs?nameChange=yes');
+  });
+
+  it('the row shows the requested name; the decision dialog shows both names and « Valider » validates the one shown', async () => {
+    const user = userEvent.setup();
+    api.adminList.mockResolvedValue(page([renamed]));
+    render(<EditorAccountsAdmin />);
+    expect(await screen.findByText('Nouveau nom demandé : Kodama Manga')).toBeInTheDocument();
+    await openMenu(user, 0, /Changement de nom, Mathilde Vasseur/);
+    const dialog = await screen.findByRole('dialog', { name: 'Changement de nom' });
+    expect(within(dialog).getByText('Éditions Kodama')).toBeInTheDocument();
+    expect(within(dialog).getByText('Kodama Manga')).toBeInTheDocument();
+    const validate = within(dialog).getByRole('button', { name: 'Valider' });
+    expect(validate).toHaveClass('ep-btn-success');
+    await user.click(validate);
+    expect(api.decideHouseName).toHaveBeenCalledWith('a1', { decision: 'approve', name: 'Kodama Manga' });
+    expect(await screen.findByText('Nouveau nom validé.')).toBeInTheDocument();
+    await waitFor(() => expect(api.adminList).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('« Refuser » needs a reason, then sends it', async () => {
+    const user = userEvent.setup();
+    api.adminList.mockResolvedValue(page([renamed]));
+    render(<EditorAccountsAdmin />);
+    await openMenu(user, 0, /Changement de nom, Mathilde Vasseur/);
+    const dialog = await screen.findByRole('dialog', { name: 'Changement de nom' });
+    await user.click(within(dialog).getByRole('button', { name: 'Refuser' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Indiquez le motif du refus.');
+    expect(api.decideHouseName).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText('Motif du refus'), 'Nom déjà pris');
+    await user.click(within(dialog).getByRole('button', { name: 'Refuser' }));
+    expect(api.decideHouseName).toHaveBeenCalledWith('a1', { decision: 'refuse', name: 'Kodama Manga', reason: 'Nom déjà pris' });
+    expect(await screen.findByText('Nouveau nom refusé.')).toBeInTheDocument();
+  });
+
+  it('a stale decision (409) toasts the server message and the list is refetched', async () => {
+    const user = userEvent.setup();
+    api.adminList.mockResolvedValue(page([renamed]));
+    api.decideHouseName.mockRejectedValue({ statusCode: 409, message: 'Cette demande de changement de nom a changé entre-temps. Rechargez la liste.' });
+    render(<EditorAccountsAdmin />);
+    await openMenu(user, 0, /Changement de nom, Mathilde Vasseur/);
+    await user.click(within(await screen.findByRole('dialog', { name: 'Changement de nom' })).getByRole('button', { name: 'Valider' }));
+    expect(await screen.findByText('Cette demande de changement de nom a changé entre-temps. Rechargez la liste.')).toBeInTheDocument();
+    await waitFor(() => expect(api.adminList).toHaveBeenCalledTimes(2));
+  });
+
+  it('an approved row without a waiting name keeps « Demande déjà traitée »', async () => {
+    const user = userEvent.setup();
+    api.adminList.mockResolvedValue(page([{ ...renamed, pendingHouseName: null }]));
+    render(<EditorAccountsAdmin />);
+    await user.click((await screen.findAllByRole('button', { name: /Actions/ }))[0]);
+    expect(await screen.findByText('Demande déjà traitée')).toBeInTheDocument();
+    expect(screen.queryByText(/Nouveau nom demandé/)).toBeNull();
   });
 });

@@ -4,7 +4,8 @@
 // verified (PE-1 requests) as an AD-1 management table. « Vérifier » confirms then sets the verified flag, « Rejeter » needs a reason
 // (one by one from the row menu, or in bulk);
 // the API is the authority (a stale second click answers 409 and the row refreshes). Task 26: « Ajouter un compte »
-// makes an existing member a verified publisher directly.
+// makes an existing member a verified publisher directly. Task 35: a publisher's house name change waits here
+// (« Changement de nom en attente »), validated or refused (with a reason) from the row menu.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -15,8 +16,9 @@ import {
   type AdminEditorAccountItem,
   type EditorDecision,
   type EditorVerificationStatus,
+  type HouseNameDecision,
 } from '@encre-et-plume/shared';
-import { adminBulk, decideEditorAccount, getAdminEditorAccountCounts } from '../../lib/api';
+import { adminBulk, decideEditorAccount, decideHouseName, getAdminEditorAccountCounts } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import { CheckIcon } from '../icons';
@@ -45,21 +47,38 @@ const PATH = '/admin/editor-accounts';
 const FILTERS: AdminFilter[] = [
   { key: 'status', label: 'Statut', kind: 'multi', options: EDITOR_VERIFICATION_STATUSES.map((v) => ({ value: v, label: FILTER_LABEL[v] })) },
   { key: 'created', label: 'Demande', kind: 'daterange' },
+  { key: 'nameChange', label: 'Changement de nom en attente', kind: 'yesno' }, // Task 35
 ];
 const QUEUE_HREF = `/admin/comptes-editeurs?status=pending&sort=createdAt&dir=asc`;
+const NAMES_HREF = '/admin/comptes-editeurs?nameChange=yes';
+
+// The two decision dialogs share their chrome.
+const BACKDROP = { position: 'fixed', inset: 0, background: 'rgba(22, 19, 15, 0.65)', zIndex: 60 } as const;
+const PANEL = {
+  position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 61,
+  width: 'min(480px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 32px)', display: 'flex', flexDirection: 'column',
+  background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 4,
+} as const;
+const DIALOG_TITLE = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', padding: '16px 18px 10px', margin: 0 } as const;
+const FOOTER = { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 18px 16px', borderTop: '1px solid var(--line)' } as const;
+const BANNER = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: '12px 16px', marginBottom: 16, border: '1px dashed var(--ink)', borderRadius: 4 } as const;
 
 export default function EditorAccountsAdmin() {
   const [deciding, setDeciding] = useState<{ item: AdminEditorAccountItem; decision: EditorDecision } | null>(null);
+  const [naming, setNaming] = useState<AdminEditorAccountItem | null>(null);
   const [bulk, setBulk] = useState<{ decision: EditorDecision; rows: AdminEditorAccountItem[]; done: () => void } | null>(null);
   const [adding, setAdding] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
-  const onPending = useSearchParams().get('status') === 'pending';
+  const sp = useSearchParams();
+  const onPending = sp.get('status') === 'pending';
+  const onNames = sp.get('nameChange') === 'yes';
 
   const counts = useFetchState(() => getAdminEditorAccountCounts(), []);
   const pending = counts.data?.pending ?? 0;
+  const pendingNames = counts.data?.pendingNames ?? 0;
 
   const say = (message: string) => {
     setToast(message);
@@ -89,6 +108,7 @@ export default function EditorAccountsAdmin() {
             </div>
           )}
           {r.message && <div style={{ color: 'var(--muted)', whiteSpace: 'pre-wrap' }}>{r.message}</div>}
+          {r.pendingHouseName && <div style={{ fontWeight: 700 }}>{`Nouveau nom demandé : ${r.pendingHouseName}`}</div>}
         </div>
       ),
     },
@@ -128,16 +148,25 @@ export default function EditorAccountsAdmin() {
       </h2>
 
       {pending > 0 && (
-        <div
-          role="status"
-          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: '12px 16px', marginBottom: 16, border: '1px dashed var(--ink)', borderRadius: 4 }}
-        >
+        <div role="status" style={BANNER}>
           <span style={{ fontWeight: 700 }}>
             {pending} {pending > 1 ? 'comptes éditeurs en attente' : 'compte éditeur en attente'} de vérification
           </span>
           {!onPending && (
             <Link href={QUEUE_HREF} className="ep-btn-dark" style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center' }}>
               Vérifier
+            </Link>
+          )}
+        </div>
+      )}
+      {pendingNames > 0 && (
+        <div role="status" style={BANNER}>
+          <span style={{ fontWeight: 700 }}>
+            {pendingNames} {pendingNames > 1 ? 'changements de nom en attente' : 'changement de nom en attente'}
+          </span>
+          {!onNames && (
+            <Link href={NAMES_HREF} className="ep-btn-dark" style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center' }}>
+              Examiner
             </Link>
           )}
         </div>
@@ -160,6 +189,10 @@ export default function EditorAccountsAdmin() {
                 Rejeter
               </MenuItem>
             </>
+          ) : r.pendingHouseName ? (
+            <MenuItem ariaLabel={`Changement de nom, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setNaming(r); }}>
+              Changement de nom
+            </MenuItem>
           ) : (
             <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Demande déjà traitée</p>
           )
@@ -215,6 +248,7 @@ export default function EditorAccountsAdmin() {
       )}
 
       {deciding && <DecisionDialog {...deciding} onClose={() => setDeciding(null)} onChanged={changed} say={say} />}
+      {naming && <HouseNameDialog item={naming} onClose={() => setNaming(null)} onChanged={changed} say={say} />}
       <Toast message={toast} />
     </section>
   );
@@ -260,20 +294,9 @@ function DecisionDialog({
 
   return (
     <>
-      <div aria-hidden="true" onClick={() => !busy && onClose()} style={{ position: 'fixed', inset: 0, background: 'rgba(22, 19, 15, 0.65)', zIndex: 60 }} />
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="editor-decision-title"
-        aria-busy={busy}
-        style={{
-          position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 61,
-          width: 'min(480px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 32px)', display: 'flex', flexDirection: 'column',
-          background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 4,
-        }}
-      >
-        <h3 id="editor-decision-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', padding: '16px 18px 10px', margin: 0 }}>
+      <div aria-hidden="true" onClick={() => !busy && onClose()} style={BACKDROP} />
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="editor-decision-title" aria-busy={busy} style={PANEL}>
+        <h3 id="editor-decision-title" style={DIALOG_TITLE}>
           {verify ? 'Vérifier ce compte' : 'Rejeter cette demande'}
         </h3>
         <div style={{ overflowY: 'auto', padding: '0 18px 10px', fontSize: 14, lineHeight: 1.5 }}>
@@ -308,7 +331,7 @@ function DecisionDialog({
             </>
           )}
         </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 18px 16px', borderTop: '1px solid var(--line)' }}>
+        <div style={FOOTER}>
           {busy && (
             <span role="status" style={{ marginRight: 'auto', fontSize: 13, color: 'var(--muted)' }}>
               Enregistrement en cours
@@ -319,6 +342,103 @@ function DecisionDialog({
           </button>
           <button type="button" className={verify ? 'ep-btn-success' : 'ep-btn-danger'} aria-disabled={busy} onClick={() => void submit()} style={{ minHeight: 44, padding: '0 16px' }}>
             {verify ? 'Confirmer la vérification' : 'Rejeter la demande'}
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Task 35: the old and the requested name; « Valider » or « Refuser » (a reason is required, sent to the publisher). */
+function HouseNameDialog({
+  item,
+  onClose,
+  onChanged,
+  say,
+}: {
+  item: AdminEditorAccountItem;
+  onClose: () => void;
+  onChanged: () => void;
+  say: (m: string) => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const [reason, setReason] = useState('');
+  const [needReason, setNeedReason] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useModalDialog(dialogRef, onClose, busy);
+  const name = item.pendingHouseName!;
+
+  const decide = async (decision: HouseNameDecision) => {
+    if (busy) return;
+    if (decision === 'refuse' && !reason.trim()) return setNeedReason(true);
+    setNeedReason(false);
+    setBusy(true);
+    try {
+      await decideHouseName(item.accountId, decision === 'approve' ? { decision, name } : { decision, name, reason: reason.trim() });
+      say(decision === 'approve' ? 'Nouveau nom validé.' : 'Nouveau nom refusé.');
+      onClose();
+    } catch (err) {
+      // A 409: the publisher cancelled or replaced the request, or another admin decided; the list shows it as it is now.
+      say((err as { message?: string }).message ?? "L'action a échoué.");
+      onClose();
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+
+  return (
+    <>
+      <div aria-hidden="true" onClick={() => !busy && onClose()} style={BACKDROP} />
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="house-name-title" aria-busy={busy} style={PANEL}>
+        <h3 id="house-name-title" style={DIALOG_TITLE}>
+          Changement de nom
+        </h3>
+        <div style={{ overflowY: 'auto', padding: '0 18px 10px', fontSize: 14, lineHeight: 1.5 }}>
+          <dl style={{ margin: '0 0 12px', display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', overflowWrap: 'anywhere' }}>
+            <dt style={{ color: 'var(--muted)' }}>Nom actuel</dt>
+            <dd style={{ margin: 0 }}>{item.houseName}</dd>
+            <dt style={{ color: 'var(--muted)' }}>Nom demandé</dt>
+            <dd style={{ margin: 0, fontWeight: 700 }}>{name}</dd>
+          </dl>
+          <label htmlFor="house-refuse-reason" style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+            Motif du refus
+          </label>
+          <textarea
+            id="house-refuse-reason"
+            className="ep-input"
+            rows={3}
+            maxLength={EDITOR_DECISION_REASON_MAX}
+            value={reason}
+            aria-invalid={needReason}
+            aria-describedby={needReason ? 'house-refuse-err' : 'house-refuse-help'}
+            onChange={(e) => setReason(e.target.value)}
+            style={{ width: '100%', resize: 'vertical' }}
+          />
+          {needReason ? (
+            <p id="house-refuse-err" role="alert" style={{ color: 'var(--red-text)', fontSize: 13, margin: '4px 0 0' }}>
+              Indiquez le motif du refus.
+            </p>
+          ) : (
+            <p id="house-refuse-help" style={{ color: 'var(--muted)', fontSize: 13, margin: '4px 0 0' }}>
+              Requis pour refuser, transmis à la personne.
+            </p>
+          )}
+        </div>
+        <div style={FOOTER}>
+          {busy && (
+            <span role="status" style={{ marginRight: 'auto', fontSize: 13, color: 'var(--muted)' }}>
+              Enregistrement en cours
+            </span>
+          )}
+          <button type="button" className="ep-btn-secondary" disabled={busy} onClick={onClose} style={{ minHeight: 44, padding: '0 16px' }}>
+            Annuler
+          </button>
+          <button type="button" className="ep-btn-danger" aria-disabled={busy} onClick={() => void decide('refuse')} style={{ minHeight: 44, padding: '0 16px' }}>
+            Refuser
+          </button>
+          <button type="button" className="ep-btn-success" aria-disabled={busy} onClick={() => void decide('approve')} style={{ minHeight: 44, padding: '0 16px' }}>
+            Valider
           </button>
         </div>
       </div>
