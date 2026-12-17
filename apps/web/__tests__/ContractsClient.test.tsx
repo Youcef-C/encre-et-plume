@@ -70,6 +70,9 @@ describe('ContractsClient, editor side (PE-4)', () => {
     render(<ContractsClient side="editor" />);
     await screen.findByRole('link', { name: 'Yuki Moreau' });
     expect(screen.getByRole('button', { name: 'Passer en négociation' })).toBeInTheDocument();
+    // Task 23 polish: the moves sit in the staff lists' shared row-actions size rule, no inline size.
+    expect(screen.getByRole('button', { name: 'Passer en négociation' }).parentElement).toHaveClass('ep-row-actions');
+    expect(screen.getByRole('button', { name: 'Passer en négociation' }).style.padding).toBe('');
     expect(screen.queryByRole('button', { name: /Signer/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Retirer la proposition' }));
     expect(api.moveEditorContract).not.toHaveBeenCalled();

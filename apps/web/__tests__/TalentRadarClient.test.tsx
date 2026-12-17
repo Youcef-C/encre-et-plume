@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { TalentDto, TalentsResponse } from '@encre-et-plume/shared';
@@ -38,6 +39,22 @@ describe('TalentRadarClient (PE-2)', () => {
     expect(screen.getByText('3 œuvres')).toBeInTheDocument();
     expect(lastQuery().get('sort')).toBe('growth');
     expect(lastQuery().get('order')).toBe('desc');
+  });
+
+  it('Task 23 polish: the row actions share the staff lists\' one size rule (thin on a dense desktop), no inline size', async () => {
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const propose = await screen.findByRole('button', { name: 'Proposer un contrat, Yuki Moreau' });
+    const actions = propose.parentElement!;
+    expect(actions).toHaveClass('ep-row-actions');
+    for (const b of Array.from(actions.querySelectorAll('button'))) {
+      expect(b.style.padding).toBe('');
+      expect(b.style.fontSize).toBe('');
+    }
+    const css = readFileSync(`${__dirname}/../app/globals.css`, 'utf8');
+    const rule = css.indexOf('.ep-row-actions > :is(button, a) { min-height: 28px; padding: 4px 10px; font-size: 12px; line-height: 1; }');
+    expect(rule).toBeGreaterThan(-1);
+    expect(css.lastIndexOf('@media (min-width: 1024px) and (pointer: fine)', rule)).toBeGreaterThan(css.indexOf('.ep-row-actions > :is(button, a) { font-size: 12px; padding: 8px 12px; }'));
   });
 
   it('hides the compatibility when the editor declared no editorial line', async () => {

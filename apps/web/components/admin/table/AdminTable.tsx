@@ -11,6 +11,7 @@ import OnBrandSelect from '../../form/OnBrandSelect';
 import OnBrandMultiSelect from '../../form/OnBrandMultiSelect';
 import OnBrandCheckbox from '../../form/OnBrandCheckbox';
 import OverflowMenu from '../../OverflowMenu';
+import Parts from '../../Parts';
 import { CaretDownIcon, DownloadIcon, FilterIcon, SearchIcon, XIcon } from '../../icons';
 import { anchoredPanelStyle, useAnchoredPopover } from '../../useAnchoredPopover';
 import { useAdminListState } from './useAdminListState';
@@ -412,7 +413,9 @@ export default function AdminTable<T extends { id: string }>(props: {
       )}
       {hasCols && chosen.length > 0 && (
         <div className="adm-bulk" role="region" aria-label="Actions groupées">
-          <b>{chosen.length === 1 ? '1 sélectionné' : `${chosen.length} sélectionnés`}</b>
+          <span style={{ color: 'var(--muted2)' }}>
+            <Parts peers items={[<><b>{chosen.length}</b> {chosen.length === 1 ? 'ligne sélectionnée' : 'lignes sélectionnées'}</>]} />
+          </span>
           {bulkActions.map((a) => (
             <button
               key={a.label}
@@ -425,7 +428,7 @@ export default function AdminTable<T extends { id: string }>(props: {
           ))}
           {props.canExport && (
             <a
-              className="ep-btn-compact ep-btn-compact--secondary"
+              className="ep-btn-compact ep-btn-compact--secondary adm-bulk-export"
               href={adminExportUrl(path, params, chosen.map((r) => r.id))}
               download
             >

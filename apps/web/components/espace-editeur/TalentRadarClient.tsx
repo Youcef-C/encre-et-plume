@@ -80,7 +80,7 @@ function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boo
           </Metric>
         )}
       </span>
-      <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <span className="ep-row-actions">
         <button
           type="button"
           className="ep-btn-secondary ed-tap"
@@ -88,7 +88,7 @@ function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boo
           aria-label={on ? 'Retirer de la shortlist' : 'Ajouter à la shortlist'}
           disabled={busy}
           onClick={onToggle}
-          style={{ padding: '8px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
           <StarIcon size={14} style={on ? undefined : { fill: 'none' }} />
           Shortlist
@@ -98,7 +98,7 @@ function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boo
           className="ep-btn-dark ed-tap"
           aria-label={`Proposer un contrat, ${t.name}`}
           onClick={onPropose}
-          style={{ padding: '8px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+          style={{ whiteSpace: 'nowrap' }}
         >
           Proposer un contrat
         </button>
