@@ -595,9 +595,8 @@ function chapterData(workId: string, title: string, number: number, resume: stri
 }
 
 /**
- * « planches prévues »: a positive integer. R3-2 — omitted means the standard 20, and an explicit
- * `null` (R2-7's retired "clear the target") is a 400: the column is NOT NULL, there is nothing to
- * clear to.
+ * « planches prévues »: optional (owner 2026-12-17). Omitted or `null` means no target; otherwise an
+ * integer from 1 to TARGET_PAGES_MAX, anything else is a 400.
  */
 function assertTargetPages(value: number | null | undefined): number | null {
   if (value === undefined || value === null) return null;

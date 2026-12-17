@@ -36,7 +36,7 @@ const CHAPTER = (o: Record<string, unknown> = {}) => ({
   resume: null,
   status: 'draft',
   likeCount: 12,
-  // R3-2: every chapter has a planned length — the column is NOT NULL, defaulting to 20.
+  // A chapter planned at 20 planches (the column is nullable: null means no target).
   targetPages: 20,
   ...o,
 });
@@ -198,8 +198,8 @@ describe('ChaptersService', () => {
       });
     });
 
-    // ── R3-2 · every chapter has a target, so every chapter has a percentage ──
-    it('always reports a percentage — a chapter nobody planned by hand still has the default 20', async () => {
+    // ── progress: against « planches prévues » when set, else against the existing planches ──
+    it('reports the percentage against « planches prévues » when the chapter has one', async () => {
       prisma.chapter.findMany.mockResolvedValue([CHAPTER({ id: 'ch-1', targetPages: 20 })]);
       prisma.page.findMany.mockResolvedValue([PAGE({ id: 'p1', chapterId: 'ch-1', stage: 'valide' })]);
       const res = await service.list('acc-me', 'lames-de-brume');
@@ -287,7 +287,7 @@ describe('ChaptersService', () => {
       await expect(service.create('acc-yuki', 'lames-de-brume', { title: 'Ch', number: 2, targetPages: 2.5 })).rejects.toThrow(BadRequestException);
     });
 
-    // R3-2: the target is no longer optional data — omitting it means "the standard 20 planches".
+    // Owner 2026-12-17: the target is optional again; omitting it stores none (no default).
     it('starts with no « planches prévues » when none is given (optional)', async () => {
       await service.create('acc-yuki', 'lames-de-brume', { title: 'Ch. 1', number: 1 });
       expect(prisma.chapter.create.mock.calls[0][0].data).toMatchObject({ targetPages: null });
