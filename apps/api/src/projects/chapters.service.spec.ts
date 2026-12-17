@@ -206,6 +206,17 @@ describe('ChaptersService', () => {
       expect(res.chapters[0]).toMatchObject({ targetPages: 20, plancheCount: 1, progressPct: 5 });
     });
 
+    it('a chapter with no target measures progress against its existing planches', async () => {
+      prisma.chapter.findMany.mockResolvedValue([CHAPTER({ id: 'ch-1', targetPages: null }), CHAPTER({ id: 'ch-2', number: 2, targetPages: null })]);
+      prisma.page.findMany.mockResolvedValue([
+        PAGE({ id: 'p1', chapterId: 'ch-1', stage: 'valide' }),
+        PAGE({ id: 'p2', chapterId: 'ch-1', stage: 'brouillon' }),
+      ]);
+      const res = await service.list('acc-me', 'lames-de-brume');
+      expect(res.chapters[0]).toMatchObject({ targetPages: null, plancheCount: 2, progressPct: 50 });
+      expect(res.chapters[1]).toMatchObject({ targetPages: null, plancheCount: 0, progressPct: 0 });
+    });
+
     it('clamps to 100 % when more pages are done than planned', async () => {
       prisma.chapter.findMany.mockResolvedValue([CHAPTER({ id: 'ch-1', targetPages: 2 })]);
       prisma.page.findMany.mockResolvedValue([
@@ -277,9 +288,9 @@ describe('ChaptersService', () => {
     });
 
     // R3-2: the target is no longer optional data — omitting it means "the standard 20 planches".
-    it('defaults « planches prévues » to 20 when none is given', async () => {
+    it('starts with no « planches prévues » when none is given (optional)', async () => {
       await service.create('acc-yuki', 'lames-de-brume', { title: 'Ch. 1', number: 1 });
-      expect(prisma.chapter.create.mock.calls[0][0].data).toMatchObject({ targetPages: 20 });
+      expect(prisma.chapter.create.mock.calls[0][0].data).toMatchObject({ targetPages: null });
     });
 
     // ── R2-2 quick-create (the Tableau "＋" chip), R3-4 raced-proof ─────────
@@ -380,12 +391,13 @@ describe('ChaptersService', () => {
       await expect(service.update('acc-me', 'ch-1', { number: 1, title: 'Renommé' })).resolves.toMatchObject({ title: 'Renommé' });
     });
 
-    it('sets « planches prévues », and refuses to clear it (R3-2)', async () => {
+    it('sets « planches prévues », clears it with null, refuses out-of-range values', async () => {
       await service.update('acc-yuki', 'ch-1', { targetPages: 24 });
       expect(prisma.chapter.update.mock.calls[0][0].data).toEqual({ targetPages: 24 });
-      // R3-2 reverses R2-7's clear-to-null: the column is NOT NULL, so there is nothing to clear to.
-      await expect(service.update('acc-yuki', 'ch-1', { targetPages: null })).rejects.toThrow(BadRequestException);
+      await service.update('acc-yuki', 'ch-1', { targetPages: null });
+      expect(prisma.chapter.update.mock.calls[1][0].data).toEqual({ targetPages: null });
       await expect(service.update('acc-yuki', 'ch-1', { targetPages: -3 })).rejects.toThrow(BadRequestException);
+      await expect(service.update('acc-yuki', 'ch-1', { targetPages: 1000 })).rejects.toThrow(BadRequestException);
     });
 
     it('404s an unknown chapter and 403s a member without « Écriture »', async () => {

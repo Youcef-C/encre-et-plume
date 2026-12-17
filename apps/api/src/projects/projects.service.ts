@@ -995,11 +995,12 @@ function deriveSummary(rows: Array<MyProjectItem & { _createdAt: number }>): MyP
  * `done` = the chapter's linked cards at the terminal PageStage.
  */
 function workspaceChapterProgress(
-  targetPages: number,
+  targetPages: number | null,
   pages: { chapterId: string; stage: string }[],
   chapterId: string,
 ): number {
   const terminal = PAGE_STAGES[PAGE_STAGES.length - 1];
-  const done = pages.filter((p) => p.chapterId === chapterId && p.stage === terminal).length;
-  return chapterProgressPct(done, targetPages);
+  const own = pages.filter((p) => p.chapterId === chapterId);
+  const done = own.filter((p) => p.stage === terminal).length;
+  return chapterProgressPct(done, targetPages ?? own.length); // no target: against the planches that exist
 }

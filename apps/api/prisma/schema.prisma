@@ -811,10 +811,10 @@ model Chapter {
   title       String?
   status      ChapterStatus @default(published)
   resume      String? // CS-7 — chapter summary shown in the Chapitres tab's inline edit form
-  // CS-7 R2-7 — « PLANCHES PRÉVUES »: the chapter's planned length, the DENOMINATOR of the progress
-  // pill (done ÷ prévues). R3-2 made it NOT NULL with a default of 20 (a standard chapter length):
-  // the bar is always displayed, so "no target" — and with it the null percentage — no longer exists.
-  targetPages Int           @default(20)
+  // CS-7 R2-7 — « PLANCHES PRÉVUES »: the chapter's OPTIONAL planned length (owner 2026-12-17), the
+  // denominator of the progress pill (done ÷ prévues). Null = none planned: progress is then measured
+  // against the planches that exist.
+  targetPages Int?
   // CS-6 — does this chapter OPEN on a cover? A toggle, not a designation: the cover is always the
   // first page (`effectiveCoverPageId`), this only says whether that page is one. A hand-picked
   // cover image belongs to the PROJECT (`Project.cover`), never to a chapter (user, 2026-08-01).
