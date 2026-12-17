@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { parseAdminListQuery } from '../admin-list/admin-list';
 import { ACTION_LOG_STAFF_SPEC, ActionLogService } from './action-log.service';
+import { requestContext } from '../observability/request-context';
 
 function make() {
   const prisma = {
@@ -39,6 +40,24 @@ describe('ActionLogService.record (best-effort seam)', () => {
     prisma.userActionLog.create.mockRejectedValue(new TypeError('u1 boom'));
     await svc.record({ actorId: 'u1', action: 'login' });
     expect(warn.mock.calls.map((c) => c[0])).toEqual(["action log 'login' not recorded: P2003", "action log 'login' not recorded: TypeError"]);
+  });
+});
+
+describe('Task 25: never a row as the account an admin views', () => {
+  const viewing = <T>(fn: () => Promise<T>) => requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'u1' } }, fn);
+
+  it('a logged read in the mode (oversight, export) lands in the real admin’s log, the viewed account in metadata', async () => {
+    const { svc, prisma } = make();
+    await viewing(() => svc.recordOrFail({ actorId: 'u1', action: 'admin_export', metadata: { list: 'reports' } }));
+    expect(prisma.userActionLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ actorId: 'admin-1', action: 'admin_export', metadata: { list: 'reports', viewAs: 'u1' } }),
+    });
+  });
+
+  it('leaves the admin’s own rows alone', async () => {
+    const { svc, prisma } = make();
+    await viewing(() => svc.record({ actorId: 'admin-1', action: 'admin_view_as_end', metadata: { reason: 'stop' } }));
+    expect(prisma.userActionLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorId: 'admin-1', metadata: { reason: 'stop' } }) });
   });
 });
 

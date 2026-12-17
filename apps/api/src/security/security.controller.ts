@@ -98,7 +98,8 @@ export class SecurityController {
   async listSessions(@Req() req: AuthRequest): Promise<SessionListResponse> {
     // Awaited touch: the guard's fire-and-forget touch loses the race with this read,
     // so the caller's own session would be missing on the first call.
-    if (req.jti) {
+    // Task 25: never while an admin views this account (it would add the admin's browser to the person's sessions).
+    if (req.jti && !req.realAccountId) {
       await this.sessionStore.touch(
         req.accountId,
         req.jti,

@@ -56,3 +56,14 @@ export async function verifySessionToken(
 
   return { accountId: payload.sub, jti: payload.jti, tokenExp: payload.exp };
 }
+
+/** Task 25: the Redis key of a session's « Voir en tant que » mode (ViewAsService owns it). */
+export const viewAsKey = (jti: string) => `view-as:${jti}`;
+
+/**
+ * Task 25: is this session viewing the site as someone? The WS gateways refuse such a socket (the simpler safe option:
+ * no emit can then act as anyone). Strict read: an outage rethrows, and the callers fail closed.
+ */
+export async function viewAsActive(redis: Pick<RedisService, 'getOrThrow'>, jti: string | undefined): Promise<boolean> {
+  return !!jti && (await redis.getOrThrow(viewAsKey(jti))) !== null;
+}

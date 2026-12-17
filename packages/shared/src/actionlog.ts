@@ -47,6 +47,8 @@ export const ACTION_TYPES = [
   'subscription_cancelled_by_staff',
   'admin_export', // AD-1: CSV export from a back-office list, recorded before streaming (fail-closed)
   'finance_view', // AD-12: an admin read of one person's financial data, recorded by the endpoint (fail-closed)
+  'admin_view_as_start', // Task 25: an admin starts viewing the site as an account (read-only), recorded before the mode exists (fail-closed)
+  'admin_view_as_end', // Task 25: that mode ends (« Quitter », logout, 60-minute expiry, or the admin lost the role); metadata.reason says which
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -89,6 +91,8 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   subscription_cancelled_by_staff: "Abonnement résilié par l'équipe",
   admin_export: 'Export de données',
   finance_view: 'Données financières consultées',
+  admin_view_as_start: 'Début de consultation en tant que',
+  admin_view_as_end: 'Fin de consultation en tant que',
 };
 
 export const ACTION_TARGET_LABEL: Record<string, string> = {

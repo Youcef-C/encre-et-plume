@@ -34,6 +34,7 @@ import { heldSubscription } from './entitlement';
 import { renewLapsedSimulated } from './ledger';
 import { ActionLogService } from '../action-log/action-log.service';
 import { recordFinanceAudit } from './finance-audit';
+import { viewingAs } from '../observability/request-context';
 
 const MONTH_S = 30 * 24 * 3600;
 const PAGE = 20;
@@ -180,7 +181,8 @@ export class SubscriptionsService {
   async listMine(accountId: string, cursor?: string): Promise<MySubscriptionsResponse> {
     // The fake charges no card: its due renewals happen here too (and in the renewal job), so the list
     // never shows a running subscription whose next charge is already past.
-    if (this.provider.simulated) await renewLapsedSimulated(this.prisma, { supporterId: accountId });
+    // Task 25: never while an admin views the site as the supporter (no money moves on a read).
+    if (this.provider.simulated && !viewingAs()) await renewLapsedSimulated(this.prisma, { supporterId: accountId });
     const rows = (await this.prisma.subscription.findMany({
       where: { supporterId: accountId, status: { not: 'pending' } },
       orderBy: { id: 'desc' },

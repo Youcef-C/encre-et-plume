@@ -27,7 +27,32 @@ export type AuthRequest = Request & {
    * design, so without this flag a Redis blip silently downgrades a signed-in minor to a visitor.
    */
   identityDegraded?: boolean;
+  /** Task 25: set by the global ViewAsGuard while this session's admin views the site as `targetId` (read-only). */
+  viewAs?: ViewAsContext;
+  /** Task 25: the signed-in admin while `accountId` is the account they view as; for logs and the mode's own routes. */
+  realAccountId?: string;
 };
+
+export interface ViewAsContext {
+  jti: string;
+  adminId: string;
+  adminName: string;
+  targetId: string;
+}
+
+/**
+ * Task 25: the identity the handlers see. In the « Voir en tant que » mode every read handler serves the target
+ * unchanged, the admin staying on `realAccountId`. Only the mode of THIS token counts (same jti, same admin).
+ */
+export function bindIdentity(req: AuthRequest, verified: { accountId: string; jti?: string }): void {
+  const va = req.viewAs;
+  if (va && va.jti === verified.jti && va.adminId === verified.accountId) {
+    req.accountId = va.targetId;
+    req.realAccountId = verified.accountId;
+  } else {
+    req.accountId = verified.accountId;
+  }
+}
 
 // Module-scoped, NOT an instance field: several feature modules re-provide SessionGuard
 // locally, so multiple instances enforce requests. SecurityModule.onModuleInit() wires the
@@ -36,7 +61,7 @@ let sharedSessionStore: SessionStoreApi | undefined;
 
 // AD-13: a suspended account signs in but is read-only. Reads pass; these write routes stay open (sign out, security,
 // support, the sanction notice and appeal, RGPD export/erasure), everything else answers 403 until the end date.
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // Protective actions stay open too (blocks, sessions, password, 2FA, notification settings), and only the support TICKETS
 // of /support: its tiers and goals are paid-content writes.
 const SUSPENDED_WRITE_OK = /^\/(auth|support\/tickets|me\/(sanctions|data-export|account|blocks|sessions|password|2fa|notification-preferences))(\/|$)/;
@@ -71,11 +96,11 @@ export class SessionGuard implements CanActivate {
       }
     }
 
-    req.accountId = verified.accountId;
+    bindIdentity(req, verified);
     req.jti = verified.jti;
     req.tokenExp = verified.tokenExp;
 
-    // F-18: best-effort session index touch — never blocks auth on failure.
+    // F-18: best-effort session index touch (always the signed-in account's own session, never a viewed one) — never blocks auth on failure.
     if (sharedSessionStore && verified.jti) {
       const ua = req.headers['user-agent'] ?? null;
       sharedSessionStore.touch(verified.accountId, verified.jti, ua, req.ip ?? null).catch(() => {});

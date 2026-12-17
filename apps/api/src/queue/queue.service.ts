@@ -1,12 +1,18 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { ForbiddenException, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import type { JobsOptions } from 'bullmq';
 import type Redis from 'ioredis';
 import type { EnqueueOptions, QueueName } from '@encre-et-plume/shared';
-import { DEAD_LETTER_QUEUE } from '@encre-et-plume/shared';
+import { DEAD_LETTER_QUEUE, VIEW_AS_READ_ONLY, VIEW_AS_READ_ONLY_MESSAGE } from '@encre-et-plume/shared';
+import { viewingAs } from '../observability/request-context';
 import { bullmqConnectionOpts, closeRedis, createRedisClient } from '../redis/redis-client.factory';
 
 const IDEMPOTENCY_TTL_S = 60 * 60 * 24 * 7; // 7 days
+
+/** Task 25: a job queued from a « Voir en tant que » request would act as the viewed account off the request path. */
+function refuseInViewAs(): void {
+  if (viewingAs()) throw new ForbiddenException({ statusCode: 403, message: VIEW_AS_READ_ONLY_MESSAGE, error: VIEW_AS_READ_ONLY });
+}
 
 const jobOptions = (opts?: EnqueueOptions): JobsOptions => ({
   attempts: opts?.attempts ?? 3,
@@ -41,6 +47,7 @@ export class QueueService implements OnModuleDestroy {
   }
 
   async enqueue<T>(queue: QueueName | 'dead-letter', name: string, data: T, opts?: EnqueueOptions): Promise<void> {
+    refuseInViewAs();
     await this.getQueue(queue).add(name, data, jobOptions(opts));
   }
 
@@ -50,6 +57,7 @@ export class QueueService implements OnModuleDestroy {
    */
   async enqueueBulk<T>(queue: QueueName, jobs: { name: string; data: T; opts?: EnqueueOptions }[]): Promise<void> {
     if (!jobs.length) return;
+    refuseInViewAs();
     await this.getQueue(queue).addBulk(jobs.map((j) => ({ name: j.name, data: j.data, opts: jobOptions(j.opts) })));
   }
 

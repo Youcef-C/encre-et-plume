@@ -208,6 +208,14 @@ describe('SecurityController — /me routes (F-18)', () => {
       // Awaited touch of the caller's own session before the read (no race with the guard)
       expect(sessionStore.touch.mock.calls[0].slice(0, 2)).toEqual(['cuid-1', 'test-jti']);
     });
+
+    it('Task 25: in the « Voir en tant que » mode it lists the viewed account’s sessions without adding the admin’s browser to them', async () => {
+      sessionStore.touch.mockClear();
+      const controller = app.get(SecurityController);
+      await controller.listSessions({ accountId: 'target-1', realAccountId: 'admin-1', jti: 'admin-jti', headers: {} } as never);
+      expect(sessionStore.touch).not.toHaveBeenCalled();
+      expect(sessionStore.list).toHaveBeenCalledWith('target-1', 'admin-jti');
+    });
   });
 
   describe('DELETE /me/sessions/:jti', () => {

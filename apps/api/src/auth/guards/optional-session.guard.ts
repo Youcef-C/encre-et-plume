@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { AuthRequest } from './session.guard';
+import { bindIdentity, type AuthRequest } from './session.guard';
 import { RedisService } from '../../redis/redis.service';
 
 /**
@@ -67,7 +67,7 @@ export class OptionalSessionGuard implements CanActivate {
       }
     }
 
-    req.accountId = payload.sub;
+    bindIdentity(req, { accountId: payload.sub, jti: payload.jti }); // Task 25: the viewed account in the mode
     req.jti = payload.jti;
     req.tokenExp = payload.exp;
     return true;

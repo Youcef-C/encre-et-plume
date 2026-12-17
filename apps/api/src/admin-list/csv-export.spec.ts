@@ -79,6 +79,12 @@ describe('runAdminExport', () => {
     expect(f.redis.incrOrThrow).toHaveBeenCalledWith('rl:admin-export:acc');
     expect(f.redis.expire).toHaveBeenCalledWith('rl:admin-export:acc', 600);
   });
+  it('Task 25: an admin viewing the site as a staff member spends their own export budget, never the person’s', async () => {
+    const t = setup(1);
+    const req = { accountId: 'acc', realAccountId: 'admin-1', ip: '1.1.1.1', headers: {} } as never;
+    await runAdminExport(t as never, req, t.res as never, { ...base, total: 0, fetchChunk: jest.fn() });
+    expect(t.redis.incrOrThrow).toHaveBeenCalledWith('rl:admin-export:admin-1');
+  });
   describe('DISABLE_RATE_LIMIT', () => {
     const saved = { d: process.env['DISABLE_RATE_LIMIT'], n: process.env['NODE_ENV'] };
     afterEach(() => {

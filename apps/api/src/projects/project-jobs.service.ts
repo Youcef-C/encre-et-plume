@@ -14,6 +14,7 @@ import { MediaService } from '../media/media.service';
 import { GROUP_GATE_CREATORS } from './members.service';
 import { isMemberOf } from './projects.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
+import { viewingAs } from '../observability/request-context';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A job pending longer than this lost its worker (killed, stalled past retries): it counts as failed. */
@@ -88,7 +89,8 @@ export class ProjectJobsService {
     }
     if (row.status === 'pending' && isSilent(row)) {
       // A worker killed mid-job never reports: past the window the job is dead, said so once.
-      await this.prisma.projectJob.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', error: STALE_ERROR } });
+      // Task 25: an admin viewing the site as the requester only reads.
+      if (!viewingAs()) await this.prisma.projectJob.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', error: STALE_ERROR } });
       row = { ...row, status: 'failed', error: STALE_ERROR };
     }
     const url = row.status === 'ready' && row.mediaId ? (await this.media.signedUrl(accountId, row.mediaId)).url : null;

@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { MembersService, canManageProject, groupDeciders, hasGroupPermission, isGroupLeader, proposalOutcome, reducedBy } from './members.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { requestContext } from '../observability/request-context';
 
 /**
  * CS-10 group members / permissions / revenue split. Mocked Prisma (same idiom as PagesService's
@@ -199,6 +200,12 @@ describe('MembersService', () => {
 
       // A non-owner viewer must not trigger a write they cannot see the point of — but they must
       // still get a correct list, so the repair runs for them too. It is idempotent either way.
+      it('Task 25: never repairs while an admin views the site as a member (the read stays a read)', async () => {
+        setProject(PROJECT([YUKI()]));
+        await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-yuki' } }, () => service.getMembers('acc-yuki', 'lames-de-brume'));
+        expect(prisma.workCreator.create).not.toHaveBeenCalled();
+      });
+
       it('still repairs when a plain member is the one reading', async () => {
         setProject(PROJECT([YUKI()]));
         prisma.workCreator.create.mockResolvedValue({});

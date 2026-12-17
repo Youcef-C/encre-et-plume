@@ -66,7 +66,17 @@ export interface AccountSummary {
   isAdult: boolean | null;
   /** AD-13: a running suspension or a warning not yet acknowledged (only /auth/me fills it). */
   sanctionNotice?: SanctionNotice | null;
+  /** Task 25: an admin is viewing the site as this account, read-only (only /auth/me fills it); `by` is the admin's name. */
+  viewAs?: { by: string } | null;
 }
+
+/** Task 25: POST /admin/view-as body (admin only). */
+export interface StartViewAsRequest {
+  accountId: string;
+}
+/** Task 25: the 403 every write answers while an admin views the site as someone. */
+export const VIEW_AS_READ_ONLY = 'VIEW_AS_READ_ONLY';
+export const VIEW_AS_READ_ONLY_MESSAGE = 'Lecture seule';
 
 /** PATCH /accounts/{id}/role body — admin-only role change (F-2). */
 export interface UpdateRoleRequest {

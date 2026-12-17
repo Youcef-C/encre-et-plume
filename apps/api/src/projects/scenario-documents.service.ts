@@ -29,6 +29,7 @@ import { addScenarioContributor, compactDocument } from './scenario-compaction';
 import * as Y from 'yjs';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, hasGroupPermission } from './members.service';
+import { viewingAs } from '../observability/request-context';
 
 const HTML = 'text/html';
 
@@ -205,7 +206,8 @@ export class ScenarioDocumentsService {
   async getChapterScenario(accountId: string, chapterId: string): Promise<ChapterScenarioResponse> {
     const { chapter, project } = await this.resolveMemberChapter(accountId, chapterId);
     let asset = await this.findChapterScenario(chapterId);
-    if (!asset && hasGroupPermission(project as never, accountId, 'ecriture')) asset = await this.createChapterScenario(accountId, chapter, project);
+    // Task 25: an admin viewing the site as a writer only reads (no asset, version or notification in their name).
+    if (!asset && hasGroupPermission(project as never, accountId, 'ecriture') && !viewingAs()) asset = await this.createChapterScenario(accountId, chapter, project);
     const [members, docPayload] = await Promise.all([this.memberList(project), this.documentPayload(accountId, asset)]);
     return {
       project: { slug: project.slug, title: project.title },

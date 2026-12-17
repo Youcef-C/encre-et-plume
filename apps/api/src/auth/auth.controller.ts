@@ -33,6 +33,7 @@ import { PasswordResetRequestDto, PasswordResetConfirmDto } from './dto/password
 import { RedisService } from '../redis/redis.service';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
 import { ActionLogService, clientOf } from '../action-log/action-log.service';
+import { ViewAsService } from './view-as.service';
 import { normaliseEmail } from '../accounts/email-denylist';
 
 const COOKIE_NAME = 'ep_session';
@@ -58,6 +59,7 @@ export class AuthController {
     private readonly emailVerificationService: EmailVerificationService,
     private readonly passwordResetService: PasswordResetService,
     private readonly actionLog: ActionLogService, // AD-10 (best-effort, never throws)
+    private readonly viewAs: ViewAsService, // Task 25: logout ends the « Voir en tant que » mode
   ) {}
 
   @Post('signup')
@@ -107,13 +109,18 @@ export class AuthController {
       if (ttl > 0) await this.redis.set(`denylist:${req.jti}`, '1', 'EX', ttl);
     }
     res.clearCookie(COOKIE_NAME, SESSION_COOKIE_OPTS);
-    await this.actionLog.record({ actorId: req.accountId, action: 'logout', ...clientOf(req) });
+    await this.viewAs.stop(req.jti, 'logout', clientOf(req)).catch(() => {}); // the denylisted jti ends it anyway
+    // Task 25: the one who signs out is the signed-in account, never the one viewed.
+    await this.actionLog.record({ actorId: req.realAccountId ?? req.accountId, action: 'logout', ...clientOf(req) });
   }
 
   @UseGuards(SessionGuard)
   @Get('me')
   async me(@Req() req: AuthRequest): Promise<AccountSummary> {
-    return this.authService.me(req.accountId);
+    const me = await this.authService.me(req.accountId);
+    // Task 25: the viewed account, marked for the web's banner. Its CGU re-consent modal would trap the admin
+    // (accepting is a write), so it stays closed.
+    return req.viewAs && req.realAccountId ? { ...me, needsCguReconsent: false, viewAs: { by: req.viewAs.adminName } } : me;
   }
 
   // ── F-11: Email verification endpoints ──────────────────────────────────────

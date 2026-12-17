@@ -13,6 +13,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../email/email.service';
 import { REMEMBER_ME_MAX_AGE_S } from '../auth/session-epoch.constants';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
+import { viewingAs } from '../observability/request-context';
 
 const SESSION_EPOCH_TTL_S = REMEMBER_ME_MAX_AGE_S; // M7: >= max JWT lifetime (rememberMe = 30d)
 
@@ -95,6 +96,7 @@ export class PrivacyService {
 
     // Lazy-expire: if ready but past expiresAt, purge and return expired
     if (r.status === 'ready' && r.expiresAt !== null && r.expiresAt < new Date()) {
+      if (viewingAs()) return toDto({ ...r, status: 'expired', mediaId: null }); // Task 25: an admin viewing only reads
       if (r.mediaId) {
         await this.media.deleteMediaById(r.mediaId).catch((err: unknown) =>
           this.logger.warn(`Failed to delete export media ${r.mediaId ?? ''}: ${(err as Error).message}`),
