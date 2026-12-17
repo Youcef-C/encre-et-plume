@@ -32,6 +32,8 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { downloadFile, runProjectJob } from '../../lib/projectJobs';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import ImportProjectDialog from './ImportProjectDialog';
+import { ratingLabel } from '../../lib/work';
+import { EyeIcon, HeartIcon, StarIcon } from '../icons';
 import { coverStyle } from '../../lib/cover';
 import OverflowMenu from '../OverflowMenu';
 import Parts from '../Parts';
@@ -73,6 +75,36 @@ function metaLine(item: MyProjectItem, archived: boolean): ReactNode {
   if (archived) return ch ? `Abandonné en Ch. ${ch.number}` : 'Abandonné';
   const members = plural(item.memberCount ?? 1, 'membre');
   return ch ? <Parts lead items={[`Ch. ${ch.number}`, ch.title, members]} /> : members;
+}
+
+const nf = (n: number) => n.toLocaleString('fr-FR');
+
+/** Views / likes / favorites, then the public page's rating and review count (text, like the work page). Only once the
+ *  row has been public (online, or counters earned before an archive). Icons come with their own accessible name. */
+function Counters({ item }: { item: MyProjectItem }) {
+  const st = item.stats;
+  if (!st || !(item.online || st.views + st.likes + (st.favorites ?? 0) + st.reviews > 0)) return null;
+  const one = (n: number, singular: string, plural: string) => `${nf(n)} ${n > 1 ? plural : singular}`;
+  const counter = (icon: ReactNode, n: number, label: string) => (
+    <span key={label} role="img" aria-label={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+      {icon}
+      <span aria-hidden="true">{nf(n)}</span>
+    </span>
+  );
+  return (
+    <span className="ep-projets-counters" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 11, color: 'var(--muted2)' }}>
+      {counter(<EyeIcon size={12} aria-hidden="true" />, st.views, one(st.views, 'vue', 'vues'))}
+      {counter(<HeartIcon size={12} aria-hidden="true" />, st.likes, `${nf(st.likes)} j\u2019aime`)}
+      {st.favorites !== null && counter(<StarIcon size={12} aria-hidden="true" />, st.favorites, one(st.favorites, 'favori', 'favoris'))}
+      {st.rating !== null && st.reviews > 0 && (
+        <span role="img" aria-label={`Note moyenne ${ratingLabel(st.rating)} sur 5`}>
+          <b aria-hidden="true">{ratingLabel(st.rating)}</b>
+          <span aria-hidden="true"> / 5</span>
+        </span>
+      )}
+      {st.reviews > 0 && <span role="img" aria-label={one(st.reviews, 'avis', 'avis')}><b aria-hidden="true">{nf(st.reviews)}</b><span aria-hidden="true"> avis</span></span>}
+    </span>
+  );
 }
 
 function publication(item: MyProjectItem): { label: string; strong: boolean } {
@@ -382,6 +414,7 @@ function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived
             </b>
           )}
           <span style={{ fontSize: 12, color: 'var(--muted2)' }}>{metaLine(item, archived)}</span>
+          <Counters item={item} />
         </span>
       </div>
 

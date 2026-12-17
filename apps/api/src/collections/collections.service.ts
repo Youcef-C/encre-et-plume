@@ -7,6 +7,7 @@ import type {
   CollectionsListQuery,
   CollectionsListResponse,
   CollectionSummary,
+  MyProjectItem,
   CreateCollectionRequest,
   RevenueSplitEntry,
   SoutienConfig,
@@ -21,6 +22,7 @@ import {
   normalizeHashtags,
   WORK_FORMAT_ILLUSTRATIONS,
 } from '@encre-et-plume/shared';
+import { workStats } from '../projects/work-stats';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
@@ -111,7 +113,7 @@ export class CollectionsService {
 
   /** GET /collections/mine — the caller's collections (newest first) for the multiselect + edit panel. */
   // `createdAt` rides along for the Studio 3A dashboard sort (not part of the public contract).
-  async getMine(accountId: string, q?: string): Promise<Array<CollectionSummary & { createdAt?: Date }>> {
+  async getMine(accountId: string, q?: string): Promise<Array<CollectionSummary & { createdAt?: Date; stats?: MyProjectItem['stats'] }>> {
     const works = await this.prisma.work.findMany({
       where: { format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId } }, ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}) },
       orderBy: { createdAt: 'desc' },
@@ -124,6 +126,7 @@ export class CollectionsService {
       cover: w.coverImage,
       count: (w as unknown as { _count: { collectionItems: number } })._count.collectionItems,
       createdAt: w.createdAt,
+      stats: workStats(w),
     }));
   }
 

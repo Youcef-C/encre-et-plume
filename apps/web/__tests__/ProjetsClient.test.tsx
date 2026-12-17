@@ -212,6 +212,30 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(open).toHaveClass('ep-btn-compact--secondary');
   });
 
+  it('a published row lists its counters with accessible names; an unpublished one lists none', async () => {
+    serve(
+      response([
+        project({ stats: { views: 1240, likes: 85, favorites: 12, rating: 4.5, reviews: 12 } }),
+        collection({ stats: { views: 1, likes: 1, favorites: 1, rating: null, reviews: 0 } }),
+        project({ id: 'p2', title: 'Brouillon', slug: 'brouillon', publishedChapter: null, online: false, stats: { views: 0, likes: 0, favorites: 0, rating: null, reviews: 0 } }),
+      ]),
+    );
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const row = rowOf('Lame de fond');
+    expect(within(row).getByLabelText('1 240 vues')).toBeInTheDocument();
+    expect(within(row).getByLabelText('85 j\u2019aime')).toBeInTheDocument();
+    expect(within(row).getByLabelText('12 favoris')).toBeInTheDocument();
+    expect(within(row).getByLabelText('Note moyenne 4,5 sur 5')).toBeInTheDocument();
+    expect(within(row).getByLabelText('12 avis')).toBeInTheDocument();
+    const col = rowOf('Carnet du port');
+    expect(within(col).getByLabelText('1 vue')).toBeInTheDocument();
+    expect(within(col).getByLabelText('1 favori')).toBeInTheDocument();
+    expect(within(col).getByLabelText('1 j\u2019aime')).toBeInTheDocument();
+    expect(within(col).queryByLabelText(/Note moyenne|avis/)).toBeNull();
+    expect(within(rowOf('Brouillon')).queryByLabelText(/vue|favori/)).toBeNull();
+  });
+
   it('a project that never went online reads « Jamais publié »', async () => {
     serve(response([project({ publishedChapter: null, online: false })]));
     renderClient();

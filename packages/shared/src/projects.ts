@@ -60,6 +60,8 @@ export interface MyProjectItem extends ProjectSummary {
   nextReleaseAt?: string | null; // ISO — CS-9 writes it later
   kind?: 'project' | 'collection' | 'illustration'; // collection → /collection/:id/gerer; illustration → /illustration/:id
   illustrationCount?: number | null; // collections only
+  /** The Work's interaction counters (projects and collections; none on a lone illustration). `rating` is the public page's average out of 5, null until a first review. */
+  stats?: { views: number; likes: number; favorites: number | null; rating: number | null; reviews: number };
   // ── Studio 3A « Ce que tu produis » (scope='all') ──
   pageCount?: number; // board cards across every chapter; collection = illustrationCount; illustration = 1
   validatedCount?: number; // cards at the terminal stage `valide` (collections/illustrations: = pageCount)
