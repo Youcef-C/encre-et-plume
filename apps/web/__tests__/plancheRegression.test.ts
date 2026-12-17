@@ -10,6 +10,7 @@ import {
   appendCase,
   removeCase,
   emptyCaseJson,
+  AddCaseShortcut,
 } from '../components/editor/richtext/planche-schema';
 
 // Item 18 regression — the per-field placeholder ("Description…" / "Dialogue…") must be a
@@ -228,6 +229,33 @@ describe('removeCase / renumberCases (item 19)', () => {
     expect(editor.state.doc.childCount).toBe(1);
     removeCase(editor, posOfCase(editor, 1)); // can't remove the only case
     expect(editor.state.doc.childCount).toBe(1);
+    editor.destroy();
+  });
+});
+
+// Task 28 (owner) — « Shift+Enter » is the shortcut for « Ajouter une case » in the case editor: it runs
+// appendCase (a new last case, caret in its description) and never inserts StarterKit's hard break.
+describe('Shift+Enter adds a case (task 28)', () => {
+  it('appends a case, puts the caret in it, and inserts no line break', () => {
+    const editor = new Editor({
+      extensions: [
+        ...buildRichTextExtensions({ collab: true, ownDocument: true, placeholder: casePlaceholder }),
+        ...plancheExtensions,
+        AddCaseShortcut,
+        Collaboration.configure({ document: new Y.Doc() }),
+      ],
+    });
+    editor.commands.setContent(blankPlancheDoc(), { emitUpdate: false });
+    editor.commands.setTextSelection(3); // inside CASE 1's description
+    const event = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true });
+    expect(editor.view.someProp('handleKeyDown', (f) => f(editor.view, event))).toBe(true);
+
+    expect(editor.state.doc.childCount).toBe(2);
+    const $caret = editor.state.selection.$from;
+    expect($caret.node(1).type.name).toBe('caseBlock');
+    expect($caret.node(1).attrs.no).toBe(2);
+    expect($caret.node(2).type.name).toBe('caseDescription');
+    expect(JSON.stringify(editor.getJSON())).not.toContain('hardBreak');
     editor.destroy();
   });
 });

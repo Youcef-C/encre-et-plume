@@ -112,6 +112,11 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
 .ep-ed-seg:disabled,
 .ep-ed-tool:disabled { color: var(--muted2); cursor: not-allowed; }
 .ep-ed-sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; flex: 0 0 auto; }
+/* « Maj+Entrée » on « ＋ Ajouter une case » (task 28): a quiet hint, dropped on phones (no keyboard). */
+.ep-ed-kbd { font: inherit; font-size: 11px; font-weight: 500; color: var(--muted2); }
+@media (max-width: 768px) {
+  .ep-ed-kbd { display: none; }
+}
 .ep-ed-menu-row {
   display: flex;
   width: 100%;

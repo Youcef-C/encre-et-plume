@@ -120,6 +120,22 @@ export function appendCase(editor: Editor): void {
   editor.chain().insertContentAt(pos, emptyCaseJson(nextNo)).focus(pos + 3).run();
 }
 
+/** Task 28 (owner) — « Shift+Enter » runs « ＋ Ajouter une case » in the case editor. Above StarterKit's
+ *  HardBreak (priority 100) so its Shift+Enter line break never fires there. Cases mode only: the chapter
+ *  scenario keeps the line break. */
+export const AddCaseShortcut = Extension.create({
+  name: 'addCaseShortcut',
+  priority: 1000,
+  addKeyboardShortcuts() {
+    return {
+      'Shift-Enter': () => {
+        appendCase(this.editor);
+        return true;
+      },
+    };
+  },
+});
+
 /** Item 19 — remove the caseBlock at `pos`, then renumber the survivors 1..N so the "CASE N" labels
  *  and comment anchors stay contiguous (and appendCase's next-number is never a collision). */
 export function removeCase(editor: Editor, pos: number): void {

@@ -87,8 +87,13 @@ const fakeEditor = {
     selection: { from: 1, $from: { depth: 2, node: (d: number) => (d === 1 ? { type: { name: 'caseBlock' }, attrs: { no: 1 } } : { type: { name: 'caseDescription' } }) } },
   },
 };
+// The options the editor was built with (task 28: which extensions each mode wires).
+const editorOptions = vi.hoisted(() => ({ current: null as null | { extensions: Array<{ name?: string }> } }));
 vi.mock('@tiptap/react', () => ({
-  useEditor: () => fakeEditor,
+  useEditor: (opts: { extensions: Array<{ name?: string }> }) => {
+    editorOptions.current = opts;
+    return fakeEditor;
+  },
   EditorContent: () => null,
   Node: { create: () => ({}) },
 }));
@@ -774,6 +779,12 @@ describe('EditorClient (Éditeur shell)', () => {
       expect(within(toolbar).getByRole('button', { name })).toBeInTheDocument();
     }
     expect(container.querySelector('.ep-ed--cases .ep-planche-canvas')).toBeInTheDocument();
+    // Task 28 — Shift+Enter adds a case: wired in this mode, announced on the control.
+    expect(editorOptions.current!.extensions.map((e) => e?.name)).toContain('addCaseShortcut');
+    const add = within(toolbar).getByRole('button', { name: '＋ Ajouter une case' });
+    expect(add).toHaveAttribute('aria-keyshortcuts', 'Shift+Enter');
+    expect(add).toHaveAttribute('title', 'Ajouter une case (Maj+Entrée)');
+    expect(add).toHaveTextContent('Maj+Entrée');
   });
 
   it('keeps the comments-only sidebar + composer (regression item 16/28)', async () => {
@@ -1211,6 +1222,7 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(within(doc).getByText('chapitre 2').closest('.ep-ed-switch-item')).toHaveAttribute('aria-current', 'page');
     expect(container.querySelector('.ep-ed--chapter')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '＋ Ajouter une case' })).not.toBeInTheDocument();
+    expect(editorOptions.current!.extensions.map((e) => e?.name)).not.toContain('addCaseShortcut'); // Shift+Enter keeps its line break
     expect(screen.getByText('Le scénario complet du chapitre, 3 mots.')).toBeInTheDocument();
 
     // A comment goes to the chapter route; « Corriger » stays off (a correction is filed on a planche).

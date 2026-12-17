@@ -36,7 +36,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import { LINK_PROPOSED_NOTICE, PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { EditorCollabProvider, type CollabStatus } from '../../lib/editor-collab';
 import { buildRichTextExtensions } from '../editor/richtext/core';
-import { plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
+import { AddCaseShortcut, plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
 import { commentRangesFrom, commentColor, resolveCommentTexts } from '../editor/richtext/comment-highlight';
 import { novelExtensions } from '../editor/richtext/novel-schema';
 import { useMaybeStudioProject } from '../studio/StudioProject';
@@ -410,6 +410,7 @@ export function EditorLoaded({
           placeholder: ({ editor: ed, pos }) => (cases ? casePlaceholder({ editor: ed, pos }) : chapterPlaceholder(ed, pos, !!novel)),
         }),
         ...plancheExtensions,
+        ...(cases ? [AddCaseShortcut] : []),
         ...(novel ? novelExtensions : []),
         Collaboration.configure({ document: ydoc }),
         ...(provider
