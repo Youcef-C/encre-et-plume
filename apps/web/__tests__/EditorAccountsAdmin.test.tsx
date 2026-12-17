@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AdminEditorAccountItem, AdminListResponse } from '@encre-et-plume/shared';
+import type { AdminEditorAccountItem, AdminListResponse, AdminUserRow } from '@encre-et-plume/shared';
 import EditorAccountsAdmin from '../components/admin/EditorAccountsAdmin';
 import { EDITOR_ACCOUNTS_CHANGED } from '../components/admin/editorAccountsEvents';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'),  getAdminEditorAccountCounts: vi.fn(), decideEditorAccount: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'),  getAdminEditorAccountCounts: vi.fn(), decideEditorAccount: vi.fn(), addEditorAccount: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 let search = '';
@@ -25,6 +25,7 @@ beforeEach(() => {
   api.adminList.mockReset().mockResolvedValue(page([item, { ...item, id: 'q2', accountName: 'Antoine Lefèvre', houseName: 'Atelier Hoshi', website: null, message: null }]));
   api.getAdminEditorAccountCounts.mockReset().mockResolvedValue({ pending: 2 });
   api.decideEditorAccount.mockReset().mockResolvedValue({ ...item, status: 'approved' });
+  api.addEditorAccount.mockReset().mockResolvedValue({ ...item, id: 'q9', status: 'approved' });
 });
 
 async function openMenu(user: ReturnType<typeof userEvent.setup>, row: number, item: RegExp) {
@@ -136,5 +137,83 @@ describe('EditorAccountsAdmin (AD-3)', () => {
     await user.type(within(dialog).getByLabelText(/Motif du refus/), 'Site introuvable');
     await user.click(within(dialog).getByRole('button', { name: 'Refuser les demandes' }));
     expect(api.adminBulk).toHaveBeenCalledWith('/admin/editor-accounts', { decision: 'reject', reason: 'Site introuvable', ids: ['q1', 'q2'] });
+  });
+
+  describe('Task 26: « Ajouter un compte »', () => {
+    const user = (over: Partial<AdminUserRow>): AdminUserRow => ({
+      id: 'u1', displayName: 'Léa Moreau', email: 'lea@lotus.fr', role: 'utilisateur', slug: 'lea', avatarUrl: null, createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'active', emailVerified: true, publisherVerified: false, worksPublished: 0, reportsOpen: 0, sanctionTypes: [], banReason: null, bannedAt: null, suspendedUntil: null, ...over,
+    });
+    const users = [user({}), user({ id: 'u2', displayName: 'Léon Petit', email: 'leon@x.fr', role: 'editor' }), user({ id: 'u3', displayName: 'Léna Vérifiée', email: 'lena@x.fr', role: 'editor', publisherVerified: true })];
+    beforeEach(() => {
+      api.adminList.mockImplementation((path: string) =>
+        Promise.resolve(path === '/admin/users' ? { items: users, total: 3, page: 1, size: 25 } : page([item])),
+      );
+    });
+    async function open(u: ReturnType<typeof userEvent.setup>) {
+      render(<EditorAccountsAdmin />);
+      await screen.findByText('Éditions Kodama');
+      await u.click(screen.getByRole('button', { name: 'Ajouter un compte' }));
+      return screen.findByRole('dialog', { name: 'Ajouter un compte éditeur' });
+    }
+
+    it('opens from the toolbar as a compact primary button, with the helper line', async () => {
+      const u = userEvent.setup();
+      render(<EditorAccountsAdmin />);
+      const btn = await screen.findByRole('button', { name: 'Ajouter un compte' });
+      expect(btn).toHaveClass('ep-btn-compact', 'ep-btn-compact--primary');
+      expect(btn.closest('.adm-table-bar')).not.toBeNull();
+      await u.click(btn);
+      const dialog = await screen.findByRole('dialog', { name: 'Ajouter un compte éditeur' });
+      expect(within(dialog).getByText('La personne doit d\'abord avoir un compte sur la plateforme.')).toBeInTheDocument();
+    });
+
+    it('validates before sending: an account, a house name, a full web address', async () => {
+      const u = userEvent.setup();
+      const dialog = await open(u);
+      await u.click(within(dialog).getByRole('button', { name: 'Ajouter le compte' }));
+      expect(within(dialog).getByText('Choisissez un compte.')).toBeInTheDocument();
+      expect(within(dialog).getByText("Indiquez la maison d'édition.")).toBeInTheDocument();
+      await u.type(within(dialog).getByLabelText(/Site web/), 'lotus');
+      await u.click(within(dialog).getByRole('button', { name: 'Ajouter le compte' }));
+      expect(within(dialog).getByText('Indiquez une adresse web complète, par exemple https://maison.fr.')).toBeInTheDocument();
+      expect(api.addEditorAccount).not.toHaveBeenCalled();
+      expect(within(dialog).getByLabelText(/Maison d'édition/)).toHaveAttribute('maxLength', '120');
+    });
+
+    it('searches members and unverified publishers by name or e-mail (debounced), picks one, submits, then refreshes the list', async () => {
+      const u = userEvent.setup();
+      const dialog = await open(u);
+      await u.type(within(dialog).getByRole('combobox', { name: 'Compte' }), 'lé');
+      const list = await within(dialog).findByRole('listbox', { name: 'Compte' });
+      await within(list).findByRole('option', { name: /Léa Moreau/ });
+      expect(api.adminList).toHaveBeenCalledWith('/admin/users', { q: 'lé', page: 1, size: 25, filters: { role: ['utilisateur', 'editor'] } });
+      expect(api.adminList.mock.calls.filter(([p]) => p === '/admin/users')).toHaveLength(1); // one call for the two keystrokes
+      expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['Léa Moreaulea@lotus.fr', 'Léon Petitleon@x.fr']);
+      await u.click(within(list).getByRole('option', { name: /Léa Moreau/ }));
+      expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
+      expect(within(dialog).getByText('lea@lotus.fr')).toBeInTheDocument();
+      await u.type(within(dialog).getByLabelText(/Maison d'édition/), ' Éditions Lotus ');
+      await u.type(within(dialog).getByLabelText(/Site web/), 'https://lotus.fr');
+      await u.type(within(dialog).getByLabelText(/Note/), 'Rencontrée au salon');
+      const listCalls = api.adminList.mock.calls.filter(([p]) => p === '/admin/editor-accounts').length;
+      await u.click(within(dialog).getByRole('button', { name: 'Ajouter le compte' }));
+      expect(api.addEditorAccount).toHaveBeenCalledWith({ accountId: 'u1', houseName: 'Éditions Lotus', website: 'https://lotus.fr', note: 'Rencontrée au salon' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ajouter un compte éditeur' })).not.toBeInTheDocument());
+      expect(await screen.findByText('Compte éditeur ajouté.')).toBeInTheDocument();
+      expect(api.adminList.mock.calls.filter(([p]) => p === '/admin/editor-accounts').length).toBeGreaterThan(listCalls);
+    });
+
+    it('keeps the dialog open with the server message on a refusal (a pending request, a verified account)', async () => {
+      api.addEditorAccount.mockRejectedValue({ statusCode: 409, message: 'Une demande est déjà en attente : traitez-la dans la liste.' });
+      const u = userEvent.setup();
+      const dialog = await open(u);
+      await u.type(within(dialog).getByRole('combobox', { name: 'Compte' }), 'léa');
+      await u.click(await within(dialog).findByRole('option', { name: /Léa Moreau/ }));
+      await u.type(within(dialog).getByLabelText(/Maison d'édition/), 'Éditions Lotus');
+      await u.click(within(dialog).getByRole('button', { name: 'Ajouter le compte' }));
+      expect(await within(dialog).findByText('Une demande est déjà en attente : traitez-la dans la liste.')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Ajouter un compte éditeur' })).toBeInTheDocument();
+    });
   });
 });

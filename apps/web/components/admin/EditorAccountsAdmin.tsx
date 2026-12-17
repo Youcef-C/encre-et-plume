@@ -3,7 +3,8 @@
 // AD-3: « Comptes éditeurs » section of the admin console. The queue of editor accounts asking to be
 // verified (PE-1 requests) as an AD-1 management table. « Vérifier » confirms then sets the verified flag, « Rejeter » needs a reason
 // (one by one from the row menu, or in bulk);
-// the API is the authority (a stale second click answers 409 and the row refreshes).
+// the API is the authority (a stale second click answers 409 and the row refreshes). Task 26: « Ajouter un compte »
+// makes an existing member a verified publisher directly.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -24,6 +25,7 @@ import AdminTable, { type AdminColumn, type AdminFilter } from './table/AdminTab
 import BulkDialog from './table/BulkDialog';
 import Toast from '../Toast';
 import { EDITOR_ACCOUNTS_CHANGED } from './editorAccountsEvents';
+import AddEditorAccountDialog from './AddEditorAccountDialog';
 
 const TOAST_MS = 4000;
 const FILTER_LABEL: Record<EditorVerificationStatus, string> = { pending: 'En attente', approved: 'Vérifiés', rejected: 'Rejetés' };
@@ -49,6 +51,7 @@ const QUEUE_HREF = `/admin/comptes-editeurs?status=pending&sort=createdAt&dir=as
 export default function EditorAccountsAdmin() {
   const [deciding, setDeciding] = useState<{ item: AdminEditorAccountItem; decision: EditorDecision } | null>(null);
   const [bulk, setBulk] = useState<{ decision: EditorDecision; rows: AdminEditorAccountItem[]; done: () => void } | null>(null);
+  const [adding, setAdding] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -168,7 +171,23 @@ export default function EditorAccountsAdmin() {
         empty="Aucune demande dans cette liste"
         canExport
         refreshKey={refresh}
+        toolbar={
+          <button type="button" className="ep-btn-compact ep-btn-compact--primary" onClick={() => setAdding(true)}>
+            Ajouter un compte
+          </button>
+        }
       />
+
+      {adding && (
+        <AddEditorAccountDialog
+          onClose={() => setAdding(false)}
+          onAdded={() => {
+            setAdding(false);
+            changed();
+            say('Compte éditeur ajouté.');
+          }}
+        />
+      )}
 
       {bulk && (
         <BulkDialog

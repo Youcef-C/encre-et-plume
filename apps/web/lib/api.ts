@@ -1852,6 +1852,7 @@ import type {
   ReportActionRequest,
   AdminEditorAccountCounts,
   AdminEditorAccountItem,
+  AddEditorAccountRequest,
   EditorDecisionRequest,
 } from '@encre-et-plume/shared';
 
@@ -1872,6 +1873,10 @@ export const getAdminEditorAccountCounts = (): Promise<AdminEditorAccountCounts>
 
 export const decideEditorAccount = (id: string, body: EditorDecisionRequest): Promise<AdminEditorAccountItem> =>
   request<AdminEditorAccountItem>(`/admin/editor-accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+/** Task 26 « Ajouter un compte »: an existing member (or unverified editor) becomes a verified publisher. */
+export const addEditorAccount = (body: AddEditorAccountRequest): Promise<AdminEditorAccountItem> =>
+  request<AdminEditorAccountItem>('/admin/editor-accounts', { method: 'POST', body: JSON.stringify(body) });
 
 // AD-4: revoke / restore a work or an illustration (staff; RolesGuard on the API) and the « Contenus » console.
 import type { ContentStatusRequest, ContentStatusResponse, ContentType } from '@encre-et-plume/shared';
