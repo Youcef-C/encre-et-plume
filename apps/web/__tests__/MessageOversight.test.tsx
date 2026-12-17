@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import type { OversightConversationItem, OversightConversationsResponse, OversightThreadResponse } from '@encre-et-plume/shared';
 import { MessageOversight, OversightThread, PersonConversations } from '../components/admin/MessageOversight';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import AdminConversationPage from '../app/admin/messages/[id]/page';
+import AdminPersonConversationsPage from '../app/admin/messages/personne/[id]/page';
 
 const api = vi.hoisted(() => ({ getOversightSalon: vi.fn(), adminList: vi.fn(), adminExportUrl: vi.fn((path: string) => `${path}/export`), getOversightThread: vi.fn(), getActionLogPeople: vi.fn() }));
 vi.mock('../lib/api', () => api);
@@ -209,5 +213,20 @@ describe('Surveillance des messages (AD-11)', () => {
     await user.click(screen.getByRole('option', { name: 'Signalement' }));
     expect(await screen.findByText("Cette conversation n'existe pas.")).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the oversight server pages', () => {
+  // A server page may render a client component but never call one of its functions: Next throws (« Attempted to
+  // call asMotive() from the server ») and both pages showed the error screen. The motive parser is a plain module.
+  it('read the motive from the URL through a plain module, not the client component', async () => {
+    for (const page of ['app/admin/messages/[id]/page.tsx', 'app/admin/messages/personne/[id]/page.tsx']) {
+      expect(readFileSync(join(__dirname, '..', page), 'utf8')).toMatch(/import \{ asMotive \} from '[./]+\/lib\/oversight';/);
+    }
+    expect(readFileSync(join(__dirname, '../lib/oversight.ts'), 'utf8')).not.toMatch(/^['"]use client['"]/m);
+    const thread = await AdminConversationPage({ params: Promise.resolve({ id: 'c-dm' }), searchParams: Promise.resolve({ motif: 'securite' }) });
+    expect(thread.props).toMatchObject({ id: 'c-dm', motive: 'securite' });
+    const person = await AdminPersonConversationsPage({ params: Promise.resolve({ id: 'u9' }), searchParams: Promise.resolve({ motif: 'n-importe', signalement: 'r2' }) });
+    expect(person.props).toMatchObject({ id: 'u9', motive: undefined, reportId: 'r2' });
   });
 });

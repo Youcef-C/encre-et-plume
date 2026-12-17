@@ -20,6 +20,7 @@ import {
 import { getOversightSalon, getOversightThread } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { fmtDateTime } from '../../lib/sanctions';
+import { asMotive } from '../../lib/oversight';
 import Parts from '../Parts';
 import OnBrandSelect from '../form/OnBrandSelect';
 import MessageQuote from '../messaging/MessageQuote';
@@ -44,7 +45,6 @@ const notFound = (e: unknown) => [400, 404].includes((e as { statusCode?: number
 /** `?motif=…&signalement=…`: the purpose a link carries to the next read. */
 const purposeQs = (p: OversightPurpose) => `?${new URLSearchParams({ motif: p.motive, ...(p.reportId ? { signalement: p.reportId } : {}) })}`;
 /** A motive read from the URL, if it is one of the list. */
-export const asMotive = (v: unknown): OversightMotive | undefined => (OVERSIGHT_MOTIVES.includes(v as OversightMotive) ? (v as OversightMotive) : undefined);
 
 function MotiveGate({ onChoose }: { onChoose: (m: OversightMotive) => void }) {
   return (
