@@ -9,7 +9,8 @@
 // where it exists, and `position:fixed` coordinates measured from the trigger everywhere else.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-export type AnchorPlacement = 'below' | 'left' | 'right';
+/** 'above': a tooltip, centred over the trigger (or the point), above it unless there is no room (Task 36 charts). */
+export type AnchorPlacement = 'below' | 'left' | 'right' | 'above';
 
 export function useAnchoredPopover(
   open: boolean,
@@ -45,7 +46,9 @@ export function useAnchoredPopover(
       const fits =
         placement === 'left' ? t.left - width - 6 >= 8 : t.right + width + 6 <= window.innerWidth - 8;
       const raw =
-        placement !== 'below' && fits
+        placement === 'above'
+          ? { top: t.top - h - 6 >= 8 ? t.top - h - 6 : t.bottom + 6, left: (t.left + t.right) / 2 - width / 2 }
+          : placement !== 'below' && fits
           ? { top: t.top, left: placement === 'left' ? t.left - width - 6 : t.right + 6 }
           : {
               // Not enough room below for the WHOLE panel, but room above? Hang it above the trigger

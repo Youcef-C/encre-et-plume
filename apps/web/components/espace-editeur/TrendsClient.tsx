@@ -25,6 +25,7 @@ import { ArrowUpIcon, BrushIcon, PenNibIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import Parts from '../Parts';
 import './espace-editeur.css';
+import '../stats/stats.css';
 
 const noneStyle = { padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' } as const;
 const titleStyle = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 15, textTransform: 'uppercase', margin: 0 } as const;

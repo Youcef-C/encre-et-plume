@@ -172,7 +172,7 @@ describe('TrendsClient (PE-5)', () => {
     expect(section('Part des lectures par genre').parentElement).toHaveClass('tr-grid');
     expect(section('Formats').parentElement).toHaveClass('tr-grid');
     expect(section('Lectures par jour').parentElement).toBe(body); // full width, outside the two-column grid
-    const css = readFileSync(join(__dirname, '../components/espace-editeur/espace-editeur.css'), 'utf8');
+    const css = readFileSync(join(__dirname, '../components/stats/stats.css'), 'utf8');
     // two classes outrank the dashboard's desktop `.ed-body { flex-direction: row; align-items: flex-start }`
     expect(css).toMatch(/\.ed-body\.tr-body \{[^}]*flex-direction: column;[^}]*align-items: stretch;/);
     expect(css).toMatch(/\.tr-kpis \{[^}]*display: grid;[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 180px\), 1fr\)\);/);
