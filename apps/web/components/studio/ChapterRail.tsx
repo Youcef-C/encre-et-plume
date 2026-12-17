@@ -112,7 +112,7 @@ export default function ChapterRail({ showScenarioCard = true }: { showScenarioC
           {chapters.map((c) => {
             const pages = workspace.pages.filter((p) => p.chapterId === c.id);
             const done = pages.filter((p) => p.stage === 'valide').length;
-            const total = Math.max(c.targetPages, chapterPageNumbers(pages).at(-1)?.to ?? 0);
+            const total = Math.max(c.targetPages ?? 0, chapterPageNumbers(pages).at(-1)?.to ?? 0);
             const pct = total ? Math.round((done / total) * 100) : 0;
             return (
               <button

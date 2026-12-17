@@ -98,6 +98,17 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     expect(screen.getByText('06–08 à venir')).toBeInTheDocument();
   });
 
+  it('draws no « à venir » cell for a chapter with no planned length', () => {
+    const ch = workspace.chapters[1] as { targetPages: number | null };
+    ch.targetPages = null;
+    try {
+      render(<PlanchesTab />);
+      expect(screen.queryByText(/à venir/)).toBeNull();
+    } finally {
+      ch.targetPages = 8;
+    }
+  });
+
   // Owner 2026-12-15 (CS7-E15 back): the tile shows the planche's artwork, F-10 derivatives in a plain
   // lazy <img> srcset; number, badges and stage border stay on top; no artwork → the empty state.
   it('draws the linked artwork in the tile as a lazy <img> srcset, and keeps the empty state without one', () => {

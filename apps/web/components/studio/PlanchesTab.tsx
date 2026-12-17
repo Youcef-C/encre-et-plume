@@ -143,7 +143,7 @@ export default function PlanchesTab() {
 
   const numbers = useMemo(() => chapterPageNumbers(chapterPages), [chapterPages]);
   const totalNumbered = numbers.length ? numbers[numbers.length - 1]!.to : 0;
-  const planned = chapter ? Math.max(chapter.targetPages, totalNumbered) : 0;
+  const planned = chapter ? Math.max(chapter.targetPages ?? 0, totalNumbered) : 0;
   const held = chapterPages.filter((p) => p.assignees[0]?.accountId === me && p.stage !== 'valide');
   const myRoles = memberRoles(workspace.members.find((m) => m.accountId === me));
   const chQs = chapter ? `ch=${chapter.number}` : '';
