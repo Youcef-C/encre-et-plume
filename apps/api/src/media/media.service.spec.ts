@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE } from '../maintenance/sweep';
+import { requestContext } from '../observability/request-context';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -458,6 +459,29 @@ describe('MediaService', () => {
       );
       expect(result.url).toBe('https://minio/signed-get');
       expect(typeof result.expiresIn).toBe('number');
+    });
+
+    describe('Task 25: in « Voir en tant que »', () => {
+      const viewing = <T>(fn: () => Promise<T>) => requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-1' } }, fn);
+
+      it('a private message attachment answers 403 « Messages privés » (AD-11), no URL signed', async () => {
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'private', kind: 'attachment', bucketKey: 'attachment/acc-1/m.png' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).rejects.toMatchObject({ status: 403, response: expect.objectContaining({ error: 'VIEW_AS_PRIVATE_MESSAGES' }) });
+        expect(s3.presignGet).not.toHaveBeenCalled();
+      });
+
+      it('another private document (an application file) answers 403 « Document privé »', async () => {
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'private', kind: 'application_document' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).rejects.toMatchObject({ status: 403, response: expect.objectContaining({ error: 'VIEW_AS_PRIVATE_FILE' }) });
+        expect(s3.presignGet).not.toHaveBeenCalled();
+      });
+
+      it('a Studio file (asset) and public media stay viewable', async () => {
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'private', kind: 'asset' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).resolves.toMatchObject({ url: 'https://minio/signed-get' });
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'public' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).resolves.toMatchObject({ url: 'https://cdn/avatar/acc-1/media-1.jpg' });
+      });
     });
 
     // MC-9: message attachments are private but readable by every conversation participant, not only the owner.

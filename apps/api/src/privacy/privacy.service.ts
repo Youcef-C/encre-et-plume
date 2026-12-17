@@ -109,8 +109,9 @@ export class PrivacyService {
       return toDto({ ...r, status: 'expired', mediaId: null });
     }
 
-    // Attach signed URL for ready exports that haven't expired
-    if (r.status === 'ready' && r.mediaId) {
+    // Attach signed URL for ready exports that haven't expired. Task 25: never in « Voir en tant que » (the person's
+    // whole data, messages included): the status shows, the link does not.
+    if (r.status === 'ready' && r.mediaId && !viewingAs()) {
       try {
         const signed = await this.media.signedUrl(accountId, r.mediaId);
         return toDto(r, signed.url, signed.expiresIn);

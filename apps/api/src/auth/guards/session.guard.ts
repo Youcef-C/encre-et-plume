@@ -38,6 +38,8 @@ export interface ViewAsContext {
   adminId: string;
   adminName: string;
   targetId: string;
+  /** When the mode ends on its own (ISO). */
+  until: string;
 }
 
 /**

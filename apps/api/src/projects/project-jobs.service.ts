@@ -93,7 +93,8 @@ export class ProjectJobsService {
       if (!viewingAs()) await this.prisma.projectJob.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', error: STALE_ERROR } });
       row = { ...row, status: 'failed', error: STALE_ERROR };
     }
-    const url = row.status === 'ready' && row.mediaId ? (await this.media.signedUrl(accountId, row.mediaId)).url : null;
+    // Task 25: an export file is the person's private download, never handed out in « Voir en tant que ».
+    const url = row.status === 'ready' && row.mediaId && !viewingAs() ? (await this.media.signedUrl(accountId, row.mediaId)).url : null;
     return toItem(row, url);
   }
 

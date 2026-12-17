@@ -214,6 +214,14 @@ describe('PrivacyService', () => {
       expect(result.downloadUrl).toBeNull();
     });
 
+    it('Task 25 fix 2: an admin viewing the account sees a ready export, never its download link', async () => {
+      prisma.dataExport.findFirst.mockResolvedValue(READY_EXPORT);
+      const result = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: ACCOUNT_ID } }, () => service.getExport(ACCOUNT_ID));
+      expect(result.status).toBe('ready');
+      expect(result.downloadUrl).toBeNull();
+      expect(media.signedUrl).not.toHaveBeenCalled();
+    });
+
     it('Task 25: an admin viewing the account sees it expired without purging anything', async () => {
       prisma.dataExport.findFirst.mockResolvedValue({ ...READY_EXPORT, expiresAt: new Date(Date.now() - 1000) });
       const result = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: ACCOUNT_ID } }, () => service.getExport(ACCOUNT_ID));

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Query, Req, StreamableFile, UseGuards } from '@nestjs/common';
 import type { PaymentDto, PaymentsResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
+import { refuseInViewAs } from '../auth/guards/view-as.guard';
 import { clientOf } from '../action-log/action-log.service';
 import { RefundsService } from './refunds.service';
 import { PaymentsQueryDto, RefundRequestBodyDto } from './dto/payments.dto';
@@ -21,6 +22,7 @@ export class MyPaymentsController {
   @UseGuards(SessionGuard)
   @Header('Cache-Control', 'private, no-store')
   async receipt(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest): Promise<StreamableFile> {
+    refuseInViewAs('file'); // Task 25: a private document, never in « Voir en tant que »
     const { fileName, pdf } = await this.refunds.receipt(req.accountId, id);
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
   }
@@ -30,6 +32,7 @@ export class MyPaymentsController {
   @UseGuards(SessionGuard)
   @Header('Cache-Control', 'private, no-store')
   async creditNote(@Param('id', ParseUUIDPipe) id: string, @Param('refundId', ParseUUIDPipe) refundId: string, @Req() req: AuthRequest): Promise<StreamableFile> {
+    refuseInViewAs('file');
     const { fileName, pdf } = await this.refunds.creditNote(req.accountId, id, refundId);
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
   }

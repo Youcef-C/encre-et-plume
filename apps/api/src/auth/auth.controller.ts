@@ -120,7 +120,7 @@ export class AuthController {
     const me = await this.authService.me(req.accountId);
     // Task 25: the viewed account, marked for the web's banner. Its CGU re-consent modal would trap the admin
     // (accepting is a write), so it stays closed.
-    return req.viewAs && req.realAccountId ? { ...me, needsCguReconsent: false, viewAs: { by: req.viewAs.adminName } } : me;
+    return req.viewAs && req.realAccountId ? { ...me, needsCguReconsent: false, viewAs: { by: req.viewAs.adminName, until: req.viewAs.until } } : me;
   }
 
   // ── F-11: Email verification endpoints ──────────────────────────────────────

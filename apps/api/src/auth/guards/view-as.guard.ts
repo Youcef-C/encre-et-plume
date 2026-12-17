@@ -1,8 +1,15 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { VIEW_AS_READ_ONLY, VIEW_AS_READ_ONLY_MESSAGE } from '@encre-et-plume/shared';
+import {
+  VIEW_AS_PRIVATE_FILE,
+  VIEW_AS_PRIVATE_FILE_MESSAGE,
+  VIEW_AS_PRIVATE_MESSAGES,
+  VIEW_AS_PRIVATE_MESSAGES_MESSAGE,
+  VIEW_AS_READ_ONLY,
+  VIEW_AS_READ_ONLY_MESSAGE,
+} from '@encre-et-plume/shared';
 import { ViewAsService } from '../view-as.service';
-import { requestContext } from '../../observability/request-context';
+import { requestContext, viewingAs } from '../../observability/request-context';
 import { SAFE_METHODS, type AuthRequest } from './session.guard';
 
 /** The only writes the mode lets through: leaving it, and signing out (which also ends it). Anchored, whole path. */
@@ -51,6 +58,29 @@ export class ViewAsGuard implements CanActivate {
     if (!safe && !VIEW_AS_WRITE_OK.test(req.path ?? '')) {
       throw new ForbiddenException({ statusCode: 403, message: VIEW_AS_READ_ONLY_MESSAGE, error: VIEW_AS_READ_ONLY });
     }
+    return true;
+  }
+}
+
+/**
+ * Task 25 fix 1-2: what the mode never serves, even to read. Private messages and their attachments (AD-11: staff read
+ * them only through « Surveillance des messages », a motive and a log line before every read), and the person's private
+ * files (receipts, credit notes, exports, private documents). Throws 403 in the mode; a no-op otherwise.
+ */
+export function refuseInViewAs(what: 'messages' | 'file'): void {
+  if (!viewingAs()) return;
+  throw new ForbiddenException(
+    what === 'messages'
+      ? { statusCode: 403, message: VIEW_AS_PRIVATE_MESSAGES_MESSAGE, error: VIEW_AS_PRIVATE_MESSAGES }
+      : { statusCode: 403, message: VIEW_AS_PRIVATE_FILE_MESSAGE, error: VIEW_AS_PRIVATE_FILE },
+  );
+}
+
+/** Task 25 fix 1: on every route that reads private messages (conversations, a thread, likers, a project chat, the Comptoir). */
+@Injectable()
+export class PrivateMessagesGuard implements CanActivate {
+  canActivate(): boolean {
+    refuseInViewAs('messages');
     return true;
   }
 }

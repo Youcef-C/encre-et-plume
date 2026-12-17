@@ -4,9 +4,9 @@ import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import request = require('supertest');
 const cookieParser = require('cookie-parser') as typeof import('cookie-parser');
-import { VIEW_AS_READ_ONLY } from '@encre-et-plume/shared';
+import { VIEW_AS_PRIVATE_FILE, VIEW_AS_PRIVATE_MESSAGES, VIEW_AS_READ_ONLY } from '@encre-et-plume/shared';
 import { ViewAsGuard } from './guards/view-as.guard';
-import { ViewAsService, VIEW_AS_TTL_S } from './view-as.service';
+import { ViewAsService, VIEW_AS_END_JOB, VIEW_AS_TTL_S, closeViewAsSession } from './view-as.service';
 import { ViewAsController } from './view-as.controller';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -28,6 +28,19 @@ import { ContractsService } from '../editeur/contracts.service';
 import { TrendsService } from '../editeur/trends.service';
 import { ContestsService } from '../contests/contests.service';
 import { requestContext, viewingAs } from '../observability/request-context';
+import { QueueService } from '../queue/queue.service';
+import { ConversationsController } from '../messaging/conversations.controller';
+import { MessagesController } from '../messaging/messages.controller';
+import { MessagesService } from '../messaging/messages.service';
+import { SalonController } from '../salon/salon.controller';
+import { SalonService } from '../salon/salon.service';
+import { ProjectsController } from '../projects/projects.controller';
+import { ProjectsService } from '../projects/projects.service';
+import { PagesService } from '../projects/pages.service';
+import { ProjectChatService } from '../projects/project-chat.service';
+import { ProjectDeletionService } from '../projects/project-deletion.service';
+import { MyPaymentsController } from '../payments/my-payments.controller';
+import { RefundsService } from '../payments/refunds.service';
 
 const SECRET = 'view-as-secret';
 const ADMIN = '0190a000-0000-7000-8000-00000000000a';
@@ -94,7 +107,13 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       }),
     },
   };
+  (prisma as Record<string, unknown>).userActionLog = { findFirst: jest.fn().mockResolvedValue(null) };
   const actionLog = { record: jest.fn().mockResolvedValue(undefined), recordOrFail: jest.fn().mockResolvedValue(undefined) };
+  const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+  const messages = { listConversations: jest.fn().mockResolvedValue({ items: [] }), getMessages: jest.fn().mockResolvedValue({ items: [] }), listLikes: jest.fn().mockResolvedValue({ items: [] }) };
+  const salon = { getMessages: jest.fn().mockResolvedValue({ items: [] }), getSummary: jest.fn().mockResolvedValue({}) };
+  const chat = { list: jest.fn().mockResolvedValue({ items: [] }) };
+  const refunds = { receipt: jest.fn().mockResolvedValue({ fileName: 'r.pdf', pdf: Buffer.from('%PDF') }), creditNote: jest.fn().mockResolvedValue({ fileName: 'a.pdf', pdf: Buffer.from('%PDF') }) };
   const authService = { me: jest.fn(async (id: string) => ({ id, displayName: accounts.get(id)?.displayName, needsCguReconsent: true })) };
   const list = { getList: jest.fn().mockResolvedValue([]) };
   const talents = { list: jest.fn().mockResolvedValue({ items: [] }), addToShortlist: jest.fn() };
@@ -105,7 +124,10 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
 
   beforeAll(async () => {
     const mod = await Test.createTestingModule({
-      controllers: [ViewAsController, AuthController, ListController, EditeurController, ProbeController],
+      controllers: [
+        ViewAsController, AuthController, ListController, EditeurController, ProbeController,
+        ConversationsController, MessagesController, SalonController, ProjectsController, MyPaymentsController,
+      ],
       providers: [
         { provide: APP_GUARD, useClass: ViewAsGuard },
         ViewAsService,
@@ -125,6 +147,14 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
         { provide: ContractsService, useValue: {} },
         { provide: TrendsService, useValue: {} },
         { provide: ContestsService, useValue: {} },
+        { provide: QueueService, useValue: queue },
+        { provide: MessagesService, useValue: messages },
+        { provide: SalonService, useValue: salon },
+        { provide: ProjectsService, useValue: {} },
+        { provide: PagesService, useValue: {} },
+        { provide: ProjectChatService, useValue: chat },
+        { provide: ProjectDeletionService, useValue: {} },
+        { provide: RefundsService, useValue: refunds },
       ],
     }).compile();
     app = mod.createNestApplication({ logger: false });
@@ -177,11 +207,23 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
     it('logs admin_view_as_start (fail-closed) then stores the mode for this session only, for 60 minutes', async () => {
       await start(MEMBER).expect(204);
       expect(actionLog.recordOrFail).toHaveBeenCalledWith(
-        expect.objectContaining({ actorId: ADMIN, action: 'admin_view_as_start', targetType: 'account', targetId: MEMBER, metadata: { expiresAt: expect.any(String) } }),
+        expect.objectContaining({ actorId: ADMIN, action: 'admin_view_as_start', targetType: 'account', targetId: MEMBER, metadata: { expiresAt: expect.any(String), sessionId: expect.any(String) } }),
       );
       expect([...kv.keys()]).toEqual([`view-as:${JTI}`]);
       expect(ttl.get(`view-as:${JTI}`)).toBe(VIEW_AS_TTL_S);
       expect(VIEW_AS_TTL_S).toBe(3600);
+    });
+
+    it('fix 3: queues the end job at the expiry, idempotent on the session id', async () => {
+      await start(MEMBER).expect(204);
+      const { sessionId } = actionLog.recordOrFail.mock.calls[0][0].metadata;
+      expect(JSON.parse(kv.get(`view-as:${JTI}`)!).sid).toBe(sessionId);
+      expect(queue.enqueue).toHaveBeenCalledWith(
+        'maintenance',
+        VIEW_AS_END_JOB,
+        expect.objectContaining({ jti: JTI, sid: sessionId, adminId: ADMIN, targetId: MEMBER }),
+        { delayMs: VIEW_AS_TTL_S * 1000, idempotencyKey: `view-as-end-${sessionId}` },
+      );
     });
 
     it('never starts without its log line', async () => {
@@ -189,6 +231,15 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       const res = await start(MEMBER);
       expect(res.status).toBeGreaterThanOrEqual(500);
       expect(kv.size).toBe(0);
+    });
+
+    it('fix 3: a start that cannot queue its end job closes its own log pair and stores nothing', async () => {
+      queue.enqueue.mockRejectedValueOnce(new Error('redis down'));
+      const res = await start(MEMBER);
+      expect(res.status).toBeGreaterThanOrEqual(500);
+      expect(kv.size).toBe(0);
+      const sid = actionLog.recordOrFail.mock.calls[0][0].metadata.sessionId;
+      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_view_as_end', metadata: { reason: 'aborted', sessionId: sid } }));
     });
   });
 
@@ -225,7 +276,7 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
     it('GET /auth/me answers the target with the viewAs marker (and no blocking CGU re-consent)', async () => {
       const res = await request(app.getHttpServer()).get('/auth/me').set('Cookie', asAdmin).expect(200);
       expect(authService.me).toHaveBeenCalledWith(MEMBER);
-      expect(res.body).toMatchObject({ id: MEMBER, viewAs: { by: 'Awa Admin' }, needsCguReconsent: false });
+      expect(res.body).toMatchObject({ id: MEMBER, viewAs: { by: 'Awa Admin', until: expect.any(String) }, needsCguReconsent: false });
     });
 
     it.each(['post', 'put', 'patch', 'delete'] as const)('a %s answers 403 « Lecture seule », even on a route with no guard', async (verb) => {
@@ -277,7 +328,7 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       await request(app.getHttpServer()).post('/admin/view-as/stop').set('Cookie', asAdmin).expect(204);
       expect(kv.size).toBe(0);
       expect(actionLog.record).toHaveBeenCalledWith(
-        expect.objectContaining({ actorId: ADMIN, action: 'admin_view_as_end', targetType: 'account', targetId: MEMBER, metadata: { reason: 'stop' } }),
+        expect.objectContaining({ actorId: ADMIN, action: 'admin_view_as_end', targetType: 'account', targetId: MEMBER, metadata: { reason: 'stop', sessionId: expect.any(String) } }),
       );
       const res = await request(app.getHttpServer()).get('/probe/me').set('Cookie', asAdmin).expect(200);
       expect(res.body.accountId).toBe(ADMIN);
@@ -293,7 +344,7 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
     it('logout stays open, ends the mode, and logs the logout as the real admin', async () => {
       await request(app.getHttpServer()).post('/auth/logout').set('Cookie', asAdmin).expect(204);
       expect(kv.has(`view-as:${JTI}`)).toBe(false);
-      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ actorId: ADMIN, action: 'admin_view_as_end', metadata: { reason: 'logout' } }));
+      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ actorId: ADMIN, action: 'admin_view_as_end', metadata: expect.objectContaining({ reason: 'logout' }) }));
       expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ actorId: ADMIN, action: 'logout' }));
       expect(actionLog.record).not.toHaveBeenCalledWith(expect.objectContaining({ actorId: MEMBER }));
     });
@@ -304,7 +355,7 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       const res = await request(app.getHttpServer()).get('/probe/me').set('Cookie', asAdmin).expect(200);
       expect(res.body.accountId).toBe(ADMIN);
       expect(kv.size).toBe(0);
-      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_view_as_end', metadata: { reason: 'expired' } }));
+      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_view_as_end', metadata: expect.objectContaining({ reason: 'expired' }) }));
     });
 
     it('losing the admin role ends it at the next request', async () => {
@@ -312,7 +363,7 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       const res = await request(app.getHttpServer()).get('/probe/me').set('Cookie', asAdmin).expect(200);
       expect(res.body).toMatchObject({ accountId: ADMIN, realAccountId: null });
       expect(kv.size).toBe(0);
-      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_view_as_end', metadata: { reason: 'revoked' } }));
+      expect(actionLog.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_view_as_end', metadata: expect.objectContaining({ reason: 'revoked' }) }));
     });
 
     it('a target deleted or promoted to admin meanwhile ends it', async () => {
@@ -322,6 +373,13 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       expect(kv.size).toBe(0);
     });
 
+    it('fix 4: « Quitter » never answers 204 when the delete failed (the mode stays, no end line)', async () => {
+      redis.delIfEquals.mockResolvedValueOnce(false); // Redis error: fail-open false, the key untouched
+      await request(app.getHttpServer()).post('/admin/view-as/stop').set('Cookie', asAdmin).expect(503);
+      expect(kv.has(`view-as:${JTI}`)).toBe(true);
+      expect(actionLog.record).not.toHaveBeenCalled();
+    });
+
     it('two concurrent ends write one end line', async () => {
       await Promise.all([
         request(app.getHttpServer()).post('/admin/view-as/stop').set('Cookie', asAdmin),
@@ -329,5 +387,91 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
       ]);
       expect(actionLog.record.mock.calls.filter(([e]) => e.action === 'admin_view_as_end')).toHaveLength(1);
     });
+  });
+
+  describe('fix 1 and 2: private messages and private files are never served in the mode', () => {
+    const get = (path: string, c = asAdmin) => request(app.getHttpServer()).get(path).set('Cookie', c);
+    const P = '0190a000-0000-7000-8000-0000000000c1';
+
+    it.each(['/conversations', `/conversations/${P}/messages`, `/messages/${P}/likes`, '/projects/lames/messages', '/salon/messages'])(
+      'GET %s answers 403 « Messages privés : utilisez la Surveillance des messages. » before any read',
+      async (path) => {
+        await start(MEMBER).expect(204);
+        const res = await get(path).expect(403);
+        expect(res.body).toMatchObject({ message: 'Messages privés : utilisez la Surveillance des messages.', error: VIEW_AS_PRIVATE_MESSAGES });
+        for (const fn of [messages.listConversations, messages.getMessages, messages.listLikes, chat.list, salon.getMessages]) expect(fn).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([`/me/payments/${P}/receipt`, `/me/payments/${P}/credit-notes/${P}`])('GET %s (a private document) answers 403', async (path) => {
+      await start(MEMBER).expect(204);
+      const res = await get(path).expect(403);
+      expect(res.body).toMatchObject({ message: 'Document privé : non téléchargeable en lecture seule.', error: VIEW_AS_PRIVATE_FILE });
+      expect(refunds.receipt).not.toHaveBeenCalled();
+      expect(refunds.creditNote).not.toHaveBeenCalled();
+    });
+
+    it('outside the mode they are served as before', async () => {
+      await get('/conversations').expect(200);
+      await get(`/me/payments/${P}/receipt`).expect(200);
+      expect(messages.listConversations).toHaveBeenCalledWith(ADMIN, expect.anything());
+    });
+  });
+});
+
+describe('Task 25 fix 3: closeViewAsSession (the end row of a session nobody ended by a request)', () => {
+  const ADMIN_ID = 'admin-1';
+  const job = { jti: 'j1', sid: 's1', adminId: ADMIN_ID, targetId: 't1', startedAt: 1_000, expiresAt: 3_601_000 };
+  const raw = (sid = 's1') => JSON.stringify({ adminId: ADMIN_ID, targetId: 't1', expiresAt: 3_601_000, sid });
+  const setup = (o: { stored?: string | null; logged?: boolean; role?: string; denied?: boolean } = {}) => {
+    const kv = new Map<string, string>();
+    if (o.stored) kv.set('view-as:j1', o.stored);
+    if (o.denied) kv.set('denylist:j1', '1');
+    const redis = {
+      getOrThrow: jest.fn(async (k: string) => kv.get(k) ?? null),
+      delIfEquals: jest.fn(async (k: string, v: string) => (kv.get(k) === v ? kv.delete(k) : false)),
+    };
+    const prisma = {
+      userActionLog: { findFirst: jest.fn().mockResolvedValue(o.logged ? { id: 'l1' } : null) },
+      account: { findUnique: jest.fn().mockResolvedValue({ role: o.role ?? 'admin', deletedAt: null }) },
+    };
+    const actionLog = { recordOrFail: jest.fn().mockResolvedValue(undefined) };
+    return { kv, redis, prisma, actionLog, run: () => closeViewAsSession({ redis, prisma, actionLog } as never, job) };
+  };
+
+  it('a mode still stored at its expiry: compare-and-delete, then the end row « expired » with the session id', async () => {
+    const t = setup({ stored: raw() });
+    await t.run();
+    expect(t.kv.has('view-as:j1')).toBe(false);
+    expect(t.actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ actorId: ADMIN_ID, action: 'admin_view_as_end', targetType: 'account', targetId: 't1', metadata: expect.objectContaining({ reason: 'expired', sessionId: 's1' }) }));
+  });
+
+  it('the key already gone (TTL) and no end row: writes it', async () => {
+    const t = setup({ stored: null });
+    await t.run();
+    expect(t.prisma.userActionLog.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ actorId: ADMIN_ID, action: 'admin_view_as_end', metadata: { path: ['sessionId'], equals: 's1' } }) }));
+    expect(t.actionLog.recordOrFail).toHaveBeenCalledTimes(1);
+  });
+
+  it('idempotent: an end row for this session already exists (« Quitter », logout, a request after the end)', async () => {
+    const t = setup({ stored: null, logged: true });
+    await t.run();
+    expect(t.actionLog.recordOrFail).not.toHaveBeenCalled();
+  });
+
+  it('never touches a newer session on the same token', async () => {
+    const t = setup({ stored: raw('s2'), logged: true });
+    await t.run();
+    expect(t.kv.has('view-as:j1')).toBe(true);
+    expect(t.actionLog.recordOrFail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the admin lost the role meanwhile', { role: 'maintainer' }],
+    ['the session was revoked (logged out elsewhere)', { denied: true }],
+  ])('says « revoked » when %s', async (_l, o) => {
+    const t = setup({ stored: raw(), ...o });
+    await t.run();
+    expect(t.actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ reason: 'revoked' }) }));
   });
 });

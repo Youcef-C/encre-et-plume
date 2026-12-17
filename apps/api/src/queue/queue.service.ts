@@ -10,7 +10,7 @@ import { bullmqConnectionOpts, closeRedis, createRedisClient } from '../redis/re
 const IDEMPOTENCY_TTL_S = 60 * 60 * 24 * 7; // 7 days
 
 /** Task 25: a job queued from a « Voir en tant que » request would act as the viewed account off the request path. */
-function refuseInViewAs(): void {
+function refuseJobsInViewAs(): void {
   if (viewingAs()) throw new ForbiddenException({ statusCode: 403, message: VIEW_AS_READ_ONLY_MESSAGE, error: VIEW_AS_READ_ONLY });
 }
 
@@ -47,7 +47,7 @@ export class QueueService implements OnModuleDestroy {
   }
 
   async enqueue<T>(queue: QueueName | 'dead-letter', name: string, data: T, opts?: EnqueueOptions): Promise<void> {
-    refuseInViewAs();
+    refuseJobsInViewAs();
     await this.getQueue(queue).add(name, data, jobOptions(opts));
   }
 
@@ -57,7 +57,7 @@ export class QueueService implements OnModuleDestroy {
    */
   async enqueueBulk<T>(queue: QueueName, jobs: { name: string; data: T; opts?: EnqueueOptions }[]): Promise<void> {
     if (!jobs.length) return;
-    refuseInViewAs();
+    refuseJobsInViewAs();
     await this.getQueue(queue).addBulk(jobs.map((j) => ({ name: j.name, data: j.data, opts: jobOptions(j.opts) })));
   }
 
