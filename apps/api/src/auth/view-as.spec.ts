@@ -41,6 +41,8 @@ import { ProjectChatService } from '../projects/project-chat.service';
 import { ProjectDeletionService } from '../projects/project-deletion.service';
 import { MyPaymentsController } from '../payments/my-payments.controller';
 import { RefundsService } from '../payments/refunds.service';
+import { PublisherHouseController } from '../editeur/publisher-house.controller';
+import { PublisherHouseService } from '../editeur/publisher-house.service';
 
 const SECRET = 'view-as-secret';
 const ADMIN = '0190a000-0000-7000-8000-00000000000a';
@@ -116,7 +118,9 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
   const refunds = { receipt: jest.fn().mockResolvedValue({ fileName: 'r.pdf', pdf: Buffer.from('%PDF') }), creditNote: jest.fn().mockResolvedValue({ fileName: 'a.pdf', pdf: Buffer.from('%PDF') }) };
   const authService = { me: jest.fn(async (id: string) => ({ id, displayName: accounts.get(id)?.displayName, needsCguReconsent: true })) };
   const list = { getList: jest.fn().mockResolvedValue([]) };
-  const talents = { list: jest.fn().mockResolvedValue({ items: [] }), addToShortlist: jest.fn() };
+  const talents = { list: jest.fn().mockResolvedValue({ items: [] }), addToShortlist: jest.fn(), setEditorialLine: jest.fn() };
+  const house = { get: jest.fn().mockResolvedValue({ house: null }), update: jest.fn(), requestNameChange: jest.fn(), cancelNameChange: jest.fn() };
+  const deletion = { preview: jest.fn().mockResolvedValue({}), remove: jest.fn() };
   const jwt = new JwtService({ secret: SECRET });
   const cookie = (sub: string, jti = JTI) => `ep_session=${jwt.sign({ sub, jti, ims: Date.now() })}`;
   const asAdmin = cookie(ADMIN);
@@ -126,7 +130,7 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
     const mod = await Test.createTestingModule({
       controllers: [
         ViewAsController, AuthController, ListController, EditeurController, ProbeController,
-        ConversationsController, MessagesController, SalonController, ProjectsController, MyPaymentsController,
+        ConversationsController, MessagesController, SalonController, ProjectsController, MyPaymentsController, PublisherHouseController,
       ],
       providers: [
         { provide: APP_GUARD, useClass: ViewAsGuard },
@@ -153,7 +157,8 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
         { provide: ProjectsService, useValue: {} },
         { provide: PagesService, useValue: {} },
         { provide: ProjectChatService, useValue: chat },
-        { provide: ProjectDeletionService, useValue: {} },
+        { provide: ProjectDeletionService, useValue: deletion },
+        { provide: PublisherHouseService, useValue: house },
         { provide: RefundsService, useValue: refunds },
       ],
     }).compile();
@@ -288,6 +293,27 @@ describe('Task 25: « Voir en tant que » (read-only, logged)', () => {
     it('a real write route is refused before its handler (À repérer)', async () => {
       await request(app.getHttpServer()).post('/editeur/shortlist').set('Cookie', asAdmin).send({ talentId: EDITOR }).expect(403);
       expect(talents.addToShortlist).not.toHaveBeenCalled();
+    });
+
+    it('merge: the release routes (« Ma maison », the editorial line, project deletion) read as the target, every write refused before its handler', async () => {
+      await request(app.getHttpServer()).post('/admin/view-as/stop').set('Cookie', asAdmin).expect(204);
+      await start(EDITOR).expect(204);
+      const srv = () => request(app.getHttpServer());
+      await srv().get('/editeur/house').set('Cookie', asAdmin).expect(200);
+      expect(house.get).toHaveBeenCalledWith(EDITOR);
+      await srv().get('/projects/p/deletion').set('Cookie', asAdmin).expect(200);
+      expect(deletion.preview).toHaveBeenCalledWith(EDITOR, 'p');
+      for (const [verb, path, body] of [
+        ['put', '/editeur/house', { website: null }],
+        ['post', '/editeur/house/name-change', { name: 'Autre nom' }],
+        ['delete', '/editeur/house/name-change', undefined],
+        ['put', '/editeur/editorial-line', { tags: ['Seinen'] }],
+        ['delete', '/projects/p', { title: 'P', acknowledge: true }],
+      ] as const) {
+        const res = await srv()[verb](path).set('Cookie', asAdmin).send(body).expect(403);
+        expect(res.body).toMatchObject({ error: VIEW_AS_READ_ONLY });
+      }
+      for (const fn of [house.update, house.requestNameChange, house.cancelNameChange, talents.setEditorialLine, deletion.remove]) expect(fn).not.toHaveBeenCalled();
     });
 
     it('cannot re-target or nest: starting again is a write', async () => {

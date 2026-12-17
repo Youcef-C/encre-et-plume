@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ActionLogService } from '../action-log/action-log.service';
+import { viewingAs } from '../observability/request-context';
 
 const NO_HOUSE = "Les comptes admin n'ont pas de maison.";
 
@@ -66,6 +67,8 @@ export class PublisherHouseService {
     const a = await this.prisma.account.findUnique({ where: { id: accountId }, select: { role: true } });
     if (a?.role !== 'editor') return null;
     const name = await houseNameOf(this.prisma, accountId);
+    // Task 25: an admin viewing the site as the publisher only reads: the house shows, its row waits for the publisher.
+    if (viewingAs()) return { id: '', accountId, name, website: null, description: null, logoUrl: null, pendingName: null, pendingNameAt: null, createdAt: new Date(), updatedAt: new Date() };
     return this.prisma.publisherHouse.upsert({ where: { accountId }, create: { accountId, name }, update: {} });
   }
 

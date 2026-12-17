@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PublisherHouseService, houseNameOf, shownHouseName } from './publisher-house.service';
+import { requestContext } from '../observability/request-context';
 
 const NOW = new Date('2026-12-17T10:00:00.000Z');
 const house = (over = {}) => ({
@@ -77,6 +78,14 @@ describe('PublisherHouseService, the publisher side (Task 35)', () => {
     await expect(service.update('adm', { website: null })).rejects.toThrow(new NotFoundException("Les comptes admin n'ont pas de maison."));
     await expect(service.requestNameChange('adm', 'X')).rejects.toThrow(NotFoundException);
     await expect(service.cancelNameChange('adm')).rejects.toThrow(NotFoundException);
+  });
+
+  it('Task 25: an admin viewing the site as a publisher without a row sees the house named the usual way, nothing is created', async () => {
+    const { service, prisma } = build();
+    prisma.publisherHouse.findUnique.mockResolvedValue(null);
+    const r = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'ed' } }, () => service.get('ed'));
+    expect(r).toEqual({ house: { name: 'Kana', website: null, description: null, logoUrl: null, pendingName: null, pendingNameAt: null } });
+    expect(prisma.publisherHouse.upsert).not.toHaveBeenCalled();
   });
 
   it('saves the site and the presentation directly (trimmed, blank = none); an absent key is left as is', async () => {
