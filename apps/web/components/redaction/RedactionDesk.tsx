@@ -1,8 +1,8 @@
 'use client';
 
-// PE-7: « Modération » (Task 22, was « Rédaction »), the moderation staff's landing. The designers have not defined the scope yet, so this
-// is the minimal workspace the story asks for: what waits for the staff, the state of the public catalogue,
-// and the consoles they already work in one click away. Counts only, read-only.
+// PE-7: « Modération » (Task 22, was « Rédaction »), the moderation staff's landing: « Accueil » of the moderation space,
+// whose side panel (Task 23, app/espace-redaction/layout.tsx) carries the h1 and the space's sections. What waits for
+// the staff, the state of the public catalogue, and the consoles they work in one click away. Counts only, read-only.
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { getRedactionOverview } from '../../lib/api';
@@ -33,13 +33,10 @@ export default function RedactionDesk() {
   const { state, data: o, retry } = useFetchState(() => getRedactionOverview(), []);
 
   return (
-    <section aria-labelledby="redaction-title" style={{ padding: '60px 28px', maxWidth: 900, margin: '0 auto' }}>
-      <div className="ep-eyebrow" style={{ marginBottom: 6 }}>
-        Modération
-      </div>
-      <h1 id="redaction-title" className="ep-page-title" style={{ marginBottom: 16 }}>
-        Espace modération
-      </h1>
+    <section aria-labelledby="redaction-title">
+      <h2 id="redaction-title" className="ep-page-title" style={{ fontSize: 28, marginBottom: 14 }}>
+        Accueil
+      </h2>
 
       {state === 'error' ? (
         <div className="ep-card" style={{ padding: 17 }}>
@@ -70,12 +67,6 @@ export default function RedactionDesk() {
           </Link>
         ))}
       </nav>
-
-      <div className="ep-card" style={{ padding: 17 }}>
-        <p style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
-          Le périmètre de l’espace modération reste à définir. Les outils de modération ci-dessus en attendent la suite.
-        </p>
-      </div>
     </section>
   );
 }

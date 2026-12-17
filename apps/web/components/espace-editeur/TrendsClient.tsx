@@ -49,7 +49,7 @@ export default function TrendsClient() {
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Espace édition</div>
-          <h1 className="ed-title">Tendances</h1>
+          <h2 className="ed-title">Tendances</h2>
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions" role="group" aria-label="Période">

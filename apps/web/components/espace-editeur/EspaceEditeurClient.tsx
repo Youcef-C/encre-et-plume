@@ -239,7 +239,7 @@ export default function EspaceEditeurClient() {
           <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
             Espace édition
           </div>
-          <h1 className="ed-title">Repérer, suivre, contacter</h1>
+          <h2 className="ed-title">Repérer, suivre, contacter</h2>
           {account && (
             <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
               <Parts lead items={[account.displayName, `${followed.length} série${s(followed.length)} suivie${s(followed.length)}`]} />
@@ -248,25 +248,7 @@ export default function EspaceEditeurClient() {
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">
-          {/* PE-2 / PE-3 / PE-4 entry points: the redesign draws none, so secondary actions in the head (deviation, see report). */}
-          <Link href="/espace-editeur/talents" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
-            Radar de talents
-          </Link>
-          <Link href="/espace-editeur/shortlist" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
-            Shortlist
-          </Link>
-          <Link href="/espace-editeur/tendances" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
-            Tendances
-          </Link>
-          <Link href="/espace-editeur/concours" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
-            Concours
-          </Link>
-          <Link href="/espace-editeur/actualites" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
-            Actualités
-          </Link>
-          <Link href="/espace-editeur/contrats" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
-            Contrats
-          </Link>
+          {/* Task 23: the space's navigation lives in the staff side panel; the page keeps its own actions. */}
           <button type="button" onClick={exportVeille} className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}>
             Exporter la veille
           </button>
@@ -274,7 +256,7 @@ export default function EspaceEditeurClient() {
         </div>
       </div>
 
-      <div className="ed-body">
+      <div className="ed-body ed-body--rail">
         <div className="ed-main">
           <div className="ed-kpis">
             <Kpi label="Séries suivies" value={list.data ? followed.length : null} />

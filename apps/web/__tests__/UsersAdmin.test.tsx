@@ -5,7 +5,10 @@ import type { AccountSummary, AdminUsersResponse, UserRole } from '@encre-et-plu
 import { SessionContext } from '../lib/session';
 import { RoleSimulationProvider } from '../lib/role';
 import UsersAdmin from '../components/admin/UsersAdmin';
-import AdminNav from '../components/admin/AdminNav';
+import StaffSpaceShell from '../components/staff/StaffSpaceShell';
+
+// Task 23: the admin sections now live in the shared staff panel.
+const AdminNav = () => <StaffSpaceShell space="admin">{null}</StaffSpaceShell>;
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
 const api = vi.hoisted(() => ({ adminList: vi.fn(), adminExportUrl: (path: string) => `http://api.test${path}/export?`, changeUserRole: vi.fn(), bulkUsers: vi.fn(), getUserSanctions: vi.fn(), liftSanction: vi.fn(), resendUserVerificationEmail: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn() }));

@@ -99,6 +99,11 @@ describe('Articles admin (AD-8)', () => {
     expect(screen.getByRole('link', { name: /Le concours est ouvert/ })).toHaveAttribute('href', '/espace-editeur/actualites/ar1');
   });
 
+  it("Task 23: the publisher space lists the viewer's own articles (an admin there sees theirs, not the whole console)", async () => {
+    render(<ArticlesAdmin mode="editor" />);
+    await waitFor(() => expect(api.adminList).toHaveBeenCalledWith('/admin/articles', expect.objectContaining({ filters: { mine: ['true'] } })));
+  });
+
   it("the editor mode shows the refusal reason, an Annuler link, and neither Publier nor a schedule", async () => {
     role.effectiveRole = 'editor';
     api.getMyContests.mockResolvedValue({ items: [{ id: 'c1', title: 'Prix Kodama', theme: 'Premiers pas', prizes: ['1re place : un contrat'], deadline: '2027-03-01T00:00:00.000Z' }], nextCursor: 'c1' });

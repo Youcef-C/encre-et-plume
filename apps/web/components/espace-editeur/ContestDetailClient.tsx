@@ -230,6 +230,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
   const platform = !c.owner; // staff create, edit and publish only the platform's own contests
   const back = scope === 'admin' ? '/admin/concours' : scope === 'jury' ? `/concours/${id}` : '/espace-editeur/concours';
   const owner = scope === 'admin' ? (c.owner ?? 'Plateforme') : null;
+  const Title = scope === 'jury' ? 'h1' : 'h2'; // the staff spaces' side panel carries the page's h1
   const filters: [string, string][] = [['', 'Toutes'], ...c.contentTypes.map((t): [string, string] => [t, CONTENT_TYPE_LABEL[t]])];
 
   return (
@@ -237,7 +238,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
           <Link href={back} style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Concours</Link>
-          <h1 className="ed-title">{c.title}</h1>
+          <Title className="ed-title">{c.title}</Title>
           <span style={{ fontSize: 12, color: 'var(--muted)' }}>
             <Parts items={[STATE_LABEL[c.state], ...(owner ? [owner] : []), `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', '), ...(c.lengthTypes.length ? [c.lengthTypes.map((t) => LENGTH_LABEL[t]).join(', ')] : [])]} />
           </span>

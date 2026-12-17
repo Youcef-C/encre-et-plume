@@ -35,7 +35,7 @@ async function asAdmin(page: Page) {
 test('/admin lands on the console with its section tabs', async ({ page }) => {
   await asAdmin(page);
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
   // AD-2: the first section is Signalements, so an admin lands there; Utilisateurs is one tab away.
   await expect(page).toHaveURL(/\/admin\/signalements$/);
   await expect(page.getByRole('link', { name: /Signalements/ })).toHaveAttribute('aria-current', 'page');

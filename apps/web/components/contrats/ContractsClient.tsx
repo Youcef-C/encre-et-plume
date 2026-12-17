@@ -254,7 +254,7 @@ export default function ContractsClient({ side }: { side: ContractSide }) {
               </Link>
             </div>
           )}
-          <h1 className="ed-title">{isEditor ? 'Contrats proposés' : 'Mes contrats'}</h1>
+          {isEditor ? <h2 className="ed-title">Contrats proposés</h2> : <h1 className="ed-title">Mes contrats</h1>}
           <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
             {isEditor ? 'Le suivi de vos propositions.' : "Les propositions de contrat reçues des maisons d'édition."}
           </p>

@@ -128,12 +128,14 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(screen.queryByRole('button', { name: /Publier un appel/ })).not.toBeInTheDocument();
   });
 
-  it('the head links to the radar, the shortlist and the contracts', async () => {
+  it('Task 23: the head keeps its own action and leaves the navigation to the side panel', async () => {
     wrap();
     await screen.findByText('Marée noire');
-    expect(screen.getByRole('link', { name: 'Radar de talents' })).toHaveAttribute('href', '/espace-editeur/talents');
-    expect(screen.getByRole('link', { name: 'Shortlist' })).toHaveAttribute('href', '/espace-editeur/shortlist');
-    expect(screen.getByRole('link', { name: 'Contrats' })).toHaveAttribute('href', '/espace-editeur/contrats');
+    expect(screen.getByRole('heading', { level: 2, name: 'Repérer, suivre, contacter' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exporter la veille' })).toBeInTheDocument();
+    for (const name of ['Radar de talents', 'Shortlist', 'Tendances', 'Concours', 'Actualités', 'Contrats']) {
+      expect(screen.queryByRole('link', { name })).toBeNull();
+    }
   });
 
   it('Filtrer ▾ refetches the catalogue with the picked genre', async () => {
