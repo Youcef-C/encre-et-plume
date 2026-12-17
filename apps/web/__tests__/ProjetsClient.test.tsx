@@ -232,7 +232,8 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(within(col).getByLabelText('1 vue')).toBeInTheDocument();
     expect(within(col).getByLabelText('1 favori')).toBeInTheDocument();
     expect(within(col).getByLabelText('1 j\u2019aime')).toBeInTheDocument();
-    expect(within(col).queryByLabelText(/Note moyenne|avis/)).toBeNull();
+    expect(within(col).getByLabelText('0 avis')).toBeInTheDocument();
+    expect(within(col).getByLabelText('Note moyenne 0 sur 5')).toBeInTheDocument();
     expect(within(rowOf('Brouillon')).queryByLabelText(/vue|favori/)).toBeNull();
   });
 

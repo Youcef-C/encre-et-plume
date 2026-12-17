@@ -44,7 +44,7 @@ import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermissi
 import { WORKSPACE_PAGE_INCLUDE, artCandidates, toWorkspacePage } from './pages.service';
 import { AssetsService } from './assets.service';
 import { createProjectConversation } from './project-conversation';
-import { workStats } from './work-stats';
+import { attachReviewStats, workStats } from './work-stats';
 import { CollectionsService, buildSoutien } from '../collections/collections.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
@@ -385,7 +385,7 @@ export class ProjectsService {
         include: {
           // CS-1 §11: the linked œuvre drives the "terminé" status for a published one-shot.
           // 3A: creators carry the CS-10 gate columns → memberCount + canManage / canWrite per row.
-          work: { select: { format: true, slug: true, publishedAt: true, readCount: true, likeCount: true, favoriteCount: true, ratingStoryAvg: true, ratingArtAvg: true, reviewCount: true, creators: GROUP_GATE_CREATORS } },
+          work: { select: { format: true, slug: true, publishedAt: true, readCount: true, likeCount: true, favoriteCount: true, creators: GROUP_GATE_CREATORS } },
           owner: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
           invitations: {
             where: { status: 'accepted' },
@@ -453,7 +453,7 @@ export class ProjectsService {
       const nextReleaseAt = p['nextReleaseAt'] as Date | null;
       // CS-1 §11: a published one-shot (linked Work format 'One-shot' + publishedAt set) reads "terminé".
       const work = p['work'] as
-        | { format: string; slug?: string | null; publishedAt: Date | null; readCount: number; likeCount: number; favoriteCount: number; ratingStoryAvg: number; ratingArtAvg: number; reviewCount: number; creators?: { accountId: string; groupRole: string; permissions: string[] }[] }
+        | { format: string; slug?: string | null; publishedAt: Date | null; readCount: number; likeCount: number; favoriteCount: number; creators?: { accountId: string; groupRole: string; permissions: string[] }[] }
         | null;
       const gate = { ownerId, work: { creators: work?.creators ?? [] } };
       const archivedAt = p['archivedAt'] as Date | null | undefined;
@@ -560,6 +560,7 @@ export class ProjectsService {
     const start = (query.page - 1) * PROJECTS_PAGE_SIZE;
     const slice = filtered.slice(start, start + PROJECTS_PAGE_SIZE);
     await this.attachStudioStats(accountId, slice.filter((r) => r.kind === 'project'));
+    await attachReviewStats(this.prisma, slice);
     const items = slice.map(strip);
 
     return { items, total, page: query.page, pageSize: PROJECTS_PAGE_SIZE, summary };

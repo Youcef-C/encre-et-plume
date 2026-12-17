@@ -39,6 +39,10 @@ describe('StudioBar', () => {
     expect(await screen.findByRole('menuitem', { name: 'Lame de fond' })).toHaveClass('ep-menu-item');
     expect(screen.getByRole('menuitem', { name: 'Lame de fond' })).not.toHaveStyle({ background: 'none' });
     const css = readFileSync(join(__dirname, '../app/globals.css'), 'utf8');
-    expect(css).toMatch(/\.ep-menu-item:hover,[^{]*\.ep-option\[data-active='true'\]\s*\{\s*background: var\(--surface2\);/);
+    expect(css).toMatch(/\.ep-menu-item:hover[^{]*,[^{]*\.ep-option\[data-active='true'\][^{]*\{\s*background: var\(--menu-hover\);/);
+    expect(css).toMatch(/\.ep-option:focus-visible/);
+    expect(css).toMatch(/:not\(\[aria-disabled='true'\]\)/); // disabled rows stay flat
+    expect(css).toMatch(/--menu-hover: var\(--chip\)/);
+    expect(css).toMatch(/--menu-hover: #36363a/);
   });
 });

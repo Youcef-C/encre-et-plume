@@ -79,7 +79,8 @@ function metaLine(item: MyProjectItem, archived: boolean): ReactNode {
 
 const nf = (n: number) => n.toLocaleString('fr-FR');
 
-/** Views / likes / favorites, then the public page's rating and review count (text, like the work page). Only once the
+/** Induced deviation: the redesign draws no counters on « mes projets ». Views / likes / favorites, then « N avis » and
+ *  « R / 5 » exactly as the work page shows them (0 included). Only once the
  *  row has been public (online, or counters earned before an archive). Icons come with their own accessible name. */
 function Counters({ item }: { item: MyProjectItem }) {
   const st = item.stats;
@@ -96,13 +97,11 @@ function Counters({ item }: { item: MyProjectItem }) {
       {counter(<EyeIcon size={12} aria-hidden="true" />, st.views, one(st.views, 'vue', 'vues'))}
       {counter(<HeartIcon size={12} aria-hidden="true" />, st.likes, `${nf(st.likes)} j\u2019aime`)}
       {st.favorites !== null && counter(<StarIcon size={12} aria-hidden="true" />, st.favorites, one(st.favorites, 'favori', 'favoris'))}
-      {st.rating !== null && st.reviews > 0 && (
-        <span role="img" aria-label={`Note moyenne ${ratingLabel(st.rating)} sur 5`}>
-          <b aria-hidden="true">{ratingLabel(st.rating)}</b>
-          <span aria-hidden="true"> / 5</span>
-        </span>
-      )}
-      {st.reviews > 0 && <span role="img" aria-label={one(st.reviews, 'avis', 'avis')}><b aria-hidden="true">{nf(st.reviews)}</b><span aria-hidden="true"> avis</span></span>}
+      <span role="img" aria-label={one(st.reviews, 'avis', 'avis')}><b aria-hidden="true">{nf(st.reviews)}</b><span aria-hidden="true"> avis</span></span>
+      <span role="img" aria-label={`Note moyenne ${ratingLabel(st.rating ?? 0)} sur 5`}>
+        <b aria-hidden="true">{ratingLabel(st.rating ?? 0)}</b>
+        <span aria-hidden="true"> / 5</span>
+      </span>
     </span>
   );
 }

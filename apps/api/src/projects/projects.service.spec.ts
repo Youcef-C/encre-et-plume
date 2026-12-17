@@ -68,6 +68,7 @@ describe('ProjectsService', () => {
     page: { groupBy: jest.Mock };
     pageAssignee: { findMany: jest.Mock };
     chapter: { findMany: jest.Mock };
+    review: { groupBy: jest.Mock };
   };
   let collections: { getMine: jest.Mock };
 
@@ -87,6 +88,7 @@ describe('ProjectsService', () => {
       page: { groupBy: jest.fn().mockResolvedValue([]) },
       pageAssignee: { findMany: jest.fn().mockResolvedValue([]) },
       chapter: { findMany: jest.fn().mockResolvedValue([]) },
+      review: { groupBy: jest.fn().mockResolvedValue([]) },
     };
     collections = { getMine: jest.fn().mockResolvedValue(mine) };
     const s = stubs();

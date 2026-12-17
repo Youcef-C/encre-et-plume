@@ -358,6 +358,7 @@ describe('SalonDock', () => {
     await waitFor(() => expect(api.getSalonOnline).toHaveBeenCalled());
     const listbox = await screen.findByRole('listbox');
     expect(within(listbox).getByText('Yuki Moreau')).toBeInTheDocument();
+    expect(within(listbox).getAllByRole('option')[0]).toHaveClass('ep-option');
     // First row is pre-highlighted; ArrowDown advances to the second, Enter inserts it.
     await userEvent.keyboard('{ArrowDown}{Enter}');
     expect((input as HTMLInputElement).value).toContain('@Léa B.');

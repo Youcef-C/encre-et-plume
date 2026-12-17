@@ -15,6 +15,7 @@
   --surface: #ffffff;
   --surface2: #f7f7f7;
   --rail: #e3e3e2;
+  --menu-hover: var(--chip); /* hover/active row of every floating menu or listbox */
   --rail-active: #ffffff; /* the selected row of a rail — stands off --rail in both themes */
   --line: rgba(20, 20, 20, 0.13);
   --ink: #16130f;
@@ -82,6 +83,7 @@
     --surface: #232325;
     --surface2: #2a2a2c;
     --rail: #202022;
+    --menu-hover: #36363a;
     --rail-active: #36363a;
     --line: rgba(255, 255, 255, 0.11);
     --ink: #ececec;
@@ -633,14 +635,14 @@ h1, h2, h3, h4, h5, h6 {
   background: transparent;
   color: var(--ink);
 }
-/* ONE row highlight for every floating list: --surface2 reads against --surface panels in light and dark
-   (--paper is the panel's own fill). Listbox rows carry .ep-option, lit by the pointer (:hover) and by the
-   keyboard-active option (data-active) alike. */
-.ep-menu-item:hover,
-.ep-menu-item:focus-visible,
-.ep-option:hover,
-.ep-option[data-active='true'] {
-  background: var(--surface2);
+/* ONE row highlight for every floating list (--menu-hover, one token for both themes). Listbox rows carry
+   .ep-option, lit by the pointer (:hover) and by the keyboard-active option (data-active) alike; disabled rows stay flat. */
+.ep-menu-item:hover:not(:disabled):not([aria-disabled='true']),
+.ep-menu-item:focus-visible:not(:disabled):not([aria-disabled='true']),
+.ep-option:hover:not([aria-disabled='true']),
+.ep-option:focus-visible:not([aria-disabled='true']),
+.ep-option[data-active='true']:not([aria-disabled='true']) {
+  background: var(--menu-hover);
 }
 .ep-option { transition: background 0.08s; }
 .ep-menu-item:focus-visible {
