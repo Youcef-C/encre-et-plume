@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { EditorDocumentResponse, CaseCommentDto } from '@encre-et-plume/shared';
 
 // ── Mock the realtime provider: capture handlers + a controllable awareness map. ──
@@ -85,8 +87,13 @@ const fakeEditor = {
     selection: { from: 1, $from: { depth: 2, node: (d: number) => (d === 1 ? { type: { name: 'caseBlock' }, attrs: { no: 1 } } : { type: { name: 'caseDescription' } }) } },
   },
 };
+// The options the editor was built with (task 28: which extensions each mode wires).
+const editorOptions = vi.hoisted(() => ({ current: null as null | { extensions: Array<{ name?: string }> } }));
 vi.mock('@tiptap/react', () => ({
-  useEditor: () => fakeEditor,
+  useEditor: (opts: { extensions: Array<{ name?: string }> }) => {
+    editorOptions.current = opts;
+    return fakeEditor;
+  },
   EditorContent: () => null,
   Node: { create: () => ({}) },
 }));
@@ -772,6 +779,12 @@ describe('EditorClient (Éditeur shell)', () => {
       expect(within(toolbar).getByRole('button', { name })).toBeInTheDocument();
     }
     expect(container.querySelector('.ep-ed--cases .ep-planche-canvas')).toBeInTheDocument();
+    // Task 28 — Shift+Enter adds a case: wired in this mode, announced on the control.
+    expect(editorOptions.current!.extensions.map((e) => e?.name)).toContain('addCaseShortcut');
+    const add = within(toolbar).getByRole('button', { name: '＋ Ajouter une case' });
+    expect(add).toHaveAttribute('aria-keyshortcuts', 'Shift+Enter');
+    expect(add).toHaveAttribute('title', 'Ajouter une case (Maj+Entrée)');
+    expect(add).toHaveTextContent('Maj+Entrée');
   });
 
   it('keeps the comments-only sidebar + composer (regression item 16/28)', async () => {
@@ -802,6 +815,15 @@ describe('EditorClient (Éditeur shell)', () => {
     version: null,
     correction: null,
     ...over,
+  });
+
+  // Task 28b — Enter removes an empty non-first case (EmptyCaseEnter), never one a comment or correction is
+  // filed on: the editor tells the extension which cases carry one.
+  it('task 28b: Enter-to-remove is wired in cases mode and spares a case with a comment', async () => {
+    await renderEditor(makeDoc({ comments: [mkComment({ caseNo: 2 })] }));
+    const ext = editorOptions.current!.extensions.find((e) => e?.name === 'emptyCaseEnter') as unknown as { options: { isAttached: (no: number) => boolean } };
+    expect(ext.options.isAttached(2)).toBe(true);
+    expect(ext.options.isAttached(3)).toBe(false);
   });
 
   it('CS-15: shows "modifié" + the current text only when the anchored text differs from the quote', async () => {
@@ -1192,6 +1214,30 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  // Task 28 — with the chapter rail beside the Cases editor, a chapter picked later is the user's choice
+  // (StudioProject turns it into a planche switch): the editor syncs the Studio chapter once per planche (a
+  // deep link may omit ?ch=), never snaps it back afterwards, or the buffered planche ping-pongs.
+  it('syncs the Studio chapter to the planche once, never snaps a later pick back', async () => {
+    const setChapterId = vi.fn();
+    const studio = (chapterId: string) => ({
+      workspace: { pages: [], members: [], viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true } },
+      chapter: { id: chapterId, number: 9 },
+      setChapterId,
+      reload: vi.fn(),
+    });
+    studioHolder.current = studio('c9'); // a deep link: the Studio opened on another chapter
+    const initial = makeDoc();
+    const account = { id: 'me', displayName: 'Moi', role: 'utilisateur' };
+    const el = () => <EditorLoaded slug="lames" target={{ kind: 'page', pageId: 'pg1' }} initial={initial} account={account} />;
+    const { rerender } = render(el());
+    await waitFor(() => expect(setChapterId).toHaveBeenCalledWith('c2'));
+    setChapterId.mockClear();
+    studioHolder.current = studio('c3'); // the user picks chapter 3 in the rail
+    rerender(el());
+    await act(async () => {});
+    expect(setChapterId).not.toHaveBeenCalled();
+  });
+
   // ── Studio 2B « Scénario · chapitre N » — the same editor bound to the chapter's continuous scenario ──
   it('chapter mode: prose (no case button), chapter-keyed saves + comments, « Corriger » needs a planche', async () => {
     (api.autosaveChapterScenario as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
@@ -1209,6 +1255,8 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(within(doc).getByText('chapitre 2').closest('.ep-ed-switch-item')).toHaveAttribute('aria-current', 'page');
     expect(container.querySelector('.ep-ed--chapter')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '＋ Ajouter une case' })).not.toBeInTheDocument();
+    expect(editorOptions.current!.extensions.map((e) => e?.name)).not.toContain('addCaseShortcut'); // Shift+Enter keeps its line break
+    expect(editorOptions.current!.extensions.map((e) => e?.name)).not.toContain('emptyCaseEnter'); // one continuous text: Enter splits
     expect(screen.getByText('Le scénario complet du chapitre, 3 mots.')).toBeInTheDocument();
 
     // A comment goes to the chapter route; « Corriger » stays off (a correction is filed on a planche).
@@ -1320,5 +1368,54 @@ describe('EditorClient import (CS-19 Q3)', () => {
     fireEvent.change(input, { target: { files: [new File(['Rin'], 'brouillon.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(api.linkAssetToPage).toHaveBeenCalledWith('new', { pageId: 'pg1' }));
     expect(await screen.findByText('Fichier proposé pour la planche : en attente de validation')).toBeInTheDocument();
+  });
+});
+
+// Task 28 (owner, dark mode) — the case card is light in both themes (--thumb), so the greys written on it
+// come from its own ink, never the page's --muted2; an untouched case is no longer faded; « CASE N » is the
+// red state badge.
+describe('case editor stylesheet (task 28)', () => {
+  const css = readFileSync(join(__dirname, '../components/editeur/editeur.css'), 'utf8');
+  const globals = readFileSync(join(__dirname, '../app/globals.css'), 'utf8');
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lum = (c: number[]) => {
+    const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: number[], b: number[]) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  const ruleOf = (selectorStart: string) => {
+    const at = css.indexOf(selectorStart);
+    expect(at).toBeGreaterThanOrEqual(0);
+    return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at));
+  };
+
+  it('the empty-case placeholder reads at 4.5:1 or more on the card in both themes, muted and italic', () => {
+    // One on-card grey, used by the case cards and (task 28 addition) the « Scénario du chapitre » card. The
+    // novel manuscript sits on --surface, so it must never get it.
+    const pct = Number(css.match(/--ed-card-muted: color-mix\(in srgb, var\(--on-thumb\) (\d+)%, var\(--thumb\)\);/)![1]);
+    expect(ruleOf('.ep-ed--cases .ep-planche-canvas .ep-case-block,')).toMatch(/--muted2: var\(--ed-card-muted\);/);
+    expect(ruleOf('.ep-ed--chapter:not(.ep-ed--novel) .ep-planche-canvas .ep-case-block,')).toMatch(/--muted2: var\(--ed-card-muted\);/);
+    expect(css.match(/[^{}]*\{[^}]*--muted2: var\(--ed-card-muted\)/g)!.every((r) => !/ep-ed--novel(?!\))/.test(r))).toBe(true);
+    const thumbs = [...globals.matchAll(/--thumb: (#[0-9a-f]{6});/g)].map((m) => rgb(m[1]!)); // light, dark
+    const inks = [...globals.matchAll(/--on-thumb: (#[0-9a-f]{6});/g)].map((m) => rgb(m[1]!));
+    expect(thumbs).toHaveLength(2);
+    thumbs.forEach((thumb, t) => {
+      const ink = inks[t]!;
+      const muted = ink.map((c, i) => (c * pct + thumb[i]! * (100 - pct)) / 100); // color-mix in srgb
+      expect(contrast(muted, thumb)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, thumb)).toBeGreaterThan(contrast(muted, thumb)); // still lighter than real text
+    });
+    expect(css).toMatch(/\.ProseMirror \.is-empty::before \{[^}]*color: var\(--muted2\);[^}]*font-style: italic;/);
+    // No fade on an untouched case: an opacity would blend the placeholder into the dark canvas.
+    expect(css).not.toMatch(/\.ep-case-block:not\(:focus-within\)[^{]*\{[^}]*opacity/);
+  });
+
+  it('the « CASE N » tab is a red badge with white text', () => {
+    const label = ruleOf('.ep-ed--cases .ep-planche-canvas .ep-case-content::before,');
+    expect(label).toMatch(/background: var\(--red\);/);
+    expect(label).toMatch(/color: #fff;/);
   });
 });
