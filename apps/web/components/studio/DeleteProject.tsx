@@ -6,7 +6,8 @@
 // No restore (owner decision 2026-12-15, « No restore for now »): nothing here promises one.
 // Owner 2026-12-17: deleting takes the published and scheduled chapters offline (no more « Dépubliez d'abord »).
 // The dialog states what goes with the server's counts and, while anything is online, asks the readers
-// acknowledgement; the server re-checks the title and the acknowledgement.
+// acknowledgement; the server re-checks the title and the acknowledgement. The work's live supports stop with it
+// (owner 2026-12-17, « Cancel and notify »): the dialog says how many.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
@@ -138,6 +139,13 @@ function DeleteDialog({ title, slug, onClose, onDone }: { title: string; slug: s
               {preview.openCalls > 0 && (
                 <li>
                   {count(preview.openCalls, 'appel ouvert', 'appels ouverts')} {preview.openCalls > 1 ? 'seront fermés' : 'sera fermé'}.
+                </li>
+              )}
+              {preview.supports > 0 && (
+                <li>
+                  {preview.supports > 1
+                    ? `Les ${preview.supports} soutiens en cours seront arrêtés, sans nouveau prélèvement.`
+                    : 'Le soutien en cours sera arrêté, sans nouveau prélèvement.'}
                 </li>
               )}
               <li>{membersLine(preview.members)}</li>

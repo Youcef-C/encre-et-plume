@@ -28,6 +28,7 @@ const project = (o: Record<string, unknown> = {}) => ({
   archivedPublishedAt: null,
   work: {
     id: 'work-1',
+    title: 'Lames de brume',
     publishedAt: null,
     creators: [creator('acc-lead', 'leader'), creator('acc-co', 'coleader'), creator('acc-yuki', 'member')],
     chapters: [],
@@ -40,6 +41,8 @@ describe('ProjectDeletionService (CS-16)', () => {
   let prisma: any;
   let notifications: { create: jest.Mock };
   let redis: { del: jest.Mock; delByPattern: jest.Mock };
+  let queue: { enqueueBulk: jest.Mock; enqueue: jest.Mock };
+  let email: { send: jest.Mock };
 
   const load = (p: unknown) => prisma.project.findUnique.mockResolvedValue(p);
 
@@ -60,6 +63,8 @@ describe('ProjectDeletionService (CS-16)', () => {
       planche: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       work: { update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ slug: 'lames-de-brume' }) },
       projectCall: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(0) },
+      // the work's live supports (none by default)
+      subscription: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(0) },
       groupEvent: { create: jest.fn().mockResolvedValue({}) },
       account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya Tanaka' }) },
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -67,7 +72,9 @@ describe('ProjectDeletionService (CS-16)', () => {
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
     redis = { del: jest.fn().mockResolvedValue(1), delByPattern: jest.fn().mockResolvedValue(undefined) };
-    service = new ProjectDeletionService(prisma, notifications as never, redis as never);
+    queue = { enqueueBulk: jest.fn().mockResolvedValue(undefined), enqueue: jest.fn().mockResolvedValue(undefined) };
+    email = { send: jest.fn().mockResolvedValue(undefined) };
+    service = new ProjectDeletionService(prisma, notifications as never, redis as never, queue as never, email as never);
   });
 
   describe('remove', () => {
@@ -235,13 +242,75 @@ describe('ProjectDeletionService (CS-16)', () => {
     });
   });
 
+  // Owner, 2026-12-17 (« Cancel and notify »): the supports stop like a removed collection's (collections.service).
+  describe('supports', () => {
+    const LEA = { id: 'sub-1', providerRef: 'sub_stripe_1', supporterId: 'fan-1', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } };
+    const GONE = { id: 'sub-2', providerRef: null, supporterId: 'fan-2', tier: { priceCents: 300 }, supporter: { email: 'x@deleted', displayName: 'Utilisateur supprimé', deletedAt: new Date() } };
+
+    it('queues every provider cancel in one bulk call INSIDE the transaction (all or none), keyed per subscription, and cancels the rows there', async () => {
+      prisma.subscription.findMany.mockResolvedValue([LEA, GONE]);
+      const order: string[] = [];
+      prisma.groupEvent.create.mockImplementation(async (a: { data: { kind: string } }) => (order.push(a.data.kind), {}));
+      queue.enqueueBulk.mockImplementation(async () => (order.push('enqueue'), undefined));
+      prisma.subscription.updateMany.mockImplementation(async () => (order.push('rows'), { count: 2 }));
+      await service.remove('acc-lead', 'lames-de-brume', OK);
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { scope: 'project', scopeId: 'work-1', status: { in: ['active', 'past_due'] } } }));
+      expect(queue.enqueueBulk).toHaveBeenCalledTimes(1);
+      expect(queue.enqueueBulk).toHaveBeenCalledWith('account-erasure', [
+        { name: 'subscription-cancel', data: { providerRef: 'sub_stripe_1' }, opts: { idempotencyKey: 'project-deleted-cancel-sub-1', attempts: 10, backoffMs: 30_000 } },
+      ]);
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['sub-1', 'sub-2'] }, status: { in: ['active', 'past_due'] } },
+        data: { status: 'cancelled', cancelledAt: expect.any(Date) },
+      });
+      // decided first (lock, acknowledgement, chapters offline), then queued, then the rows, all before the commit
+      expect(order).toEqual(['project_deleted', 'enqueue', 'rows']);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('tells each live supporter once, in-app and by mail, with the collection path copy; an erased one is told nothing', async () => {
+      prisma.subscription.findMany.mockResolvedValue([LEA, GONE]);
+      await service.remove('acc-lead', 'lames-de-brume', OK);
+      const notice = 'La page de soutien de « Lames de brume » a fermé : votre abonnement de 4,50 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', { recipientId: 'fan-1', type: 'support', refId: 'sub-1', message: notice }, { idempotencyKey: 'project-deleted-notice-sub-1' });
+      expect(email.send).toHaveBeenCalledWith('support_page_closed', 'lea@example.test', { displayName: 'Léa', notice }, { idempotencyKey: 'project-deleted-notice-mail-sub-1' });
+      expect(queue.enqueue).toHaveBeenCalledTimes(1);
+      expect(email.send).toHaveBeenCalledTimes(1);
+      expect(notice).not.toMatch(/—|·/);
+    });
+
+    it('a provider cancel that cannot be queued fails the delete: nothing commits, nobody is told', async () => {
+      prisma.subscription.findMany.mockResolvedValue([LEA]);
+      queue.enqueueBulk.mockRejectedValue(new Error('redis down'));
+      await expect(service.remove('acc-lead', 'lames-de-brume', OK)).rejects.toThrow('redis down');
+      expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
+      expect(queue.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('a refused delete (readers not acknowledged) queues no cancel', async () => {
+      prisma.chapter.findMany.mockResolvedValue(ONLINE);
+      prisma.subscription.findMany.mockResolvedValue([LEA]);
+      await expect(service.remove('acc-lead', 'lames-de-brume', OK)).rejects.toThrow(BadRequestException);
+      expect(queue.enqueueBulk).not.toHaveBeenCalled();
+    });
+
+    it('the group history counts the supports stopped', async () => {
+      prisma.subscription.findMany.mockResolvedValue([LEA, GONE]);
+      await service.remove('acc-lead', 'lames-de-brume', OK);
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'project_deleted', after: expect.objectContaining({ supportsStopped: 2 }) }) });
+    });
+  });
+
   describe('preview (what the confirm dialog states)', () => {
     it('gives the leader the real counts: chapters published and scheduled, open calls, the others notified, the purge date', async () => {
       prisma.chapter.count.mockImplementation(async ({ where }: { where: { status: string } }) => (where.status === 'published' ? 3 : 1));
       prisma.projectCall.count.mockResolvedValue(2);
+      prisma.subscription.count.mockResolvedValue(4);
       const before = Date.now();
       const res = await service.preview('acc-lead', 'lames-de-brume');
-      expect(res).toMatchObject({ published: 3, scheduled: 1, openCalls: 2, members: 2 });
+      expect(res).toMatchObject({ published: 3, scheduled: 1, openCalls: 2, members: 2, supports: 4 });
+      expect(prisma.subscription.count).toHaveBeenCalledWith({ where: { scope: 'project', scopeId: 'work-1', status: { in: ['active', 'past_due'] } } });
       expect(prisma.chapter.count).toHaveBeenCalledWith({ where: { workId: 'work-1', status: 'published' } });
       expect(prisma.chapter.count).toHaveBeenCalledWith({ where: { workId: 'work-1', status: 'scheduled' } });
       expect(prisma.projectCall.count).toHaveBeenCalledWith({ where: { projectId: 'proj-1', status: 'open' } });

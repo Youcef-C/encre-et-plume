@@ -100,7 +100,7 @@ describe('ProjectsController', () => {
 
   it('a stranger\'s bodiless DELETE is the 404 that hides the project, not a crash', async () => {
     const prisma = { project: { findUnique: jest.fn().mockResolvedValue({ id: 'p', slug: 'brume', title: 'Brume', ownerId: 'acc-owner', deletedAt: null, work: { creators: [{ accountId: 'acc-owner', groupRole: 'leader', permissions: [] }] } }) } };
-    const real = new ProjectDeletionService(prisma as never, {} as never, {} as never);
+    const real = new ProjectDeletionService(prisma as never, {} as never, {} as never, {} as never, {} as never);
     const c = new ProjectsController(service as never, pages as never, chat as never, real);
     await expect(c.remove({ accountId: 'acc-stranger' } as never, 'brume', undefined as never)).rejects.toBeInstanceOf(NotFoundException);
     await expect(c.remove({ accountId: 'acc-owner' } as never, 'brume', undefined as never)).rejects.toBeInstanceOf(BadRequestException);

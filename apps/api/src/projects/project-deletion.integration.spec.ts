@@ -14,6 +14,8 @@ process.env['DATABASE_URL'] = (
 ).replace('localhost:5433', 'localhost:5436');
 
 import { ProjectDeletionService } from './project-deletion.service';
+import { AccountErasureProcessor } from '../queue/processors/account-erasure.processor';
+import { stripeProvider } from '../payments/payment-provider';
 import { dbUnreachable } from '../prisma/db-gate';
 
 const prisma = new PrismaClient();
@@ -24,7 +26,9 @@ const accounts: string[] = [];
 const works: string[] = [];
 const notifications = { create: jest.fn().mockResolvedValue(null) };
 const redis = { del: jest.fn().mockResolvedValue(1), delByPattern: jest.fn().mockResolvedValue(undefined) };
-const service = new ProjectDeletionService(prisma as never, notifications as never, redis as never);
+const queue = { enqueueBulk: jest.fn().mockResolvedValue(undefined), enqueue: jest.fn().mockResolvedValue(undefined) };
+const email = { send: jest.fn().mockResolvedValue(undefined) };
+const service = new ProjectDeletionService(prisma as never, notifications as never, redis as never, queue as never, email as never);
 
 async function account(name: string): Promise<string> {
   const id = (await prisma.account.create({ data: { displayName: name, email: `cs16-${name}-${tag}@example.test`, passwordHash: 'x', profileSlug: `cs16-${name}-${tag}` } })).id;
@@ -57,6 +61,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (dbAvailable && works.length) {
+    await prisma.payment.deleteMany({ where: { scopeId: { in: works } } });
     await prisma.earning.deleteMany({ where: { scopeId: { in: works } } });
     await prisma.subscription.deleteMany({ where: { scopeId: { in: works } } });
     await prisma.supportTier.deleteMany({ where: { scopeId: { in: works } } });
@@ -118,8 +123,8 @@ it('takes published and scheduled chapters offline in the deletion, keeps the re
   expect(after!.creators).toEqual(before!.creators); // credits untouched (retired, never deleted, and not even retired here)
   expect(await prisma.earning.findUnique({ where: { id: earning.id } })).toEqual(earning);
   expect(await prisma.revenueSplit.count({ where: { scope: 'project', scopeId: work.id } })).toBe(1);
-  // Paid readers: what PUB-1's unpublish does, nothing more: the subscription is neither cancelled nor refunded.
-  expect((await prisma.subscription.findUnique({ where: { id: sub.id } }))!.status).toBe('active');
+  // Paid readers (owner, « Cancel and notify »): the support stops renewing, its paid period runs on, nothing is refunded.
+  expect((await prisma.subscription.findUnique({ where: { id: sub.id } }))!).toMatchObject({ status: 'cancelled', currentPeriodEnd: sub.currentPeriodEnd });
   expect((await prisma.projectCall.findUnique({ where: { id: call.id } }))!).toMatchObject({ status: 'closed', closedReason: 'manual' });
   const history = await prisma.groupEvent.findMany({ where: { workId: work.id }, orderBy: { createdAt: 'asc' } });
   expect(history.map((e) => e.kind).sort()).toEqual(['chapter_unpublished', 'chapter_unpublished', 'project_deleted']);
@@ -150,4 +155,74 @@ it('a never published project deletes with the title alone (no acknowledgement t
   expect(await service.preview(lead, project.slug!)).toMatchObject({ published: 0, scheduled: 0, openCalls: 0, members: 1 });
   await expect(service.remove(lead, project.slug!, { title: project.title })).resolves.toMatchObject({ deletedAt: expect.any(String) });
   expect((await prisma.project.findUnique({ where: { id: project.id } }))!.deletedAt).not.toBeNull();
+});
+
+// Owner, 2026-12-17 (« Cancel and notify »): the live supports stop through the removed-collection path (collections.service).
+it('stops the live supports: one provider cancel queued per live one, run twice it cancels once, the money record unchanged', async () => {
+  if (!dbAvailable) return;
+  queue.enqueueBulk.mockClear();
+  queue.enqueue.mockClear();
+  email.send.mockClear();
+  const lead = await account('lead4');
+  const member = await account('member4');
+  const fans = [await account('fan1'), await account('fan2'), await account('fan3')];
+  const { work, project } = await group('support', lead, member, new Date(Date.now() - 48 * HOUR));
+  const split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: work.id, version: 1, shares: [{ accountId: lead, pct: 60 }, { accountId: member, pct: 40 }] } });
+  const tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: work.id, name: 'Lecture', priceCents: 450 } });
+  const periodEnd = new Date(Date.now() + 20 * 24 * HOUR);
+  const subs = [];
+  for (const [i, fan] of fans.entries()) {
+    subs.push(
+      await prisma.subscription.create({
+        data: {
+          supporterId: fan, scope: 'project', scopeId: work.id, tierId: tier.id, providerRef: `sub_cs16_${tag}_${i}`, startedAt: new Date(), currentPeriodEnd: periodEnd,
+          ...(i < 2 ? { status: 'active' } : { status: 'cancelled', cancelledAt: new Date(Date.now() - HOUR) }),
+        },
+      }),
+    );
+  }
+  const earnings = [];
+  const payments = [];
+  for (const [i, sub] of subs.entries()) {
+    const earning = await prisma.earning.create({ data: { kind: 'subscription', scope: 'project', scopeId: work.id, amountCents: 450, earnedAt: new Date(), providerRef: `in_cs16_${tag}_${i}`, subscriptionId: sub.id, tierId: tier.id, reason: 'first', splitId: split.id } });
+    earnings.push(earning);
+    payments.push(
+      await prisma.payment.create({
+        data: { payerId: sub.supporterId, kind: 'subscription', refId: sub.id, scope: 'project', scopeId: work.id, tierId: tier.id, amountCents: 450, status: 'paid', receiptNumber: 2_000_000_000 + Math.floor(Math.random() * 100_000_000) + i, providerRef: `in_cs16_${tag}_${i}`, earningId: earning.id, description: 'Soutien', issuer: 'Encre & Plume', paidAt: new Date() },
+      }),
+    );
+  }
+  const live = subs.slice(0, 2);
+
+  await service.remove(lead, project.slug!, { title: project.title });
+
+  // Exactly the two live ones, in ONE bulk call, through the collections path's job and keys.
+  expect(queue.enqueueBulk).toHaveBeenCalledTimes(1);
+  const [queueName, jobs] = queue.enqueueBulk.mock.calls[0] as [string, { name: string; data: { providerRef: string }; opts: { idempotencyKey: string } }[]];
+  expect(queueName).toBe('account-erasure');
+  expect(jobs.map((j) => j.name)).toEqual(['subscription-cancel', 'subscription-cancel']);
+  expect(jobs.map((j) => j.data.providerRef).sort()).toEqual(live.map((s) => s.providerRef).sort());
+  expect(jobs.map((j) => j.opts.idempotencyKey).sort()).toEqual(live.map((s) => `project-deleted-cancel-${s.id}`).sort());
+  const rows = await prisma.subscription.findMany({ where: { scopeId: work.id }, orderBy: { providerRef: 'asc' } });
+  expect(rows.slice(0, 2).map((r) => r.status)).toEqual(['cancelled', 'cancelled']);
+  expect(rows.slice(0, 2).every((r) => r.cancelledAt && r.currentPeriodEnd?.getTime() === periodEnd.getTime())).toBe(true);
+  expect(rows[2]).toEqual(subs[2]); // the one already cancelled is left alone
+
+  // The worker runs each job twice (a retry): the provider cancels each subscription once (idempotent cancel).
+  const state = new Map(subs.map((s, i) => [s.providerRef!, i < 2 ? 'active' : 'canceled']));
+  const cancel = jest.fn(async (ref: string) => void state.set(ref, 'canceled'));
+  const retrieve = jest.fn(async (ref: string) => ({ status: state.get(ref) }));
+  const worker = new AccountErasureProcessor(prisma as never, {} as never, {} as never, {} as never, stripeProvider({ subscriptions: { cancel, retrieve } } as never, 'whsec_test'), {} as never);
+  for (let run = 0; run < 2; run++) for (const j of jobs) await worker.process(j.data, { name: j.name } as never);
+  expect(cancel.mock.calls.map(([ref]) => ref).sort()).toEqual(live.map((s) => s.providerRef).sort());
+
+  // Past payments, earnings, receipts and the split history: untouched.
+  expect(await prisma.earning.findMany({ where: { scopeId: work.id }, orderBy: { providerRef: 'asc' } })).toEqual(earnings);
+  expect(await prisma.payment.findMany({ where: { scopeId: work.id }, orderBy: { providerRef: 'asc' } })).toEqual(payments);
+  expect(await prisma.revenueSplit.findMany({ where: { scope: 'project', scopeId: work.id } })).toEqual([split]);
+
+  // Each live supporter told once (in-app + mail), keyed by the subscription; the already cancelled one is not.
+  const told = queue.enqueue.mock.calls.filter(([q]) => q === 'notifications-fanout').map(([, , d]) => (d as { recipientId: string }).recipientId);
+  expect(told.sort()).toEqual(live.map((s) => s.supporterId).sort());
+  expect(email.send).toHaveBeenCalledTimes(2);
 });

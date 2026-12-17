@@ -9,6 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
 import { QueueService } from '../queue.service';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../../payments/payment-provider';
+import { SUBSCRIPTION_CANCEL_JOB } from '../../payments/stop-supports';
 import { ProjectDeletionService } from '../../projects/project-deletion.service';
 import { deleteSoleProjects } from '../../projects/project-purge';
 import { redistributeShare, snapshotSplit } from '../../payments/ledger';
@@ -22,7 +23,6 @@ import { joinOutcomeMessage, lockGroup, rightsConsentNotice, settleJoinRequests 
 const BCRYPT_ROUNDS = 10;
 
 /** MR-4 seam: a live subscription the erasure stops, cancelled at the provider (same queue, by job name). */
-export const SUBSCRIPTION_CANCEL_JOB = 'subscription-cancel';
 interface SubscriptionCancelJob {
   providerRef: string;
 }

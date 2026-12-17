@@ -104,6 +104,8 @@ export interface ProjectDeletionPreview {
   openCalls: number;
   /** The other people of the group: notified, they lose access. */
   members: number;
+  /** Live supports to the work: they stop renewing (cancelled at the provider), the supporters are told. */
+  supports: number;
   /** ISO: the purge date if deleted now. */
   purgeAt: string;
 }

@@ -8,6 +8,9 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RedisService } from '../redis/redis.service';
+import { QueueService } from '../queue/queue.service';
+import { EmailService } from '../email/email.service';
+import { LIVE_SUBSCRIPTION, cancelSupportRows, liveSupports, queueSupportCancels, tellSupporters } from '../payments/stop-supports';
 import { GROUP_GATE_CREATORS, isGroupLeader } from './members.service';
 import { afterChaptersOffline, takeChaptersOffline } from './chapter-unpublish';
 
@@ -28,7 +31,8 @@ const NOT_ACKNOWLEDGED = 'Confirmez que le lectorat n’aura plus accès aux cha
  * sweep (project-purge.ts). No restore (owner decision 2026-12-15, « No restore for now »). Deleting takes the
  * published and scheduled chapters offline in the same transaction, with PUB-1's own state change (owner,
  * 2026-12-17: « just remove them when deleting the project », replacing « Dépubliez d'abord »). The Work row,
- * its credits (`WorkCreator`), earnings, split history, payouts and receipts are never touched.
+ * its credits (`WorkCreator`), earnings, split history, payouts and receipts are never touched. The work's live
+ * supports stop like a removed collection's (owner, 2026-12-17: « Cancel and notify »; payments/stop-supports.ts).
  * Safeguards, re-checked here whatever the client did: leader-only, the exact title typed, and the readers
  * acknowledgement while a chapter is online. Every step is written to the group history (`GroupEvent`) and
  * notified: nothing silent.
@@ -42,18 +46,22 @@ export class ProjectDeletionService {
     private readonly notifications: NotificationsService,
     // PUB-1's after-commit step: the cached work page and public lists stop serving the deleted work at once.
     private readonly redis: RedisService,
+    // MR-7 carry: the supports' provider cancels (account-erasure queue) and the supporters' « page closed » notice.
+    private readonly queue: QueueService,
+    private readonly email: EmailService,
   ) {}
 
   /** GET /projects/:slug/deletion: what deleting now does, for the leader's confirm dialog. */
   async preview(accountId: string, slug: string): Promise<ProjectDeletionPreview> {
     const project = await this.load(accountId, slug);
     if (!isGroupLeader(project as never, accountId)) throw new ForbiddenException(LEADER_ONLY);
-    const [published, scheduled, openCalls] = await Promise.all([
+    const [published, scheduled, openCalls, supports] = await Promise.all([
       this.prisma.chapter.count({ where: { workId: project.workId, status: 'published' } }),
       this.prisma.chapter.count({ where: { workId: project.workId, status: 'scheduled' } }),
       this.prisma.projectCall.count({ where: { projectId: project.id, status: 'open' } }),
+      this.prisma.subscription.count({ where: { scope: 'project', scopeId: project.workId, status: { in: LIVE_SUBSCRIPTION } } }),
     ]);
-    return { published, scheduled, openCalls, members: others(project, accountId).size, purgeAt: new Date(Date.now() + graceMs).toISOString() };
+    return { published, scheduled, openCalls, supports, members: others(project, accountId).size, purgeAt: new Date(Date.now() + graceMs).toISOString() };
   }
 
   async remove(accountId: string, slug: string, confirm: DeleteProjectRequest): Promise<DeleteProjectResponse> {
@@ -79,17 +87,25 @@ export class ProjectDeletionService {
       await takeChaptersOffline(tx, { projectId: project.id, workId: project.workId, actorId: accountId }, live);
       // The board lists calls without joining the project: close them so a deleted project recruits no one.
       await tx.projectCall.updateMany({ where: { projectId: project.id, status: 'open' }, data: { status: 'closed', closedReason: 'manual' } });
+      const supports = await liveSupports(tx, project.workId);
       await tx.groupEvent.create({
-        data: { projectId: project.id, workId: project.workId, actorId: accountId, kind: 'project_deleted', after: dates(now) as never },
+        data: { projectId: project.id, workId: project.workId, actorId: accountId, kind: 'project_deleted', after: { ...dates(now), supportsStopped: supports.length } as never },
       });
-      return live.map((c) => c.id);
+      // The supports stop the way a removed collection's do, decided last so nothing above can still refuse: every
+      // provider cancel queued in one bulk call (a queue outage rolls the whole delete back, nothing kept), then the
+      // rows, both before the commit. Queued AFTER it instead, an outage would leave the supporters charged with no
+      // safety net: the ledger refunds charges only for a work with no live credit, and a deleted project keeps its own.
+      await queueSupportCancels(this.queue, supports, 'project-deleted');
+      await cancelSupportRows(tx, supports);
+      return { chapters: live.map((c) => c.id), supports };
     });
     if (!offline) return this.remove(accountId, slug, confirm); // re-read: the other delete's dates, idempotently
     const purge = new Date(now.getTime() + graceMs).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-    const gone = offline.length ? ' Ses chapitres en ligne et programmés sont retirés de la lecture.' : '';
+    const gone = offline.chapters.length ? ' Ses chapitres en ligne et programmés sont retirés de la lecture.' : '';
     await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ».${gone} Il sera supprimé définitivement le ${purge}.`);
+    await tellSupporters({ queue: this.queue, email: this.email, logger: this.logger }, project.work.title, offline.supports, 'project-deleted');
     // The deletion is committed: a counter or cache failure must not answer an error for it.
-    await afterChaptersOffline(this.prisma, this.redis, this.logger, project.workId, offline).catch((e: Error) =>
+    await afterChaptersOffline(this.prisma, this.redis, this.logger, project.workId, offline.chapters).catch((e: Error) =>
       this.logger.error(`CS-16 post-delete sync failed for ${project.id}: ${e.message}`),
     );
     return dates(now);

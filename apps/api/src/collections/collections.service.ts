@@ -30,11 +30,9 @@ import { MediaService } from '../media/media.service';
 import { PUBLIC_CONTENT, contentOwnerIds, isPublicContent } from '../moderation/visibility';
 import { QueueService } from '../queue/queue.service';
 import { EmailService } from '../email/email.service';
-import { SUBSCRIPTION_CANCEL_JOB } from '../queue/processors/account-erasure.processor';
+import { cancelSupportRows, liveSupports, queueSupportCancels, tellSupporters } from '../payments/stop-supports';
 
 const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genres
-/** MR-4: a subscription still charging (the same set the erasure stops). */
-const LIVE_SUBSCRIPTION = ['active', 'past_due'];
 
 /**
  * DR-12 illustration collections "Collection". A collection is a `Work` with format
@@ -251,23 +249,16 @@ export class CollectionsService {
       // idempotent, retried, now rather than at the period end). If the transaction then fails, the provider's end
       // events cancel the rows anyway. Any charge that still comes (a checkout paid later, one activating in between, a
       // lost cancel) is refunded by the ledger and its subscription stopped there: the work has no live member.
-      const live = await this.prisma.subscription.findMany({
-        where: { scope: 'project', scopeId: work.id, status: { in: LIVE_SUBSCRIPTION } },
-        select: { id: true, providerRef: true, supporterId: true, tier: { select: { priceCents: true } }, supporter: { select: { email: true, displayName: true, deletedAt: true } } },
-      });
-      await this.queue.enqueueBulk(
-        'account-erasure',
-        live
-          .filter((sub) => sub.providerRef)
-          .map((sub) => ({ name: SUBSCRIPTION_CANCEL_JOB, data: { providerRef: sub.providerRef }, opts: { idempotencyKey: `collection-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 } })),
-      );
+      // The shared « stop the supports » path (payments/stop-supports.ts), the one CS-16's project delete uses too.
+      const live = await liveSupports(this.prisma, work.id);
+      await queueSupportCancels(this.queue, live, 'collection');
       await this.prisma.$transaction([
         this.prisma.workCreator.updateMany({ where: { workId: work.id, retiredAt: null }, data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 } }),
         this.prisma.work.update({ where: { id: work.id }, data: { publishedAt: null } }),
-        this.prisma.subscription.updateMany({ where: { id: { in: live.map((s) => s.id) }, status: { in: LIVE_SUBSCRIPTION } }, data: { status: 'cancelled', cancelledAt: new Date() } }),
+        cancelSupportRows(this.prisma, live),
       ]);
       await this.invalidate(work.slug);
-      await this.tellSupporters(work.title, live);
+      await tellSupporters({ queue: this.queue, email: this.email, logger: this.logger }, work.title, live, 'collection');
       return;
     }
     await this.prisma.$transaction(async (tx) => {
@@ -282,26 +273,6 @@ export class CollectionsService {
       await tx.work.delete({ where: { id: work.id } });
     });
     await this.invalidate(work.slug);
-  }
-
-  /**
-   * MR-7 carry: each supporter of a removed collection is told, in-app and by the mandatory e-mail (the erasure's
-   * « page closed » notice), once (keyed by the subscription), best-effort: the removal is done. An erased one is not.
-   */
-  private async tellSupporters(
-    title: string,
-    subs: { id: string; supporterId: string; tier: { priceCents: number }; supporter: { email: string; displayName: string; deletedAt: Date | null } }[],
-  ): Promise<void> {
-    for (const sub of subs.filter((s) => !s.supporter.deletedAt)) {
-      const euros = (sub.tier.priceCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: sub.tier.priceCents % 100 ? 2 : 0 });
-      const notice = `La page de soutien de « ${title} » a fermé : votre abonnement de ${euros} € par mois est arrêté, aucun autre prélèvement ne sera effectué.`;
-      try {
-        await this.queue.enqueue('notifications-fanout', 'support', { recipientId: sub.supporterId, type: 'support', refId: sub.id, message: notice }, { idempotencyKey: `collection-notice-${sub.id}` });
-        await this.email.send('support_page_closed', sub.supporter.email, { displayName: sub.supporter.displayName, notice }, { idempotencyKey: `collection-notice-mail-${sub.id}` });
-      } catch {
-        this.logger.warn(`subscription ${sub.id}: the « page closed » notice was not queued`);
-      }
-    }
   }
 
   // ── membership + reorder (BE-3) ───────────────────────────────────────────────

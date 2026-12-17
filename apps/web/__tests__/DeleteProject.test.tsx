@@ -16,7 +16,7 @@ import DeleteProject from '../components/studio/DeleteProject';
 const del = () => api.deleteProject as ReturnType<typeof vi.fn>;
 const preview = () => api.getProjectDeletionPreview as ReturnType<typeof vi.fn>;
 const PURGE = '2027-01-16T10:00:00.000Z';
-const counts = (o: Record<string, number> = {}) => ({ published: 0, scheduled: 0, openCalls: 0, members: 2, purgeAt: PURGE, ...o });
+const counts = (o: Record<string, number> = {}) => ({ published: 0, scheduled: 0, openCalls: 0, members: 2, supports: 0, purgeAt: PURGE, ...o });
 const ACK = /Je comprends que le lectorat n’aura plus accès à ces chapitres/;
 
 function mount(o: { isLeader?: boolean; chapters?: { status: string }[] } = {}) {
@@ -114,6 +114,24 @@ describe('CS-16 DeleteProject', () => {
     const user = mount();
     await user.click(screen.getByRole('button', { name: 'Supprimer le projet' }));
     expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
+  // Owner, 2026-12-17 (« Cancel and notify »): the supports stop with the project.
+  it.each([
+    [3, 'Les 3 soutiens en cours seront arrêtés, sans nouveau prélèvement.'],
+    [1, 'Le soutien en cours sera arrêté, sans nouveau prélèvement.'],
+  ])('says the live supports stop (%i)', async (supports, line) => {
+    preview().mockResolvedValue(counts({ supports }));
+    const user = mount();
+    await user.click(screen.getByRole('button', { name: 'Supprimer le projet' }));
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
+
+  it('says nothing about supports when there is none', async () => {
+    const user = mount();
+    await user.click(screen.getByRole('button', { name: 'Supprimer le projet' }));
+    await screen.findByText(/supprimé définitivement le/);
+    expect(screen.queryByText(/soutien/)).toBeNull();
   });
 
   it('with chapters online, the red button also waits for the readers acknowledgement, and the request carries it', async () => {
