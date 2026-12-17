@@ -359,7 +359,7 @@ test('F-2: an editor the admin has not verified yet sees the verification guard 
   await expect(page.getByRole('heading', { name: /repérer, suivre, contacter/i })).toHaveCount(0);
 });
 
-// P22 redesign: « Espace édition » eyebrow + « Repérer, suivre, contacter » title over live catalogue data.
+// P22 redesign: « Repérer, suivre, contacter » over live catalogue data; the side panel (Task 23) names the space.
 test('FE-AC2: a verified editor opens /espace-editeur', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Verified Editor', true, 'editor');
   await page.goto('/espace-editeur');
