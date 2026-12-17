@@ -49,9 +49,11 @@ describe('contest page spacing', () => {
   it('the list and the detail keep the public page padding, so the display title clears the header', async () => {
     vi.mocked(api.getContests).mockResolvedValue({ items: [] } as never);
     const list = render(<ContestsClient />);
+    expect(await screen.findAllByText('Aucun concours')).toHaveLength(2);
     expect((list.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
     list.unmount();
     const detail = render(<ContestClient id="c1" />);
+    await screen.findByRole('heading', { level: 1, name: 'Prix du jeune mangaka 2026' });
     expect((detail.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
   });
 });

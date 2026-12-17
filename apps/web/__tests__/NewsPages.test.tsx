@@ -53,9 +53,11 @@ describe('news page spacing', () => {
     vi.mocked(api.getNews).mockResolvedValue({ items: [], nextCursor: null });
     vi.mocked(api.getNewsArticle).mockResolvedValue(article());
     const feed = render(<NewsFeedClient />);
+    await screen.findByText('Aucune actualité');
     expect((feed.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
     feed.unmount();
     const page = render(<ArticleClient id="a1" />);
+    await screen.findByRole('heading', { level: 1, name: 'Live de sortie' });
     expect((page.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
   });
 });
