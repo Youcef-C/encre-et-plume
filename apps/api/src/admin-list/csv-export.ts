@@ -41,7 +41,8 @@ export async function runAdminExport(
     list: string;
     filename: string;
     filters: Record<string, unknown>;
-    total: number;
+    /** A row count, or (Task 36) the read that yields it, run only once the rate limit let the export through. */
+    total: number | (() => Promise<number>);
     header: string[];
     fetchChunk: (skip: number, take: number) => Promise<Cell[][]>;
     maxRows?: number;
@@ -61,7 +62,8 @@ export async function runAdminExport(
     if (count > EXPORT_LIMIT) throw new HttpException('Trop d’exports. Réessayez dans quelques minutes.', 429);
   }
 
-  const rows = Math.min(x.total, cap);
+  const total = typeof x.total === 'number' ? x.total : await x.total();
+  const rows = Math.min(total, cap);
   await deps.actionLog.recordOrFail({
     actorId: req.accountId,
     action: 'admin_export',
@@ -80,6 +82,6 @@ export async function runAdminExport(
     written += chunk.length;
     if (chunk.length < take) break;
   }
-  if (x.total > cap) res.write('Export limité à 100 000 lignes.\r\n');
+  if (total > cap) res.write('Export limité à 100 000 lignes.\r\n');
   res.end();
 }

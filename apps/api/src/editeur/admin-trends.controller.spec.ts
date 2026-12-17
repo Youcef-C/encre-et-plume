@@ -28,7 +28,7 @@ function setup() {
   const c = new AdminTrendsController(trends as never, redis as never, actionLog as never);
   const req = { accountId: 'admin-1', headers: {} } as never;
   const run = (q: Record<string, unknown>) => c.export(req, res as never, q);
-  return { trends, actionLog, out, res, run };
+  return { trends, actionLog, redis, out, res, run };
 }
 
 describe('AdminTrendsController (Task 36)', () => {
@@ -73,6 +73,14 @@ describe('AdminTrendsController (Task 36)', () => {
     await p.run({ list: 'regions' });
     expect(p.out).toEqual(['﻿Région;Artistes\r\n', 'Bretagne;12\r\n']);
     expect(p.actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ metadata: { list: 'trends_regions', filters: { from: expect.any(String), to: expect.any(String) }, rows: 1 } }));
+  });
+
+  it('a rate-limited export reads nothing (the limit is checked before the ranking query)', async () => {
+    const t = setup();
+    t.redis.incrOrThrow.mockResolvedValue(11);
+    await expect(t.run({ list: 'titles' })).rejects.toMatchObject({ status: 429 });
+    expect(t.trends.lists).not.toHaveBeenCalled();
+    expect(t.actionLog.recordOrFail).not.toHaveBeenCalled();
   });
 
   it('400 for a missing or unknown list and for a bad query, before anything is read or logged', async () => {

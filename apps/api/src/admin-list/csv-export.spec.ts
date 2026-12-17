@@ -79,6 +79,20 @@ describe('runAdminExport', () => {
     expect(f.redis.incrOrThrow).toHaveBeenCalledWith('rl:admin-export:acc');
     expect(f.redis.expire).toHaveBeenCalledWith('rl:admin-export:acc', 600);
   });
+  it('Task 36: a lazy total is read only after the rate limit and before the log (a refused export reads nothing)', async () => {
+    const t = setup(11);
+    const total = jest.fn().mockResolvedValue(2);
+    await expect(runAdminExport(t as never, t.req, t.res as never, { ...base, total, fetchChunk: jest.fn() })).rejects.toMatchObject({ status: 429 });
+    expect(total).not.toHaveBeenCalled();
+    const ok = setup(1);
+    const order: string[] = [];
+    const lazy = jest.fn(async () => { order.push('total'); return 2; });
+    ok.actionLog.recordOrFail.mockImplementation(async () => { order.push('log'); });
+    await runAdminExport(ok as never, ok.req, ok.res as never, { ...base, total: lazy, fetchChunk: jest.fn().mockResolvedValue([['a', 1], ['b', 2]]) });
+    expect(order).toEqual(['total', 'log']);
+    expect(ok.actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ rows: 2 }) }));
+    expect(ok.out).toHaveLength(3);
+  });
   describe('DISABLE_RATE_LIMIT', () => {
     const saved = { d: process.env['DISABLE_RATE_LIMIT'], n: process.env['NODE_ENV'] };
     afterEach(() => {

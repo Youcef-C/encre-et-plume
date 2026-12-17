@@ -31,7 +31,7 @@ export function parseTrendsQuery(raw: Record<string, unknown>, now = new Date(),
   }
   const period = trendPeriod({ window: q['window'], from: q['from'], to: q['to'] }, now);
   if (typeof period === 'string') throw new BadRequestException(period);
-  const genreIds = (q['genre'] ?? '').split(',').filter(Boolean);
+  const genreIds = [...new Set((q['genre'] ?? '').split(',').filter(Boolean))];
   const unknown = genreIds.find((id) => !GENRE_FR.has(id));
   if (unknown) throw new BadRequestException(`Genre inconnu : ${unknown}.`);
   const format = q['format'] || null;
@@ -40,3 +40,7 @@ export function parseTrendsQuery(raw: Record<string, unknown>, now = new Date(),
   if (limit < 1) throw new BadRequestException('Nombre de lignes invalide.');
   return { period, genreIds, genres: genreIds.map((id) => GENRE_FR.get(id)!), format: format as TrendFormat | null, limit: Math.min(limit, TRENDS_LIMIT_MAX) };
 }
+
+/** The cache key of a parsed query (period, filters, rows), the same for any genre order. */
+export const trendsKey = (q: TrendsQuery): string =>
+  `${q.period.from}:${q.period.to}:${[...q.genreIds].sort().join(',')}:${q.format ?? 'all'}:${q.limit}`;

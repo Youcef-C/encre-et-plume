@@ -22,10 +22,11 @@ import {
   type TrendsResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { publicContentSql } from '../moderation/visibility';
 import { rightsAllowSql } from '../projects/rights';
 import { CREATOR_ACCOUNT_GATE, hasCredit, talentGate } from './talents.service';
-import type { TrendsQuery } from './trends-query';
+import { trendsKey, type TrendsQuery } from './trends-query';
 
 /** A key figure's real change in %, or null when the previous window holds under TREND_MIN_READS: on a base that small a
  *  percentage misleads (4 then 0 is −100 %, 6 then 12 is +100 %), so the tile states the previous value instead. */
@@ -44,6 +45,7 @@ export function sharesOf(values: number[]): number[] {
   return out;
 }
 
+const CACHE_TTL_S = 60;
 /** A work the trends count (`k` = the Work alias): public, never 18+, not withdrawn from the editor space, with a live current creator. */
 const COUNTED_WORK = Prisma.sql`${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}
   AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Account" a ON a."id" = wc."accountId"
@@ -81,14 +83,17 @@ const counts = (col: Prisma.Sql, b: Bounds) =>
  * Task 36: any period of finished days (presets or from/to, `trendPeriod`), the « Genre » / « Format » filters on every
  * statement that has a work to filter, and the ranked lists' depth; the section methods are public for the admin exports.
  *
- * ponytail: seven statements per request, uncached (the editor space is low traffic); the full scans are the reviews by
- * date, the `first` CTE of `newTalents` over every credit and `regions` over every
- * creator. Ceiling: when the page shows in a slow-query log, cache everything but `newTalents` per query in Redis (that
- * list follows the viewer's blocks, so it is never shared), or index `Review.createdAt`.
+ * ponytail: seven statements per request behind a 60 s Redis cache per viewer and query (`newTalents` follows the viewer's
+ * blocks, so an entry is never shared between viewers); the full scans are the reviews by date, the `first` CTE of
+ * `newTalents` over every credit and `regions` over every creator. Ceiling: when a miss shows in a slow-query log, cache
+ * the viewer-free sections apart (shared between viewers) or index `Review.createdAt`.
  */
 @Injectable()
 export class TrendsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
 
   /** One row per eligible work (filters applied) with reads in either period. */
   private series(q: TrendsQuery): Prisma.Sql {
@@ -107,7 +112,37 @@ export class TrendsService {
       WHERE ${COUNTED_WORK}${workFilter(q)}`;
   }
 
+  /** 60 s, fail-open (RedisService treats an outage as a miss), keyed by the viewer and the normalised query. */
   async trends(q: TrendsQuery, viewerId: string): Promise<TrendsResponse> {
+    const key = `trends:${viewerId}:${trendsKey(q)}`;
+    const hit = await this.redis.get(key);
+    if (hit) return JSON.parse(hit) as TrendsResponse;
+    const value = await this.compute(q, viewerId);
+    await this.redis.set(key, JSON.stringify(value), 'EX', CACHE_TTL_S);
+    return value;
+  }
+
+  /**
+   * Task 36 fix: the admin « Genres les plus lus » and « Œuvres les plus lues » over the period, ranked on the same series
+   * and gates (filters included) as every other « lectures » figure, so the page has one source for reads.
+   */
+  async mostRead(q: TrendsQuery, genres: number, works: number): Promise<{ genres: { genre: string; works: number; reads: number }[]; works: { id: string; slug: string; title: string; reads: number }[] }> {
+    const rows = await this.prisma.$queryRaw<{ kind: 'genre' | 'work'; id: string | null; slug: string | null; label: string; works: number; reads: number }[]>(Prisma.sql`
+      WITH e AS (${this.series(q)})
+      (SELECT 'genre' AS kind, NULL::text AS id, NULL::text AS slug, genre AS label, (count(*) FILTER (WHERE recent > 0))::int AS works,
+              sum(recent)::int AS reads
+       FROM e GROUP BY genre HAVING sum(recent) > 0 ORDER BY 6 DESC, 4 LIMIT ${genres})
+      UNION ALL
+      (SELECT 'work', id::text, slug, title, 1, recent FROM e WHERE recent > 0 ORDER BY 6 DESC, 2 LIMIT ${works})`);
+    // The UNION ALL has no outer ORDER BY: each list is re-sorted here.
+    const of = (kind: 'genre' | 'work') => rows.filter((r) => r.kind === kind).sort((a, b) => b.reads - a.reads || a.label.localeCompare(b.label));
+    return {
+      genres: of('genre').map((r) => ({ genre: r.label, works: r.works, reads: r.reads })),
+      works: of('work').map((r) => ({ id: r.id!, slug: r.slug!, title: r.label, reads: r.reads })),
+    };
+  }
+
+  private async compute(q: TrendsQuery, viewerId: string): Promise<TrendsResponse> {
     const [lists, reads, figures, daily, newTalents, topRated, talentRegions] = await Promise.all([
       this.lists(q),
       this.readShares(q),

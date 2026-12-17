@@ -14,6 +14,8 @@ import { TrendsService, changeOf } from './trends.service';
 import { parseTrendsQuery, type TrendsQuery } from './trends-query';
 import { dbUnreachable } from '../prisma/db-gate';
 
+/** The 60 s Redis cache stays out of the way: every call reads the database. */
+const NO_CACHE = { get: async () => null, set: async () => undefined };
 /** A preset window, as GET /editeur/trends?window=… parses it. */
 const win = (w: number, over: Partial<TrendsQuery> = {}): TrendsQuery => ({ ...parseTrendsQuery({ window: String(w) }), ...over });
 
@@ -77,7 +79,7 @@ afterAll(async () => {
 
 it('ranks rising titles and genres by momentum over the window, and gates everything not public or withdrawn from the editor space', async () => {
   if (!dbAvailable) return;
-  const r = await new TrendsService(prisma as never).trends(win(7), randomUUID());
+  const r = await new TrendsService(prisma as never, NO_CACHE as never).trends(win(7), randomUUID());
   expect(r.period.days).toBe(7);
   const mine = r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`));
   // a work with no read before the window is « new » and ranks on the floored base; steady, falling, tiny and every gated work are out
@@ -92,7 +94,7 @@ it('ranks rising titles and genres by momentum over the window, and gates everyt
 
 it('a 30 day window sees the same reads in its current half', async () => {
   if (!dbAvailable) return;
-  const r = await new TrendsService(prisma as never).trends(win(30), randomUUID());
+  const r = await new TrendsService(prisma as never, NO_CACHE as never).trends(win(30), randomUUID());
   // every stat sits inside the last 30 days: no prior half, so everything is new
   const mine = r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`));
   expect(mine.length).toBeGreaterThan(0);
@@ -114,7 +116,7 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
   const iso = (n: number) => daysAgo(n).toISOString().slice(0, 10);
   const A: Record<string, string> = {};
   const W: Record<string, string> = {};
-  const svc = () => new TrendsService(prisma as never);
+  const svc = () => new TrendsService(prisma as never, NO_CACHE as never);
   let base7: TrendsResponse;
   let base30: TrendsResponse;
   let baseRoman: TrendsResponse;
@@ -347,5 +349,16 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     expect(fig(r, 'reads').value - fig(baseCustom, 'reads').value).toBe(50 * K + 100 * K + 20);
     expect(fig(r, 'reads').previous - fig(baseCustom, 'reads').previous).toBe(0);
     expect(fig(r, 'works').value - fig(baseCustom, 'works').value).toBe(7); // a, roman, illu, old2 (2 days ago); c, d, e (3 days ago)
+  });
+
+  it('Task 36 fix: mostRead (admin « Genres » and « Œuvres les plus lues ») ranks the period reads of the same gated, filtered series', async () => {
+    if (!dbAvailable) return;
+    const r = await svc().mostRead(win(7, { genres: [G1] }), 8, 5);
+    // G1 only: a 100 007 reads, the Roman 30 000; the gated works (18+, hidden, withdrawn, retired, deleted, draft) are out
+    expect(r.works.map((w) => [w.slug, w.reads])).toEqual([[s('a'), 100 * K + 7], [s('roman'), 30 * K]]);
+    expect(r.genres).toEqual([{ genre: G1, works: 2, reads: 130 * K + 7 }]);
+    // and it equals the Tendances reads for the same query (one source for « lectures »)
+    const t = await svc().trends(win(7, { genres: [G1] }), A['viewer']!);
+    expect(t.genreShares.find((g) => g.genre === G1)?.reads).toBe(130 * K + 7);
   });
 });

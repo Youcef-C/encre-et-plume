@@ -73,12 +73,13 @@ export class AdminTrendsController {
     if (typeof list !== 'string' || !(TREND_EXPORT_LISTS as readonly string[]).includes(list)) throw new BadRequestException('Liste inconnue.');
     const x = EXPORTS[list as TrendExportList];
     const q = { ...parseTrendsQuery(raw, new Date(), ['list']), limit: CSV_EXPORT_MAX_ROWS + 1 };
-    const rows = await x.rows(this.trends, q, req.accountId);
+    let rows: Cell[][] = [];
     await runAdminExport({ redis: this.redis, actionLog: this.actionLog }, req, res, {
       list: `trends_${list}`,
       filename: x.filename,
       filters: { from: q.period.from, to: q.period.to, ...(q.genreIds.length ? { genre: q.genreIds } : {}), ...(q.format ? { format: q.format } : {}) },
-      total: rows.length,
+      // Read only once the rate limit let the export through.
+      total: async () => (rows = await x.rows(this.trends, q, req.accountId)).length,
       header: x.header,
       fetchChunk: async (skip, take) => rows.slice(skip, skip + take),
     });

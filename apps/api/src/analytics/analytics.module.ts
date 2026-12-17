@@ -11,6 +11,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { AdminStatsController } from './admin-stats.controller';
 import { AdminStatsService } from './admin-stats.service';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
+import { TrendsService } from '../editeur/trends.service';
 
 /**
  * DR-13 owns the `analytics` queue's cron; F-23 hangs two more job names off it (`flush-events`
@@ -25,7 +26,8 @@ import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
     JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
   ],
   controllers: [AnalyticsController, AdminStatsController],
-  providers: [AnalyticsService, AdminStatsService, RedisService, OptionalSessionGuard, SessionGuard, RolesGuard, PrismaService],
+  // TrendsService (stateless, Prisma + Redis): the admin stats read « lectures » from the trends' own series (Task 36).
+  providers: [AnalyticsService, AdminStatsService, TrendsService, RedisService, OptionalSessionGuard, SessionGuard, RolesGuard, PrismaService],
   exports: [AnalyticsService], // ReaderModule + AuthModule emit `read` / `signup` through it
 })
 export class AnalyticsModule implements OnModuleInit {

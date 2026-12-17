@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { addDays } from '@encre-et-plume/shared';
 import { changeOf, sharesOf, TrendsService } from './trends.service';
 import { CREATOR_ACCOUNT_GATE, HAS_CREDIT, talentGate } from './talents.service';
-import { parseTrendsQuery, type TrendsQuery } from './trends-query';
+import { parseTrendsQuery, trendsKey, type TrendsQuery } from './trends-query';
 
 describe('Task 34 trends helpers', () => {
   it('changeOf: the real change, and none under TREND_MIN_READS before (the tile then says the previous value in words)', () => {
@@ -30,9 +30,10 @@ describe('Task 34 trends helpers', () => {
 
 describe('TrendsService statements (Task 34)', () => {
   const now = new Date('2026-12-17T10:00:00Z');
+  const noCache = () => ({ get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) });
   async function statements(q: TrendsQuery = parseTrendsQuery({ window: '7' }, now)) {
     const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
-    await new TrendsService(prisma as never).trends(q, 'ed1');
+    await new TrendsService(prisma as never, noCache() as never).trends(q, 'ed1');
     return prisma.$queryRaw.mock.calls.map(([q]) => q as Prisma.Sql);
   }
 
@@ -89,5 +90,43 @@ describe('TrendsService statements (Task 34)', () => {
     for (const key of ['WITH e AS', 'WITH first AS', 'HAVING count(*) >=', 'GROUP BY p."region"']) {
       expect(qs.find((s) => s.sql.includes(key) && s.sql.includes('LIMIT'))!.values).toContain(30);
     }
+  });
+
+  it('Task 36 fix: 60 s Redis cache per viewer and normalised query (« Nouveaux talents » follows the viewer), fail-open', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
+    const redis = noCache();
+    const svc = new TrendsService(prisma as never, redis as never);
+    const q = parseTrendsQuery({ window: '7', genre: 'seinen', limit: '20' }, now);
+    const value = await svc.trends(q, 'ed1');
+    expect(redis.get).toHaveBeenCalledWith(`trends:ed1:${trendsKey(q)}`);
+    expect(redis.set).toHaveBeenCalledWith(`trends:ed1:${trendsKey(q)}`, JSON.stringify(value), 'EX', 60);
+    prisma.$queryRaw.mockClear();
+    redis.get.mockResolvedValue(JSON.stringify({ cached: true }));
+    expect(await svc.trends(q, 'ed1')).toEqual({ cached: true });
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    redis.get.mockResolvedValue(null);
+    await svc.trends(q, 'ed2');
+    expect(redis.get).toHaveBeenLastCalledWith(`trends:ed2:${trendsKey(q)}`); // another viewer, another entry
+  });
+
+  it('Task 36 fix: mostRead ranks genres and works by the period reads of the same filtered series, bounded', async () => {
+    const prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([
+        { kind: 'work', id: 'w2', slug: 'b', label: 'B', works: 1, reads: 40 },
+        { kind: 'genre', id: null, slug: null, label: 'Josei', works: 1, reads: 40 },
+        { kind: 'work', id: 'w1', slug: 'a', label: 'A', works: 1, reads: 900 },
+        { kind: 'genre', id: null, slug: null, label: 'Seinen', works: 3, reads: 900 },
+      ]),
+    };
+    const q = parseTrendsQuery({ window: '30', genre: 'seinen', format: 'manga' }, now);
+    const r = await new TrendsService(prisma as never, noCache() as never).mostRead(q, 8, 5);
+    expect(r).toEqual({
+      genres: [{ genre: 'Seinen', works: 3, reads: 900 }, { genre: 'Josei', works: 1, reads: 40 }],
+      works: [{ id: 'w1', slug: 'a', title: 'A', reads: 900 }, { id: 'w2', slug: 'b', title: 'B', reads: 40 }],
+    });
+    const sql = prisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(sql.sql).toContain('"DailyStat"');
+    expect(sql.sql).toContain('k."genre" IN');
+    expect(sql.values).toEqual(expect.arrayContaining(['Seinen', q.period.from, addDays(q.period.to, 1), 8, 5]));
   });
 });

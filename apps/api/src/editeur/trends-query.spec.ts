@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { trendPeriod } from '@encre-et-plume/shared';
-import { parseTrendsQuery } from './trends-query';
+import { parseTrendsQuery, trendsKey } from './trends-query';
 
 const now = new Date('2026-12-17T10:00:00Z'); // yesterday = 2026-12-16
 
@@ -60,6 +60,14 @@ describe('Task 36 parseTrendsQuery', () => {
     const q = parseTrendsQuery({ genre: 'seinen,shonen', format: 'histoire', limit: '200' }, now);
     expect(q).toMatchObject({ genreIds: ['seinen', 'shonen'], genres: ['Seinen', 'Shōnen'], format: 'histoire', limit: 50 });
     expect(parseTrendsQuery({ limit: '20', format: '' }, now)).toMatchObject({ limit: 20, format: null });
+    expect(parseTrendsQuery({ genre: 'seinen,josei,seinen' }, now).genreIds).toEqual(['seinen', 'josei']); // no repeats in the IN list
+  });
+
+  it('trendsKey: one cache key per normalised query (genre order and repeats do not matter)', () => {
+    const k = (raw: Record<string, unknown>) => trendsKey(parseTrendsQuery(raw, now));
+    expect(k({ genre: 'seinen,josei' })).toBe(k({ genre: 'josei,seinen,josei', window: '30' }));
+    expect(k({})).toBe('2026-11-17:2026-12-16::all:10');
+    expect(new Set([k({}), k({ format: 'manga' }), k({ limit: '20' }), k({ window: '7' }), k({ genre: 'josei' })]).size).toBe(5);
   });
 
   it('400 in French for a bad period, an unknown genre, format, row count or parameter', () => {
