@@ -67,7 +67,7 @@ const contest: ActiveContest = {
   ctaLabel: 'Participer',
   href: '/concours',
 };
-const editorPicks: EditorPickItem[] = [{ id: 'p1', workSlug: 'encre-blanche', blurb: 'Repéré par une maison partenaire' }];
+const editorPicks: EditorPickItem[] = [{ id: 'p1', workId: 'w-eb', workSlug: 'encre-blanche', title: 'Encre Blanche', cover: null, genre: 'Josei', is18plus: false, pickedBy: 'Maison Tsubaki' }];
 
 function mockApi(catalog: CatalogResponse) {
   vi.mocked(api.getCatalog).mockResolvedValue(catalog);

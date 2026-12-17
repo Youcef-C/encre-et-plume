@@ -16,6 +16,7 @@ import { TalentsService } from './talents.service';
 import { ContractsService } from './contracts.service';
 import { ContestOrganizerService } from './contest-organizer.service';
 import { dbUnreachable } from '../prisma/db-gate';
+import { CatalogService } from '../catalog/catalog.service';
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -54,6 +55,11 @@ it('« Modifier la vitrine »: an admin reads an empty vitrine, saves a slot, an
   // The pick's blurb names the house: an admin without one is credited by display name.
   const rows = await prisma.editorPick.findMany({ where: { editorId: adminId }, select: { blurb: true } });
   expect(rows[0]?.blurb).toContain(`T23 admin ${tag}`);
+  // Task 31: the catalogue rail draws the work and who picked it (no house: the display name), from the real query.
+  const picks = await new CatalogService(prisma as never, {} as never).getEditorPicks();
+  expect(picks.find((p) => p.workId === workId)).toEqual({
+    id: expect.any(String), workId, workSlug: `t23-${tag}-w`, title: `T23 ${tag}`, cover: null, genre: 'Seinen', is18plus: false, pickedBy: `T23 admin ${tag}`,
+  });
 });
 
 it('an admin with no data of their own gets empty lists, not an error (Shortlist, Concours, Contrats)', async () => {

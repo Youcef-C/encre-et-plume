@@ -13,7 +13,8 @@ const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
 /** Task 24: what a publisher may scout. Public, and not withdrawn from the editor space by its group (CS-11). */
 export const SCOUTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('espace_editeurs') };
 
-const EDITOR_PICKS_RAIL = 12; // ponytail: the rail's cap; paginate if the vitrines ever outgrow one column
+const EDITOR_PICKS_RAIL = 12;
+const PLATFORM_PICKER = 'Encre & Plume'; // Task 31: a platform pick (`editorId: null`) in the rail's « Repéré par … » // ponytail: the rail's cap; paginate if the vitrines ever outgrow one column
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 like events will invalidate instead of waiting out the TTL.
 
 /**
@@ -105,13 +106,28 @@ export class CatalogService {
       where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine (Task 22: or an admin's)
       orderBy: [{ order: 'asc' }, { id: 'desc' }],
       take: EDITOR_PICKS_RAIL * 2, // slack for the duplicates dropped below
-      select: { id: true, blurb: true, work: { select: { slug: true } } },
+      // Task 31: the work as the rail draws it, and who picked it (houseNameOf's rule: the latest approved house, else the
+      // display name), in this one query.
+      select: {
+        id: true,
+        work: { select: { id: true, slug: true, title: true, coverImage: true, genre: true, audienceRating: true } },
+        editor: { select: { displayName: true, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
+      },
     });
     const seen = new Set<string>();
     return picks
       .filter((p) => !seen.has(p.work.slug) && !!seen.add(p.work.slug))
       .slice(0, EDITOR_PICKS_RAIL)
-      .map((p) => ({ id: p.id, workSlug: p.work.slug, blurb: p.blurb }));
+      .map(({ id, work: w, editor }) => ({
+        id,
+        workId: w.id,
+        workSlug: w.slug,
+        title: w.title,
+        cover: w.coverImage,
+        genre: w.genre,
+        is18plus: isWork18Plus(w.audienceRating),
+        pickedBy: editor ? (editor.editorVerificationRequests[0]?.houseName ?? editor.displayName) : PLATFORM_PICKER,
+      }));
   }
 
   /** Fail-open Redis cache: any read/write error falls through to `fn` — never errors the request. */

@@ -39,7 +39,7 @@ const contest = {
   ctaLabel: 'Participer',
   href: '/concours',
 };
-const editorPicks = [{ id: 'p1', workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire' }];
+const editorPicks = [{ id: 'p1', workId: 'w-eb', workSlug: 'encre-blanche', title: 'Encre Blanche', cover: null, genre: 'Josei', is18plus: false, pickedBy: 'Maison Tsubaki' }]; // Task 31 shape
 
 async function mockCatalogFeeds(page: Page) {
   await page.route(`${API}/catalog/trending`, (route) => route.fulfill({ json: trending }));
