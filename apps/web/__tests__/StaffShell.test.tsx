@@ -168,7 +168,7 @@ describe('the three staff layouts', () => {
     await within(nav).findByRole('link', { name: /Signalements 3/ });
   });
 
-  it('/espace-editeur: gated by EditorGate, « Édition » under « Espace édition » with its seven sections; an admin gets the way back', () => {
+  it('/espace-editeur: gated by EditorGate, « Édition » under « Espace édition » with its eight sections (Task 35: « Ma maison » after « Contrats »); an admin gets the way back', () => {
     role = 'editor';
     path = '/espace-editeur/contrats';
     const { unmount } = render(<EditorLayout>page</EditorLayout>);
@@ -183,6 +183,7 @@ describe('the three staff layouts', () => {
       ['Concours', '/espace-editeur/concours'],
       ['Actualités', '/espace-editeur/actualites'],
       ['Contrats', '/espace-editeur/contrats'],
+      ['Ma maison', '/espace-editeur/maison'],
     ]);
     expect(within(nav).getByRole('link', { name: 'Contrats' })).toHaveAttribute('aria-current', 'page');
     expect(api.getAdminReportCounts).not.toHaveBeenCalled();

@@ -24,13 +24,17 @@ import { RedisService } from '../redis/redis.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { MediaModule } from '../media/media.module';
+import { PublisherHouseService } from './publisher-house.service';
+import { PublisherHouseAdminController, PublisherHouseController } from './publisher-house.controller';
 
 /** PE-1 editor space access (verification request); AD-3 adds the admin queue that decides on them; PE-4 the
- *  contract proposals (MessagingModule: a proposal is also posted in the pair's MC-9 conversation). */
+ *  contract proposals (MessagingModule: a proposal is also posted in the pair's MC-9 conversation); Task 35 « Ma maison »
+ *  (MediaModule: the house logo is a `house_logo` upload). */
 @Module({
-  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule, BlocksModule],
-  controllers: [EditeurController, EditorAccountsAdminController, MyContractsController, ContestOrganizerController, ContestJudgingController, AdminContestsController],
-  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, ContestsService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, S3StorageService, SessionGuard, RolesGuard], // S3StorageService: the media CDN prefix for contest rich text
+  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule, BlocksModule, MediaModule],
+  controllers: [EditeurController, EditorAccountsAdminController, MyContractsController, ContestOrganizerController, ContestJudgingController, AdminContestsController, PublisherHouseController, PublisherHouseAdminController],
+  providers: [PublisherHouseService, EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, ContestsService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, S3StorageService, SessionGuard, RolesGuard], // S3StorageService: the media CDN prefix for contest rich text
   exports: [EditorAccountsAdminService, ContestJudgingService],
 })
 export class EditeurModule {}

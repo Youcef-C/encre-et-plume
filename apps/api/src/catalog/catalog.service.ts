@@ -6,6 +6,7 @@ import { RedisService } from '../redis/redis.service';
 import { growthPercent } from '../home/home.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllowWhere } from '../projects/rights';
+import { shownHouseName } from '../editeur/publisher-house.service';
 
 // Round-2: vocabulary entries flagged `mature:true`, as fr labels (Work.genre/themes store fr).
 const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
@@ -106,12 +107,12 @@ export class CatalogService {
       where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine (Task 22: or an admin's)
       orderBy: [{ order: 'asc' }, { id: 'desc' }],
       take: EDITOR_PICKS_RAIL * 2, // slack for the duplicates dropped below
-      // Task 31: the work as the rail draws it, and who picked it (houseNameOf's rule: the latest approved house, else the
-      // display name), in this one query.
+      // Task 31: the work as the rail draws it, and who picked it (houseNameOf's rule, Task 35: the house's own name, else the
+      // latest approved request's, else the display name), in this one query.
       select: {
         id: true,
         work: { select: { id: true, slug: true, title: true, coverImage: true, genre: true, audienceRating: true } },
-        editor: { select: { displayName: true, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
+        editor: { select: { displayName: true, publisherHouse: { select: { name: true } }, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
       },
     });
     const seen = new Set<string>();
@@ -126,7 +127,7 @@ export class CatalogService {
         cover: w.coverImage,
         genre: w.genre,
         is18plus: isWork18Plus(w.audienceRating),
-        pickedBy: editor ? (editor.editorVerificationRequests[0]?.houseName ?? editor.displayName) : PLATFORM_PICKER,
+        pickedBy: editor ? (shownHouseName(editor.publisherHouse, editor.editorVerificationRequests[0]?.houseName) ?? editor.displayName) : PLATFORM_PICKER,
       }));
   }
 

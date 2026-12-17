@@ -1923,6 +1923,8 @@ async function seedEditorAccounts() {
       create: { email: e.email, displayName: e.displayName, passwordHash: hash, profileSlug: e.slug, role: 'editor', verified: approved, birthdate: new Date('1985-03-20'), emailVerifiedAt: new Date() },
       update: {},
     });
+    // Task 35: an approved house has its « Ma maison » row (the migration backfills existing databases).
+    if (approved) await prisma.publisherHouse.upsert({ where: { accountId: account.id }, create: { accountId: account.id, name: e.house, website: e.website }, update: {} });
     if (await prisma.editorVerificationRequest.findFirst({ where: { accountId: account.id }, select: { id: true } })) continue;
     await prisma.editorVerificationRequest.create({
       data: { accountId: account.id, houseName: e.house, website: e.website, message: e.message, status: e.status, decidedAt: approved ? new Date() : null, decidedById: approved ? admin?.id ?? null : null },

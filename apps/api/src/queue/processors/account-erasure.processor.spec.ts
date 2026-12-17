@@ -80,6 +80,7 @@ function makePrisma() {
     userActionLog: makeTxModel('userActionLog'), // AD-10
     articleEvent: makeTxModel('articleEvent'), // AD-8 staff trail
     editorVerificationRequest: makeTxModel('editorVerificationRequest'),
+    publisherHouse: makeTxModel('publisherHouse'), // Task 35
     follow: makeTxModel('follow'),
     releaseFollow: makeTxModel('releaseFollow'),
     shortlistEntry: makeTxModel('shortlistEntry'),
@@ -770,6 +771,14 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.editorVerificationRequest.updateMany).toHaveBeenCalledWith({
       where: { accountId: ACCOUNT_ID },
       data: { houseName: '', website: null, message: null },
+    });
+  });
+
+  it('Task 35: its publisher house is cleared like the request (name, site, text, logo, a waiting name change)', async () => {
+    await run();
+    expect(prisma._tx.publisherHouse.updateMany).toHaveBeenCalledWith({
+      where: { accountId: ACCOUNT_ID },
+      data: { name: '', website: null, description: null, logoUrl: null, pendingName: null, pendingNameAt: null },
     });
   });
 

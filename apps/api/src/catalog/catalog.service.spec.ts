@@ -353,8 +353,10 @@ describe('CatalogService', () => {
       const work = (slug: string, over: Record<string, unknown> = {}) => ({ id: `w-${slug}`, slug, title: `T ${slug}`, coverImage: null, genre: 'Seinen', audienceRating: 'Tous publics', ...over });
       prisma.editorPick.findMany.mockResolvedValue([
         { id: 'ep1', editor: null, work: work('encre-blanche', { coverImage: 'https://cdn.test/eb.jpg', genre: 'Josei' }) },
-        { id: 'ep2', editor: { displayName: 'Kana', editorVerificationRequests: [{ houseName: 'Maison Tsubaki' }] }, work: work('quai-nord', { audienceRating: '18+' }) },
-        { id: 'ep3', editor: { displayName: 'Admin Léa', editorVerificationRequests: [] }, work: work('fil-de-sel') },
+        { id: 'ep2', editor: { displayName: 'Kana', publisherHouse: null, editorVerificationRequests: [{ houseName: 'Maison Tsubaki' }] }, work: work('quai-nord', { audienceRating: '18+' }) },
+        { id: 'ep3', editor: { displayName: 'Admin Léa', publisherHouse: null, editorVerificationRequests: [] }, work: work('fil-de-sel') },
+        // Task 35: the house's own name (renamed since the request) wins over the approved request's.
+        { id: 'ep4', editor: { displayName: 'Rin', publisherHouse: { name: 'Éditions Kaze' }, editorVerificationRequests: [{ houseName: 'Maison Kaze' }] }, work: work('vent-sec') },
       ]);
 
       const result = await service.getEditorPicks();
@@ -367,13 +369,14 @@ describe('CatalogService', () => {
         select: {
           id: true,
           work: { select: { id: true, slug: true, title: true, coverImage: true, genre: true, audienceRating: true } },
-          editor: { select: { displayName: true, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
+          editor: { select: { displayName: true, publisherHouse: { select: { name: true } }, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
         },
       });
       expect(result).toEqual([
         { id: 'ep1', workId: 'w-encre-blanche', workSlug: 'encre-blanche', title: 'T encre-blanche', cover: 'https://cdn.test/eb.jpg', genre: 'Josei', is18plus: false, pickedBy: 'Encre & Plume' },
         { id: 'ep2', workId: 'w-quai-nord', workSlug: 'quai-nord', title: 'T quai-nord', cover: null, genre: 'Seinen', is18plus: true, pickedBy: 'Maison Tsubaki' },
         { id: 'ep3', workId: 'w-fil-de-sel', workSlug: 'fil-de-sel', title: 'T fil-de-sel', cover: null, genre: 'Seinen', is18plus: false, pickedBy: 'Admin Léa' },
+        { id: 'ep4', workId: 'w-vent-sec', workSlug: 'vent-sec', title: 'T vent-sec', cover: null, genre: 'Seinen', is18plus: false, pickedBy: 'Éditions Kaze' },
       ]);
     });
   });

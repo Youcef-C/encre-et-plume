@@ -104,6 +104,7 @@ enum MediaKind {
   application_document
   asset
   article_document
+  house_logo
 }
 
 enum MediaStatus {
@@ -177,6 +178,7 @@ model Account {
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
   editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
+  publisherHouse             PublisherHouse? // Task 35 « Ma maison »
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
   vitrinePicks               EditorPick[]                @relation("EditorVitrine") // PE-1: the editor's « Votre vitrine »
   scoutedWorks               ScoutedWork[] // Task 24: the publisher's « À repérer » list
@@ -2708,9 +2710,28 @@ model EditorVerificationRequest { // AD-10: request and decision mirrored into U
   @@index([decidedById])
 }
 
+// ── Task 35: a verified publisher's house (« Ma maison ») ────────────────────
+// One per publisher account, born with the approval of its access request (member request or admin add, same
+// transaction) and backfilled from the approved requests. Website, description and logo are the publisher's to
+// edit; the name changes only through an admin decision (`pendingName` until then). The API reads a house name
+// through houseNameOf (this row, else the approved request's houseName).
+model PublisherHouse {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  accountId     String    @unique @db.Uuid // the unique index is the FK's index
+  account       Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name          String
+  website       String?
+  description   String?   @db.VarChar(600)
+  logoUrl       String? // the `house_logo` media's web variant (CDN), like Account.avatar
+  pendingName   String? // a name change waiting for an admin
+  pendingNameAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
 // ── PE-3: an editor's private talent shortlist ───────────────────────────────
-// There is no editor-house entity yet (PE-1 verifies the account, not an org), so the shortlist belongs to
-// the editor account. Never exposed to the talent. Add is idempotent (unique pair); remove deletes the row.
+// The shortlist belongs to the editor account (PE-1 verifies the account, not an org; the Task 35 house is a
+// profile of that account, not a team). Never exposed to the talent. Add is idempotent (unique pair); remove deletes the row.
 model ShortlistEntry {
   id       String   @id @default(uuid(7)) @db.Uuid
   editorId String   @db.Uuid
@@ -2740,8 +2761,8 @@ model ScoutedWork {
 }
 
 // ── PE-4: contract proposals, editor to talent, answered in-app ───────────────
-// No editor-house entity yet (PE-1 verifies the account), so the proposal belongs to the editor account and
-// snapshots the house name it was sent under. The terms are fixed once proposed (a changed offer is a new
+// The proposal belongs to the editor account and snapshots the house name it was sent under (houseNameOf: the
+// Task 35 house); a later rename never rewrites a sent proposal. The terms are fixed once proposed (a changed offer is a new
 // proposal). The status only moves along CONTRACT_TRANSITIONS (shared), each move appends a ContractEvent
 // (who, when) in the same transaction; events are never updated or deleted. Accounts are tombstoned, never
 // deleted, so both relations keep the default RESTRICT. `signedAt` + the terms are the billing record the

@@ -26,6 +26,7 @@ function setup() {
     $executeRaw: jest.fn(),
     $queryRaw: jest.fn().mockResolvedValue([{ resultsPublishedAt: null }]), // the contest row lock (results vs withdrawal)
     account: { findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+    publisherHouse: { findUnique: jest.fn().mockResolvedValue(null) }, // Task 35: no house row, the approved request's name
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
     article: { findFirst: jest.fn(), update: jest.fn() },
     articleEvent: { create: jest.fn() },

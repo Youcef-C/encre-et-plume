@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { EditeurService, houseNameOf } from './editeur.service';
+import { EditeurService } from './editeur.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 function build(account: unknown, over: { create?: jest.Mock } = {}) {
@@ -62,6 +62,7 @@ describe('EditeurService vitrine (PE-1 / P22 « Modifier la vitrine »)', () => 
     const tx = { editorPick: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }), createMany: jest.fn().mockResolvedValue({ count: 2 }) } };
     const prisma = {
       account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+      publisherHouse: { findUnique: jest.fn().mockResolvedValue(null) },
       editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
       work: { findMany: jest.fn().mockResolvedValue([W('w2', 'Le Fil de sel'), W('w1', 'Quai nord')]) },
       editorPick: { findMany: jest.fn().mockResolvedValue([{ order: 0, work: W('w1', 'Quai nord') }]) },
@@ -99,11 +100,4 @@ describe('EditeurService vitrine (PE-1 / P22 « Modifier la vitrine »)', () => 
   });
 });
 
-describe('houseNameOf', () => {
-  it('is the approved verification\'s house, else the account name', async () => {
-    const prisma = { editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue(null) }, account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) } };
-    await expect(houseNameOf(prisma as never, 'ed')).resolves.toBe('Kana');
-    prisma.editorVerificationRequest.findFirst.mockResolvedValue({ houseName: 'Maison Kodama' });
-    await expect(houseNameOf(prisma as never, 'ed')).resolves.toBe('Maison Kodama');
-  });
-});
+// houseNameOf moved to publisher-house.service (Task 35); its spec lives there.

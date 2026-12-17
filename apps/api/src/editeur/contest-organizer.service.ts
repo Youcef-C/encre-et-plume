@@ -29,7 +29,7 @@ import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
 import { CONTEST_RIGHTS_REFUSED, ENTRY_AUDIENCE, WITHDRAWN_REFUSED, entrant, entryAudience, wasWithdrawn } from '../contests/contests.service';
-import { houseNameOf } from './editeur.service';
+import { houseNameOf } from './publisher-house.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { richTextLength, sanitizeRichText } from '../richtext/richtext';
 
@@ -573,7 +573,7 @@ export class ContestOrganizerService {
     }
   }
 
-  /** PE-6: only an editor's contest is branded, and only with their own verified house (no house entity: houseNameOf). */
+  /** PE-6: only an editor's contest is branded, and only with their own verified house (houseNameOf, Task 35). */
   private async branding(a: ContestActor, b: ContestBrief): Promise<string | null> {
     return a.organizerId && b.branded ? (await houseNameOf(this.prisma, a.organizerId)) || null : null;
   }

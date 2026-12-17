@@ -47,6 +47,7 @@ export const ACTION_TYPES = [
   'subscription_cancelled_by_staff',
   'admin_export', // AD-1: CSV export from a back-office list, recorded before streaming (fail-closed)
   'finance_view', // AD-12: an admin read of one person's financial data, recorded by the endpoint (fail-closed)
+  'house_name_decided', // Task 35: an admin validated or refused a house name change, in the decision's transaction
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -89,6 +90,7 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   subscription_cancelled_by_staff: "Abonnement résilié par l'équipe",
   admin_export: 'Export de données',
   finance_view: 'Données financières consultées',
+  house_name_decided: 'Décision sur un nom de maison',
 };
 
 export const ACTION_TARGET_LABEL: Record<string, string> = {
@@ -170,6 +172,7 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     unpublish: 'Article dépublié',
     delete: 'Article supprimé',
   },
+  house_name_decided: { approve: 'Nouveau nom validé', refuse: 'Nouveau nom refusé' },
   support_ticket_action: { status: 'Statut modifié', assign: 'Responsable modifié', reply: 'Réponse envoyée', note: 'Note interne ajoutée' },
   // AD-11: by the conversation's type (`metadata.type`); a person's list (target `account`) carries none.
   message_oversight_view: { dm: 'Conversation privée', group: 'Groupe', salon: 'Le Comptoir', list: 'Liste des conversations' },

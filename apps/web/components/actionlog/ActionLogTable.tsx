@@ -60,6 +60,8 @@ export function actionDetail(i: UserActionLogItem): string | null {
       const motive = label(OVERSIGHT_MOTIVE_LABEL, m['motive']);
       return [label(ACTION_DETAIL_LABEL.message_oversight_view ?? {}, i.targetType === 'account' ? 'list' : m['type']), motive && `motif : ${motive}`].filter(Boolean).join(', ') || null;
     }
+    case 'house_name_decided': // Task 35
+      return `${label(ACTION_DETAIL_LABEL.house_name_decided ?? {}, m['action']) ?? ''} : ${String(m['from'] ?? '')} → ${String(m['to'] ?? '')}`;
     case 'rights_agreement_updated':
     case 'rights_consented':
       return typeof m['version'] === 'number' ? `Version ${m['version']}` : null; // CS-11

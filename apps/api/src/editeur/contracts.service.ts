@@ -20,7 +20,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MessagesService } from '../messaging/messages.service';
 import { TalentsService } from './talents.service';
 import { voidContract, voidNotice } from './contract-void';
-import { houseNameOf } from './editeur.service';
+import { houseNameOf } from './publisher-house.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllowWhere, rightsStatusMany, summarizeRights, type RightsState } from '../projects/rights';
 

@@ -13,17 +13,23 @@ import {
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { dateRange, oneOf, pageArgs, runBulk, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+import { dateRange, oneOf, pageArgs, runBulk, yesNo, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+import { foundHouse, shownHouseName } from './publisher-house.service';
 
 export const EDITOR_ACCOUNTS_LIST_SPEC = {
   sorts: ['createdAt', 'status', 'houseName', 'accountName', 'decidedAt'],
   defaultSort: 'createdAt',
   defaultDir: 'desc',
-  filters: ['status', 'createdFrom', 'createdTo'],
+  filters: ['status', 'createdFrom', 'createdTo', 'nameChange'],
 } as const satisfies AdminListSpec<string, string>;
 export type EditorAccountsListQuery = AdminListQuery<(typeof EDITOR_ACCOUNTS_LIST_SPEC.sorts)[number], (typeof EDITOR_ACCOUNTS_LIST_SPEC.filters)[number]>;
 
-const include = { account: { select: { displayName: true, email: true } }, decidedBy: { select: { displayName: true } } } as const;
+const include = {
+  account: { select: { displayName: true, email: true, publisherHouse: { select: { name: true, pendingName: true } } } }, // Task 35
+  decidedBy: { select: { displayName: true } },
+} as const;
+/** Task 35 « Changement de nom en attente »: an approved row whose house waits for a name decision. */
+const NAME_CHANGE_WAITING = { status: 'approved', account: { publisherHouse: { is: { pendingName: { not: null } } } } } as const;
 
 /**
  * Task 26: what an approval does to the account, inside the decision's transaction. An unverified editor is verified;
@@ -53,12 +59,23 @@ export class EditorAccountsAdminService {
   private where(q: EditorAccountsListQuery) {
     const status = oneOf(q.filters.status, EDITOR_VERIFICATION_STATUSES, 'status');
     const created = dateRange(q.filters, 'created');
+    const nameChange = yesNo(q.filters.nameChange, 'nameChange');
     const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
     return {
       ...(status ? { status: { in: status } } : {}),
       ...(created ? { createdAt: created } : {}),
+      ...(nameChange !== undefined ? { AND: [nameChange ? NAME_CHANGE_WAITING : { NOT: NAME_CHANGE_WAITING }] } : {}),
       ...(q.ids ? { id: { in: q.ids } } : {}),
-      ...(q.q ? { OR: [{ houseName: contains(q.q) }, { account: { displayName: contains(q.q) } }, { account: { email: contains(q.q) } }] } : {}),
+      ...(q.q
+        ? {
+            OR: [
+              { houseName: contains(q.q) },
+              { account: { publisherHouse: { is: { name: contains(q.q) } } } },
+              { account: { displayName: contains(q.q) } },
+              { account: { email: contains(q.q) } },
+            ],
+          }
+        : {}),
     };
   }
 
@@ -82,7 +99,7 @@ export class EditorAccountsAdminService {
   async exportRows(q: EditorAccountsListQuery, skip: number, take: number): Promise<(string | Date | null)[][]> {
     const rows = await this.prisma.editorVerificationRequest.findMany({ where: this.where(q), include, orderBy: this.orderBy(q), skip, take });
     return rows.map((r) => [
-      r.createdAt, r.houseName, r.account.displayName, r.account.email, r.website, EDITOR_VERIFICATION_STATUS_LABEL[r.status as EditorVerificationStatus],
+      r.createdAt, listedHouseName(r), r.account.displayName, r.account.email, r.website, EDITOR_VERIFICATION_STATUS_LABEL[r.status as EditorVerificationStatus],
       r.decidedAt, r.decidedBy?.displayName ?? null, r.decisionNote,
     ]);
   }
@@ -94,7 +111,11 @@ export class EditorAccountsAdminService {
   }
 
   async counts(): Promise<AdminEditorAccountCounts> {
-    return { pending: await this.prisma.editorVerificationRequest.count({ where: { status: 'pending' } }) };
+    const [pending, pendingNames] = await Promise.all([
+      this.prisma.editorVerificationRequest.count({ where: { status: 'pending' } }),
+      this.prisma.publisherHouse.count({ where: { pendingName: { not: null } } }),
+    ]);
+    return { pending, pendingNames };
   }
 
   async decide(id: string, actorId: string, dto: EditorDecisionRequest): Promise<AdminEditorAccountItem> {
@@ -108,8 +129,11 @@ export class EditorAccountsAdminService {
         data: { status: verify ? 'approved' : 'rejected', decidedAt: new Date(), decidedById: actorId, decisionNote: verify ? null : reason },
       });
       if (!count) return null;
-      const req = await tx.editorVerificationRequest.findUnique({ where: { id }, select: { accountId: true } });
-      if (verify) await approveAccount(tx, req!.accountId, actorId, "Demande d'accès à l'espace édition approuvée");
+      const req = await tx.editorVerificationRequest.findUnique({ where: { id }, select: { accountId: true, houseName: true, website: true } });
+      if (verify) {
+        await approveAccount(tx, req!.accountId, actorId, "Demande d'accès à l'espace édition approuvée");
+        await foundHouse(tx, req!.accountId, req!.houseName, req!.website); // Task 35
+      }
       return req!.accountId;
     });
     if (!accountId) {
@@ -137,14 +161,17 @@ export class EditorAccountsAdminService {
         if (a.role === 'editor' && a.verified) throw new ConflictException('Compte déjà vérifié');
         // decidedById at insert: the AD-10 insert trigger then logs the request as the admin's, on the member's account
         // (migration 20261222020000), never as a request the member made.
+        const houseName = dto.houseName.trim();
+        const website = dto.website?.trim() || null;
         const req = await tx.editorVerificationRequest.create({
-          data: { accountId: dto.accountId, houseName: dto.houseName.trim(), website: dto.website?.trim() || null, decidedById: actorId },
+          data: { accountId: dto.accountId, houseName, website, decidedById: actorId },
         });
         await tx.editorVerificationRequest.update({
           where: { id: req.id },
           data: { status: 'approved', decidedAt: new Date(), decidedById: actorId, decisionNote: dto.note?.trim() || null },
         });
         await approveAccount(tx, dto.accountId, actorId, "Compte éditeur ajouté par l'administration");
+        await foundHouse(tx, dto.accountId, houseName, website); // Task 35
         return req.id;
       });
     } catch (e) {
@@ -174,15 +201,21 @@ export class EditorAccountsAdminService {
   }
 }
 
-function toItem(r: {
+type ListedRow = {
   id: string; accountId: string; houseName: string; website: string | null; message: string | null; status: string;
   createdAt: Date; decidedAt: Date | null; decisionNote: string | null;
-  account: { displayName: string; email: string }; decidedBy: { displayName: string } | null;
-}): AdminEditorAccountItem {
+  account: { displayName: string; email: string; publisherHouse?: { name: string; pendingName: string | null } | null }; decidedBy: { displayName: string } | null;
+};
+
+/** Task 35: an approved row shows the house as it is now; a pending or rejected row, the name it asked for. */
+const listedHouseName = (r: ListedRow) => (r.status === 'approved' ? shownHouseName(r.account.publisherHouse, r.houseName)! : r.houseName);
+
+function toItem(r: ListedRow): AdminEditorAccountItem {
   return {
     id: r.id, accountId: r.accountId, accountName: r.account.displayName, accountEmail: r.account.email,
-    houseName: r.houseName, website: r.website, message: r.message, status: r.status as EditorVerificationStatus,
+    houseName: listedHouseName(r), website: r.website, message: r.message, status: r.status as EditorVerificationStatus,
     createdAt: r.createdAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null,
     decidedByName: r.decidedBy?.displayName ?? null, decisionNote: r.decisionNote,
+    pendingHouseName: r.status === 'approved' ? (r.account.publisherHouse?.pendingName ?? null) : null,
   };
 }

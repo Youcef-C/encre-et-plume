@@ -53,6 +53,7 @@ function build(found: ReturnType<typeof row> | null = row()) {
       findMany: jest.fn().mockResolvedValue([row()]),
       count: jest.fn().mockResolvedValue(1),
     },
+    publisherHouse: { findUnique: jest.fn().mockResolvedValue(null) }, // Task 35: no house row, the approved request's name
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
     work: { findFirst: jest.fn().mockResolvedValue(null) },
     userBlock: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -120,6 +121,13 @@ describe('ContractsService.propose (PE-4)', () => {
     prisma.editorVerificationRequest.findFirst.mockResolvedValue(null);
     await service.propose(ED, { talentId: TA, terms: terms() });
     expect(prisma.contractProposal.create.mock.calls[0][0].data.houseName).toBe('Kana');
+  });
+
+  it('Task 35: a proposal is sent under the house\'s current name (a validated rename included)', async () => {
+    const { service, prisma } = build();
+    prisma.publisherHouse.findUnique.mockResolvedValue({ name: 'Kodama Manga' });
+    await service.propose(ED, { talentId: TA, terms: terms() });
+    expect(prisma.contractProposal.create.mock.calls[0][0].data.houseName).toBe('Kodama Manga');
   });
 
   it('a second open proposal to the same talent is a 409 (the partial unique index)', async () => {

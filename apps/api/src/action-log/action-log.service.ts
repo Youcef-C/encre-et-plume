@@ -71,10 +71,11 @@ export class ActionLogService {
 
   /**
    * Fail-closed: for a read that must never happen unlogged (AD-11 staff access to private messages). Rejects
-   * when the row is not written; the caller then serves nothing.
+   * when the row is not written; the caller then serves nothing. `db`: a transaction client, so the entry commits
+   * or rolls back with the decision it records (Task 35 house name decisions).
    */
-  async recordOrFail(e: ActionLogEntry): Promise<void> {
-    await this.prisma.userActionLog.create({
+  async recordOrFail(e: ActionLogEntry, db: Pick<Prisma.TransactionClient, 'userActionLog'> = this.prisma): Promise<void> {
+    await db.userActionLog.create({
       data: {
         actorId: e.actorId,
         action: e.action,
