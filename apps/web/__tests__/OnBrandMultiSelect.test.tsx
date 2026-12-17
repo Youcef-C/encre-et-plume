@@ -34,6 +34,12 @@ describe('OnBrandMultiSelect', () => {
     expect(onChange).toHaveBeenCalledWith(['seinen']);
   });
 
+  it('its option rows carry the shared hover class', async () => {
+    render(<OnBrandMultiSelect label="Genres" options={flat} values={[]} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: /Genres/ }));
+    expect(screen.getByRole('checkbox', { name: 'Seinen' }).closest('.ep-option')).not.toBeNull();
+  });
+
   it('unchecks a selected option back out of the array', async () => {
     const onChange = vi.fn();
     render(<OnBrandMultiSelect label="Genres" options={flat} values={['seinen']} onChange={onChange} />);

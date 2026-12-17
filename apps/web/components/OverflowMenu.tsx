@@ -34,7 +34,6 @@ export function MenuItem({
         textAlign: 'left',
         padding: '8px 13px',
         border: 'none',
-        background: 'none',
         cursor: 'pointer',
         fontSize: 13,
         fontWeight: 400,

@@ -897,6 +897,9 @@ export default function SalonDock() {
                       <li
                         key={u.userId}
                         role="option"
+                        className="ep-option"
+                        data-active={i === activeIdx || undefined}
+                        onMouseMove={() => setActiveIdx(i)}
                         id={`salon-mention-${u.userId}`}
                         aria-selected={i === activeIdx}
                         onMouseDown={(e) => {
@@ -908,7 +911,6 @@ export default function SalonDock() {
                           padding: '8px 13px',
                           cursor: 'pointer',
                           color: 'var(--ink)',
-                          background: i === activeIdx ? 'var(--surface2)' : 'transparent',
                           fontWeight: i === activeIdx ? 700 : 400,
                         }}
                       >

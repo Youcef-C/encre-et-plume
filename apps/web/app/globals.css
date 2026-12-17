@@ -633,10 +633,16 @@ h1, h2, h3, h4, h5, h6 {
   background: transparent;
   color: var(--ink);
 }
+/* ONE row highlight for every floating list: --surface2 reads against --surface panels in light and dark
+   (--paper is the panel's own fill). Listbox rows carry .ep-option, lit by the pointer (:hover) and by the
+   keyboard-active option (data-active) alike. */
 .ep-menu-item:hover,
-.ep-menu-item:focus-visible {
-  background: var(--paper);
+.ep-menu-item:focus-visible,
+.ep-option:hover,
+.ep-option[data-active='true'] {
+  background: var(--surface2);
 }
+.ep-option { transition: background 0.08s; }
 .ep-menu-item:focus-visible {
   outline: 1px solid var(--line);
   outline-offset: -2px;

@@ -144,6 +144,9 @@ export default function ReachableUserSearch({
               key={u.id}
               id={`${listId}-${u.id}`}
               role="option"
+              className="ep-option"
+              data-active={i === activeIdx || undefined}
+              onMouseMove={() => setActiveIdx(i)}
               aria-selected={i === activeIdx}
               onMouseDown={(e) => {
                 e.preventDefault();
@@ -158,7 +161,6 @@ export default function ReachableUserSearch({
                 minHeight: 36,
                 borderRadius: 4,
                 // The keyboard-active row reads as hovered (the pill darkens too), never as a red fill.
-                background: i === activeIdx ? 'var(--surface2)' : 'transparent',
                 color: 'var(--ink)',
               }}
             >

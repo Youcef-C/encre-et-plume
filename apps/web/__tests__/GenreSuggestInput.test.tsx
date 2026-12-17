@@ -34,6 +34,7 @@ describe('GenreSuggestInput', () => {
     await user.type(screen.getByRole('combobox'), 'sein');
     expect(screen.getByRole('listbox')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Seinen' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Seinen' })).toHaveClass('ep-option');
     expect(container.querySelector('datalist')).not.toBeInTheDocument();
   });
 

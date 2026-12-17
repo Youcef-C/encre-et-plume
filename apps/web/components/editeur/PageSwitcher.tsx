@@ -162,6 +162,7 @@ export default function PageSwitcher({
                             <button
                               type="button"
                               role="option"
+                              className="ep-menu-item"
                               aria-selected={current}
                               aria-current={current ? 'page' : undefined}
                               onClick={() => go(p.id)}
@@ -173,7 +174,7 @@ export default function PageSwitcher({
                                 padding: '8px 13px',
                                 minHeight: 40,
                                 border: 'none',
-                                background: current ? 'var(--accent-soft)' : 'transparent',
+                                background: current ? 'var(--accent-soft)' : undefined,
                                 fontFamily: 'inherit',
                                 fontSize: 13,
                                 fontWeight: current ? 700 : 500,

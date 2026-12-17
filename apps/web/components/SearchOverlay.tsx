@@ -301,7 +301,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
                         transition: 'background 0.08s',
                       }}
                       onMouseEnter={(e) => {
-                        (e.currentTarget as HTMLElement).style.background = 'var(--paper)';
+                        (e.currentTarget as HTMLElement).style.background = 'var(--surface2)';
                       }}
                       onMouseLeave={(e) => {
                         (e.currentTarget as HTMLElement).style.background = 'transparent';

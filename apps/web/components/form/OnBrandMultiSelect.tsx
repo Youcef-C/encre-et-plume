@@ -74,7 +74,7 @@ export default function OnBrandMultiSelect({
   const count = values.length;
 
   const row = (o: Option) => (
-    <div key={o.value} style={{ padding: '5px 11px' }}>
+    <div key={o.value} className="ep-option" style={{ padding: '5px 11px' }}>
       <OnBrandCheckbox
         label={o.label}
         checked={values.includes(o.value)}
