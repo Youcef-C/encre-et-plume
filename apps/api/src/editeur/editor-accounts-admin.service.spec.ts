@@ -169,7 +169,7 @@ describe('EditorAccountsAdminService (AD-3)', () => {
       tx.account.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
       prisma.editorVerificationRequest.findUnique.mockResolvedValue(row({ id: 'r9', status: 'approved' }));
       const r = await service.add('admin-1', dto({ website: ' https://lotus.fr ', note: ' Rencontrée au salon ' }));
-      expect(tx.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a1', houseName: 'Éditions Lotus', website: 'https://lotus.fr' } });
+      expect(tx.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a1', houseName: 'Éditions Lotus', website: 'https://lotus.fr', decidedById: 'admin-1' } });
       expect(tx.editorVerificationRequest.update).toHaveBeenCalledWith({
         where: { id: 'r9' },
         data: { status: 'approved', decidedAt: expect.any(Date), decidedById: 'admin-1', decisionNote: 'Rencontrée au salon' },
@@ -185,7 +185,7 @@ describe('EditorAccountsAdminService (AD-3)', () => {
       const { service, tx } = build();
       tx.account.findUnique.mockResolvedValue({ role: 'editor', verified: false, deletedAt: null });
       await service.add('admin-1', dto({ website: ' ', note: '' }));
-      expect(tx.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a1', houseName: 'Éditions Lotus', website: null } });
+      expect(tx.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a1', houseName: 'Éditions Lotus', website: null, decidedById: 'admin-1' } });
       expect(tx.editorVerificationRequest.update.mock.calls[0][0].data.decisionNote).toBeNull();
       expect(tx.roleChangeAudit.create).not.toHaveBeenCalled();
     });

@@ -123,8 +123,9 @@ export class EditorAccountsAdminService {
 
   /**
    * Task 26 « Ajouter un compte »: one transaction creates the request and approves it at once, with the same account
-   * change as an approval. The row is born pending and decided right away so the AD-10 triggers log it like any
-   * request and decision; the partial unique index (one pending request per account) answers the 409.
+   * change as an approval. The row is born pending (with the admin as decider) and decided right away, so the AD-10
+   * triggers log the admin's request and decision on the member's account; the partial unique index (one pending
+   * request per account) answers the 409.
    */
   async add(actorId: string, dto: AddEditorAccountRequest): Promise<AdminEditorAccountItem> {
     let id: string;
@@ -134,8 +135,10 @@ export class EditorAccountsAdminService {
         if (!a || a.deletedAt) throw new NotFoundException('Compte introuvable.');
         if (a.role !== 'utilisateur' && a.role !== 'editor') throw new BadRequestException('Un compte de l’équipe ne peut pas devenir un compte éditeur.');
         if (a.role === 'editor' && a.verified) throw new ConflictException('Compte déjà vérifié');
+        // decidedById at insert: the AD-10 insert trigger then logs the request as the admin's, on the member's account
+        // (migration 20261222020000), never as a request the member made.
         const req = await tx.editorVerificationRequest.create({
-          data: { accountId: dto.accountId, houseName: dto.houseName.trim(), website: dto.website?.trim() || null },
+          data: { accountId: dto.accountId, houseName: dto.houseName.trim(), website: dto.website?.trim() || null, decidedById: actorId },
         });
         await tx.editorVerificationRequest.update({
           where: { id: req.id },

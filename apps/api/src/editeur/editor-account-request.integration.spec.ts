@@ -64,6 +64,8 @@ describe('Task 26: a member requests the publisher space (real Postgres)', () =>
     const member = await account('member');
     const req = await editeur().request(member, { houseName: ' Éditions du Lotus ' });
     expect(req).toMatchObject({ houseName: 'Éditions du Lotus', status: 'pending' });
+    // A member's own request is logged as before: the member as actor, no target.
+    expect(await logOf(member, 'editor_verification_requested')).toEqual([expect.objectContaining({ targetType: null, targetId: null, metadata: null })]);
     await expect(editeur().request(member, { houseName: 'Encore' })).rejects.toThrow(ConflictException);
     expect(await editeur().access(member)).toMatchObject({ verified: false, request: { id: req.id, status: 'pending' } });
 
@@ -105,13 +107,16 @@ describe('Task 26: a member requests the publisher space (real Postgres)', () =>
 });
 
 describe('Task 26: an admin adds a publisher account (real Postgres)', () => {
-  maybe('a member: an approved request and a verified editor in one go, logged like a request and a decision', async () => {
+  maybe('a member: an approved request and a verified editor in one go, logged as the admin\'s request and decision', async () => {
     const member = await account('added');
     const item = await admin().add(adminId, { accountId: member, houseName: 'Éditions Lotus', website: 'https://lotus.example.fr', note: 'Rencontrée au salon' });
     expect(item).toMatchObject({ accountId: member, houseName: 'Éditions Lotus', status: 'approved', decidedByName: 'T26 admin', decisionNote: 'Rencontrée au salon' });
     expect(await roleOf(member)).toEqual({ role: 'editor', verified: true });
     expect(await auditsOf(member)).toEqual([expect.objectContaining({ changedBy: adminId, reason: "Compte éditeur ajouté par l'administration" })]);
-    expect(await logOf(member, 'editor_verification_requested')).toHaveLength(1);
+    // Fix round 1: the history stays truthful. The member made no request: nothing in their name; the admin's log holds
+    // the request and the decision, both on the member's account.
+    expect(await logOf(member, 'editor_verification_requested')).toEqual([]);
+    expect(await logOf(adminId, 'editor_verification_requested')).toEqual([expect.objectContaining({ targetType: 'account', targetId: member, metadata: null })]);
     expect((await logOf(adminId, 'editor_verification_decided')).filter((r) => r.targetId === member)).toEqual([
       expect.objectContaining({ metadata: { status: 'approved' } }),
     ]);
