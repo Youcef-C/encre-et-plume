@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { applyDecoupage, getDecoupage } from '../../lib/api';
 import { useScrollLock } from '../../lib/useScrollLock';
+import { newIdempotencyKey } from '../../lib/idempotency';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -34,7 +35,7 @@ export default function DecoupageDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const key = useRef(crypto.randomUUID()).current;
+  const key = useRef(newIdempotencyKey()).current;
   const blocks = proposal?.blocks ?? null;
 
   const load = useCallback(

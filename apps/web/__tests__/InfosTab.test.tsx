@@ -264,6 +264,44 @@ describe('5E « La fiche du chapitre »', () => {
     expect(within(screen.getByRole('complementary', { name: 'Publication du chapitre' })).getByRole('separator', { name: 'Redimensionner la colonne de droite' })).toHaveAttribute('aria-valuenow', '274');
   });
 
+  it('« Planches prévues » shows the target, saves a number, and an emptied field saves null', async () => {
+    const { user } = mount(workspace(), 'chapitre');
+    const field = screen.getByLabelText('Planches prévues');
+    expect(field).toHaveValue('20');
+    expect(screen.getByText(/^Facultatif\. Le chemin de fer affiche/)).toBeInTheDocument();
+    await user.clear(field);
+    await user.type(field, '24');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(chapterPatch().mock.calls).toEqual([['c2', { targetPages: 24 }]]);
+    await waitFor(() => expect(setWorkspace).toHaveBeenCalled());
+    expect(setWorkspace.mock.calls[0][0].chapters.find((c: WorkspaceChapter) => c.id === 'c2')).toMatchObject({ targetPages: 24 });
+    await user.clear(field);
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(chapterPatch().mock.calls[1]).toEqual(['c2', { targetPages: null }]);
+  });
+
+  it('« Planches prévues » is empty for a chapter with no target', () => {
+    mount(workspace({ chapters: [chapter({ targetPages: null })] }), 'chapitre');
+    expect(screen.getByLabelText('Planches prévues')).toHaveValue('');
+  });
+
+  it('blocks an invalid « Planches prévues » (0, 1.5) with an alert and never sends it', async () => {
+    const { user } = mount(workspace(), 'chapitre');
+    const field = screen.getByLabelText('Planches prévues');
+    for (const bad of ['0', '1.5']) {
+      await user.clear(field);
+      await user.type(field, bad);
+      expect(await screen.findByRole('alert')).toHaveTextContent('entier de 1 à 999');
+      await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    }
+    expect(chapterPatch().mock.calls.every(([, d]) => d.targetPages === 20)).toBe(true);
+  });
+
+  it('hides « Planches prévues » for a novel', () => {
+    mount(workspace({ novel: true } as never), 'chapitre');
+    expect(screen.queryByLabelText('Planches prévues')).toBeNull();
+  });
+
   it('a renumber onto a taken number shows the server’s 409 as an alert and marks the field', async () => {
     chapterPatch().mockRejectedValueOnce({ statusCode: 409, message: 'Le numéro 1 est déjà utilisé par un autre chapitre.' });
     const { user } = mount(workspace(), 'chapitre');

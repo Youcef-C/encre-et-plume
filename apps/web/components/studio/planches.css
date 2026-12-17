@@ -78,7 +78,8 @@
   cursor: pointer;
 }
 .ep-planches-rail-mini-item:hover { color: var(--ink); background: var(--rail-active); }
-.ep-planches-rail-mini-item[aria-current='true'] { background: var(--rail-active); color: var(--ink); box-shadow: inset 3px 0 0 var(--red); }
+/* Owner 2026-12-17: a straight red edge, so the selected tile's left corners are square. */
+.ep-planches-rail-mini-item[aria-current='true'] { background: var(--rail-active); color: var(--ink); box-shadow: inset 3px 0 0 var(--red); border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .ep-planches-rail-mini-item:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .ep-planches-rail-error { margin: 6px 20px 0; font-size: 12px; font-weight: 700; color: var(--red-text); }
 @media (pointer: coarse) { .ep-planches-rail-toggle, .ep-planches-rail-mini-item { width: 44px; height: 44px; } }

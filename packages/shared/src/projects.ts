@@ -331,9 +331,9 @@ export interface WorkspaceChapter {
   title: string | null;
   status: string;
   plancheCount: number;
-  /** CS-7 — « planches prévues ». R3-2: NOT NULL, defaults to 20. */
-  targetPages: number;
-  /** CS-7 — done ÷ targetPages, clamped to 100. R3-2: never null, so every chip draws its bar. The
+  /** CS-7 — « planches prévues », optional (null = none planned). */
+  targetPages: number | null;
+  /** CS-7 — done ÷ targetPages (or the existing planches when none), clamped to 100. The
    *  board RECOMPUTES this locally from its own `pages` (R3-3) — this is the initial/SSR value. */
   progressPct: number;
   // ── Studio 5E « La fiche du chapitre » (the server always sends these; optional for old fixtures) ──

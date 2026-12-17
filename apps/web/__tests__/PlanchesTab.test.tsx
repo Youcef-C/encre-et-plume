@@ -98,6 +98,17 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     expect(screen.getByText('06–08 à venir')).toBeInTheDocument();
   });
 
+  it('draws no « à venir » cell for a chapter with no planned length', () => {
+    const ch = workspace.chapters[1] as { targetPages: number | null };
+    ch.targetPages = null;
+    try {
+      render(<PlanchesTab />);
+      expect(screen.queryByText(/à venir/)).toBeNull();
+    } finally {
+      ch.targetPages = 8;
+    }
+  });
+
   // Owner 2026-12-15 (CS7-E15 back): the tile shows the planche's artwork, F-10 derivatives in a plain
   // lazy <img> srcset; number, badges and stage border stay on top; no artwork → the empty state.
   it('draws the linked artwork in the tile as a lazy <img> srcset, and keeps the empty state without one', () => {
@@ -271,5 +282,16 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     await user.click(screen.getByRole('button', { name: 'Renommer le chapitre' }));
     await user.type(screen.getByRole('textbox', { name: 'Titre du chapitre' }), 'xx{Escape}');
     expect(api.updateChapter).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Owner 2026-12-17: the collapsed rail's selected number keeps a straight red edge (the rounded corners bent it).
+describe('planches mini rail', () => {
+  it('squares the selected tile on the red side', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../components/studio/planches.css'), 'utf8') as string;
+    const sel = css.match(/\.ep-planches-rail-mini-item\[aria-current='true'\] \{[^}]*\}/)?.[0] ?? '';
+    expect(sel).toContain('inset 3px 0 0 var(--red)');
+    expect(sel).toContain('border-top-left-radius: 0');
+    expect(sel).toContain('border-bottom-left-radius: 0');
   });
 });

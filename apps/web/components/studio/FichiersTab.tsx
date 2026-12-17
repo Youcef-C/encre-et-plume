@@ -3,7 +3,7 @@
 // Studio · Fichiers tab — 5A « Ce qui pèse » (redesign). The current chapter's sources: the current
 // version of every file first (its planches', its own, the project-wide ones), the previous versions
 // under it (restorable), and the project's storage on the side. Import goes through FichiersImport.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import {
   ASSET_KIND_META,
   ASSET_KINDS,
@@ -27,6 +27,7 @@ import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import AssetPreviewOverlay from '../projet/AssetPreviewOverlay';
 import AssetVersionsModal from '../projet/AssetVersionsModal';
 import ConfirmDialog from '../projet/ConfirmDialog';
+import { CaretDownIcon } from '../icons';
 import FichiersImport from './FichiersImport';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
@@ -219,105 +220,107 @@ export default function FichiersTab() {
             <div style={emptyCell}>Chargement…</div>
           ) : (
             <>
-              <Group label={<Parts items={['Version courante', plural(list!.total)]} />} hint="Ce que le chapitre utilise aujourd’hui" />
-              {list!.items.length === 0 && <div style={emptyCell}>{kind ? 'Aucun fichier de ce type.' : chapter ? 'Aucun fichier pour ce chapitre.' : 'Aucun fichier dans ce projet.'}</div>}
-              {list!.items.map((a) => {
-                // CS-19 — versions and (Q3) planche links proposed without « Fusion », waiting to be integrated.
-                const pending = (a.pendingCount ?? 0) + (a.proposedLinks?.length ?? 0);
-                return (
-                <div
-                  key={a.id}
-                  role="row"
-                  data-asset-card
-                  className="ep-fichiers-row"
-                  data-hl={!!a.openNoteCount || !!a.frozen || !!pending}
-                >
-                  <Name thumb={a.thumbnailUrl} filename={a.filename} version={a.currentVersion}>
-                    {!!a.openNoteCount && <Tag>{a.openNoteCount} {a.openNoteCount > 1 ? 'NOTES' : 'NOTE'}</Tag>}
-                    {a.frozen && <Tag>FIGÉ</Tag>}
-                    {!!pending && <Tag>{pending} {pending > 1 ? 'PROPOSITIONS' : 'PROPOSITION'}</Tag>}
-                  </Name>
-                  <Meta
-                    type={kindLabel(a.kind, a.type)}
-                    planche={plancheCell(a)}
-                    by={a.uploadedBy ?? '–'}
-                    when={relativeTime(a.updatedAt)}
-                    size={formatBytes(a.size)}
-                  />
-                  <span role="cell" className="ep-fichiers-actions">
-                    <button type="button" className="ep-btn-compact ep-btn-compact--secondary" style={actionBtn} onClick={() => setPreviewTarget(a)} aria-label={`Ouvrir ${a.filename}`}>
-                      Ouvrir
-                    </button>
-                    <OverflowMenu label={`Actions pour ${a.filename}`} triggerStyle={moreBtn} width={210}>
-                      {(close) => (
-                        <>
-                          <MenuItem
-                            onClick={() => {
-                              close();
-                              setVersionsTarget(a);
-                            }}
-                            ariaLabel={`Historique des versions de ${a.filename}`}
-                          >
-                            Historique des versions
-                          </MenuItem>
-                          {/* CS-19 Q3: a file a planche uses is taken off it by a delete: « Fusion » (server-enforced). */}
-                          {canWrite && (canMerge || a.linkedPages.length === 0) && (
+              <Section label={<Parts items={['Version courante', plural(list!.total)]} />} hint="Ce que le chapitre utilise aujourd’hui">
+                {list!.items.length === 0 && <div style={emptyCell}>{kind ? 'Aucun fichier de ce type.' : chapter ? 'Aucun fichier pour ce chapitre.' : 'Aucun fichier dans ce projet.'}</div>}
+                {list!.items.map((a) => {
+                  // CS-19 — versions and (Q3) planche links proposed without « Fusion », waiting to be integrated.
+                  const pending = (a.pendingCount ?? 0) + (a.proposedLinks?.length ?? 0);
+                  return (
+                  <div
+                    key={a.id}
+                    role="row"
+                    data-asset-card
+                    className="ep-fichiers-row"
+                    data-hl={!!a.openNoteCount || !!a.frozen || !!pending}
+                  >
+                    <Name thumb={a.thumbnailUrl} filename={a.filename} version={a.currentVersion}>
+                      {!!a.openNoteCount && <Tag>{a.openNoteCount} {a.openNoteCount > 1 ? 'NOTES' : 'NOTE'}</Tag>}
+                      {a.frozen && <Tag>FIGÉ</Tag>}
+                      {!!pending && <Tag>{pending} {pending > 1 ? 'PROPOSITIONS' : 'PROPOSITION'}</Tag>}
+                    </Name>
+                    <Meta
+                      type={kindLabel(a.kind, a.type)}
+                      planche={plancheCell(a)}
+                      by={a.uploadedBy ?? '–'}
+                      when={relativeTime(a.updatedAt)}
+                      size={formatBytes(a.size)}
+                    />
+                    <span role="cell" className="ep-fichiers-actions">
+                      <button type="button" className="ep-btn-compact ep-btn-compact--secondary" style={actionBtn} onClick={() => setPreviewTarget(a)} aria-label={`Ouvrir ${a.filename}`}>
+                        Ouvrir
+                      </button>
+                      <OverflowMenu label={`Actions pour ${a.filename}`} triggerStyle={moreBtn} width={210}>
+                        {(close) => (
+                          <>
                             <MenuItem
-                              accent
                               onClick={() => {
                                 close();
-                                setActionError(null);
-                                setDeleteTarget(a);
+                                setVersionsTarget(a);
                               }}
-                              ariaLabel={`Supprimer ${a.filename}`}
+                              ariaLabel={`Historique des versions de ${a.filename}`}
                             >
-                              Supprimer
+                              Historique des versions
                             </MenuItem>
-                          )}
-                        </>
-                      )}
-                    </OverflowMenu>
-                  </span>
-                </div>
-                );
-              })}
-              <Pager page={list!.page} totalPages={list!.totalPages} onPage={setPage} label="fichiers courants" />
-
-              <Group label={<Parts items={['Versions précédentes', plural(history!.total)]} />} hint="Conservées 90 jours, restaurables" />
-              {history!.items.length === 0 && <div style={emptyCell}>Aucune version précédente.</div>}
-              {history!.items.map((v, i) => (
-                <div key={`${v.assetId}-${v.version}`} role="row" data-asset-version className="ep-fichiers-row" data-hl={i % 2 === 1}>
-                  <Name thumb={v.thumbnailUrl} filename={v.filename} version={v.version} />
-                  <Meta type={kindLabel(v.kind, v.type)} planche={plancheOf(v.linkedPages)} by={v.authorName} when={relativeTime(v.createdAt)} size={formatBytes(v.size)} />
-                  <span role="cell" className="ep-fichiers-actions">
-                    <button
-                      type="button"
-                      className="ep-btn-compact ep-btn-compact--secondary"
-                      style={actionBtn}
-                      onClick={() => openVersion(v)}
-                      aria-label={`Ouvrir ${v.filename} v${v.version}`}
-                    >
-                      Ouvrir
-                    </button>
-                    {canMerge && (
-                      <OverflowMenu label={`Actions pour ${v.filename} v${v.version}`} triggerStyle={moreBtn} width={210}>
-                        {(close) => (
-                          <MenuItem
-                            onClick={() => {
-                              close();
-                              void restore(v);
-                            }}
-                            ariaLabel={`Restaurer la version ${v.version} de ${v.filename}`}
-                          >
-                            Restaurer cette version
-                          </MenuItem>
+                            {/* CS-19 Q3: a file a planche uses is taken off it by a delete: « Fusion » (server-enforced). */}
+                            {canWrite && (canMerge || a.linkedPages.length === 0) && (
+                              <MenuItem
+                                accent
+                                onClick={() => {
+                                  close();
+                                  setActionError(null);
+                                  setDeleteTarget(a);
+                                }}
+                                ariaLabel={`Supprimer ${a.filename}`}
+                              >
+                                Supprimer
+                              </MenuItem>
+                            )}
+                          </>
                         )}
                       </OverflowMenu>
-                    )}
-                  </span>
-                </div>
-              ))}
-              <Pager page={history!.page} totalPages={history!.totalPages} onPage={setHistPage} label="versions précédentes" />
+                    </span>
+                  </div>
+                  );
+                })}
+                <Pager page={list!.page} totalPages={list!.totalPages} onPage={setPage} label="fichiers courants" />
+              </Section>
+
+              <Section label={<Parts items={['Versions précédentes', plural(history!.total)]} />} hint="Conservées 90 jours, restaurables">
+                {history!.items.length === 0 && <div style={emptyCell}>Aucune version précédente.</div>}
+                {history!.items.map((v, i) => (
+                  <div key={`${v.assetId}-${v.version}`} role="row" data-asset-version className="ep-fichiers-row" data-hl={i % 2 === 1}>
+                    <Name thumb={v.thumbnailUrl} filename={v.filename} version={v.version} />
+                    <Meta type={kindLabel(v.kind, v.type)} planche={plancheOf(v.linkedPages)} by={v.authorName} when={relativeTime(v.createdAt)} size={formatBytes(v.size)} />
+                    <span role="cell" className="ep-fichiers-actions">
+                      <button
+                        type="button"
+                        className="ep-btn-compact ep-btn-compact--secondary"
+                        style={actionBtn}
+                        onClick={() => openVersion(v)}
+                        aria-label={`Ouvrir ${v.filename} v${v.version}`}
+                      >
+                        Ouvrir
+                      </button>
+                      {canMerge && (
+                        <OverflowMenu label={`Actions pour ${v.filename} v${v.version}`} triggerStyle={moreBtn} width={210}>
+                          {(close) => (
+                            <MenuItem
+                              onClick={() => {
+                                close();
+                                void restore(v);
+                              }}
+                              ariaLabel={`Restaurer la version ${v.version} de ${v.filename}`}
+                            >
+                              Restaurer cette version
+                            </MenuItem>
+                          )}
+                        </OverflowMenu>
+                      )}
+                    </span>
+                  </div>
+                ))}
+                <Pager page={history!.page} totalPages={history!.totalPages} onPage={setHistPage} label="versions précédentes" />
+              </Section>
             </>
           )}
         </div>
@@ -400,12 +403,26 @@ function errMsg(e: unknown, fallback: string): string {
   return e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) || fallback : fallback;
 }
 
-function Group({ label, hint }: { label: React.ReactNode; hint: string }) {
+/** A version section (owner, task 28): its whole header row folds/unfolds its rows, open at first; folded,
+ *  the header still names the section and counts its files. */
+function Section({ label, hint, children }: { label: React.ReactNode; hint: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  const bodyId = useId();
   return (
-    <div role="row" className="ep-fichiers-group">
-      <span role="cell">{label}</span>
-      <span className="ep-fichiers-group-hint">{hint}</span>
-    </div>
+    <>
+      <div role="row" className="ep-fichiers-group">
+        <span role="cell" className="ep-fichiers-group-cell">
+          <button type="button" className="ep-fichiers-group-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+            <CaretDownIcon size={14} />
+            <span>{label}</span>
+            <span className="ep-fichiers-group-hint">{hint}</span>
+          </button>
+        </span>
+      </div>
+      <div role="rowgroup" id={bodyId} hidden={!open}>
+        {children}
+      </div>
+    </>
   );
 }
 

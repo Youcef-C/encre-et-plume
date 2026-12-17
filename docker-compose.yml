@@ -62,7 +62,9 @@ services:
 
   # S3-compatible object storage for media (F-10). Local stand-in for AWS S3 / Cloudflare R2.
   minio:
-    image: minio/minio:latest
+    # Built from source: MinIO no longer publishes images (see infra/minio/Dockerfile). First `up` compiles it.
+    build: ./infra/minio
+    image: encre-et-plume/minio:dev
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin
@@ -80,7 +82,8 @@ services:
 
   # One-shot: create the media bucket and make it anonymous-read (public CDN-style URLs locally).
   minio-init:
-    image: minio/mc:latest
+    build: ./infra/minio # same image as minio (it carries `mc`); a cache hit after the first build
+    image: encre-et-plume/minio:dev
     depends_on:
       minio:
         condition: service_healthy

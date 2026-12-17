@@ -96,8 +96,20 @@ export default function EditorToolbar({
       {cases && (
         <>
           <span aria-hidden="true" className="ep-ed-sep" />
-          <button type="button" className="ep-ed-tool" disabled={!ready} onClick={run((e) => appendCase(e))}>
+          {/* Task 28 — the same action as Shift+Enter in a case (AddCaseShortcut). The hint is visual only:
+              aria-keyshortcuts announces it, and the accessible name stays « ＋ Ajouter une case ». */}
+          <button
+            type="button"
+            className="ep-ed-tool"
+            disabled={!ready}
+            onClick={run((e) => appendCase(e))}
+            aria-keyshortcuts="Shift+Enter"
+            title="Ajouter une case (Maj+Entrée)"
+          >
             ＋ Ajouter une case
+            <kbd className="ep-ed-kbd" aria-hidden="true">
+              Maj+Entrée
+            </kbd>
           </button>
         </>
       )}

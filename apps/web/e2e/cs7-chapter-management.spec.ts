@@ -86,7 +86,7 @@ async function openChapterSheet(page: Page, slug: string, number: number) {
 }
 
 /** The chapter list moved out of the old Chapitres tab: creation goes through the API (same route). */
-async function createChapterViaApi(page: Page, slug: string, body: { title?: string; number?: number }) {
+async function createChapterViaApi(page: Page, slug: string, body: { title?: string; number?: number; targetPages?: number }) {
   const res = await page.context().request.post(`${API}/projects/${slug}/chapters`, { data: body });
   expect(res.ok()).toBe(true);
 }
@@ -118,7 +118,9 @@ test.describe.serial('CS-7 · chapter management', () => {
 
   test('CS7-E1: a new chapter is named, numbered and summarised in « La fiche du chapitre »', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await createChapterViaApi(page, slug, { title: 'Chapitre 1', number: 1 });
+    // Planned at 20 planches: CS7-E4 reads the « prévues » count. The other chapters of this file have no
+    // target (optional since 2026-12-17), so their rail count is the last planche number.
+    await createChapterViaApi(page, slug, { title: 'Chapitre 1', number: 1, targetPages: 20 });
     await openChapterSheet(page, slug, 1);
 
     await fillChapterForm(page, { title: 'Prologue — L’orage', number: '0', resume: 'Sous l’orage.' });
@@ -166,6 +168,7 @@ test.describe.serial('CS-7 · chapter management', () => {
     await openChapter(page, slug, 1);
     await addPlanche(page);
     await expect(planche(page, '01')).toBeVisible();
+    // Planned at 20 (CS7-E1): done/planned.
     await expect(rail(page).getByRole('button', { name: /^Ch\. 1 / })).toContainText('00/20');
 
     await page.goto(`/projet/${slug}/arrangement`);
@@ -264,11 +267,12 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the chemin de fer', () 
     await login(page, OWNER_EMAIL);
     await openChapter(page, slug, 1);
     const ch1 = rail(page).getByRole('button', { name: /^Ch\. 1 / });
-    await expect(ch1).toContainText('00/20');
+    // No planned length (quick-create): the count runs to the last planche, here its one planche.
+    await expect(ch1).toContainText('00/01');
 
     await plancheMenu(page, '01', /Changer d'étape/, /Validé/);
 
-    await expect(ch1).toContainText('01/20', { timeout: 8_000 });
+    await expect(ch1).toContainText('01/01', { timeout: 8_000 });
 
     // The 44px tap-target floor at ~375px is not negotiable for the planche either.
     await page.setViewportSize({ width: 375, height: 800 });
@@ -381,8 +385,9 @@ test.describe.serial('CS-7 R4 · chemin de fer mutations survive a tab round tri
     await plancheMenu(page, '01', /Changer d'étape/, /Validé/);
     const ch1 = rail(page).getByRole('button', { name: /^Ch\. 1 / });
     const ch2 = rail(page).getByRole('button', { name: /^Ch\. 2 / });
-    await expect(ch1).toContainText('01/20', { timeout: 8_000 });
-    await expect(ch2).toContainText('00/20');
+    // No planned length on either (quick-create): ch2 is empty since CS7-E13, so it reads 00/00.
+    await expect(ch1).toContainText('01/01', { timeout: 8_000 });
+    await expect(ch2).toContainText('00/00');
 
     await planche(page, '01').focus();
     await page.keyboard.press('Shift+F10');
@@ -395,8 +400,8 @@ test.describe.serial('CS-7 R4 · chemin de fer mutations survive a tab round tri
     await page.keyboard.press('Enter');
 
     await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0, { timeout: 8_000 });
-    await expect(ch1).toContainText('00/20', { timeout: 8_000 });
-    await expect(ch2).toContainText('01/20');
+    await expect(ch1).toContainText('00/00', { timeout: 8_000 });
+    await expect(ch2).toContainText('01/01');
 
     await tabRoundTrip(page);
     await openChapter(page, slug, 2);

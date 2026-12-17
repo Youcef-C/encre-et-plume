@@ -1,13 +1,15 @@
-import { ArrayNotEmpty, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import type { CreateChapterRequest, PublishChapterRequest, UpdateChapterPageOrderRequest, UpdateChapterRequest } from '@encre-et-plume/shared';
-import { CHAPTER_END_NOTE_MAX, CHAPTER_RESUME_MAX } from '@encre-et-plume/shared';
+import { CHAPTER_END_NOTE_MAX, CHAPTER_RESUME_MAX, TARGET_PAGES_MAX } from '@encre-et-plume/shared';
+
+const TARGET_PAGES_MESSAGE = 'Le nombre de planches prévues doit être un entier de 1 à 999.';
 
 // Shape validation only — membership, « Écriture », number uniqueness and page ownership live in
 // ChaptersService (the server is the truth for the collision warning, never the client).
 
 // R2-2: both optional so the Tableau "＋" chip can POST an empty body; the service assigns the next
 // number transactionally and defaults the title. A *provided* blank title is still a 400 there.
-export class CreateChapterDto implements Omit<CreateChapterRequest, 'targetPages'> {
+export class CreateChapterDto implements CreateChapterRequest {
   @IsOptional()
   @IsString()
   @MaxLength(120)
@@ -23,10 +25,12 @@ export class CreateChapterDto implements Omit<CreateChapterRequest, 'targetPages
   @MaxLength(CHAPTER_RESUME_MAX) // Studio 5E « N / 400 caractères »
   resume?: string;
 
-  // R3-2. Kept nullable at the wire so R2-7's retired "clear the target" body gets the service's
-  // French 400 rather than class-validator's shape error; the positive-integer rule lives there too.
+  // Optional planned length: null or an integer 1 to 999.
   @IsOptional()
-  @IsInt()
+  @ValidateIf((_o, v) => v !== null)
+  @IsInt({ message: TARGET_PAGES_MESSAGE })
+  @Min(1, { message: TARGET_PAGES_MESSAGE })
+  @Max(TARGET_PAGES_MAX, { message: TARGET_PAGES_MESSAGE })
   targetPages?: number | null;
 }
 
@@ -39,7 +43,7 @@ export class UpdateChapterPageOrderDto implements UpdateChapterPageOrderRequest 
   pageIds!: string[];
 }
 
-export class UpdateChapterDto implements Omit<UpdateChapterRequest, 'targetPages'> {
+export class UpdateChapterDto implements UpdateChapterRequest {
   @IsOptional()
   @IsString()
   @MaxLength(120)
@@ -61,7 +65,10 @@ export class UpdateChapterDto implements Omit<UpdateChapterRequest, 'targetPages
   hasCover?: boolean;
 
   @IsOptional()
-  @IsInt()
+  @ValidateIf((_o, v) => v !== null)
+  @IsInt({ message: TARGET_PAGES_MESSAGE })
+  @Min(1, { message: TARGET_PAGES_MESSAGE })
+  @Max(TARGET_PAGES_MAX, { message: TARGET_PAGES_MESSAGE })
   targetPages?: number | null;
 
   // ── Studio 5E — vocabulary, date and cover-media rules live in ChaptersService ──

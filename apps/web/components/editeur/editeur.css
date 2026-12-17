@@ -10,6 +10,9 @@
   /* The case canvas is a step darker than the page in both themes (redesign --canvas). Not a shared
      token yet, so it lives here with its two values. */
   --ed-canvas: #d7d7d6;
+  /* The muted grey ON the light case/scenario card (--thumb in both themes): the page's --muted2 is a dark-
+     theme grey that vanished on it (owner, task 28). 62% of the card's ink clears 4.5:1 on both --thumb. */
+  --ed-card-muted: color-mix(in srgb, var(--on-thumb) 62%, var(--thumb));
   --ed-top: calc(52px + var(--ep-ed-sticky-h, 90px));
   --ep-ed-bar-h: 0px;
   /* The side panels' height: the viewport under the sticky chrome and above the planche bar, minus the
@@ -112,6 +115,11 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
 .ep-ed-seg:disabled,
 .ep-ed-tool:disabled { color: var(--muted2); cursor: not-allowed; }
 .ep-ed-sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; flex: 0 0 auto; }
+/* « Maj+Entrée » on « ＋ Ajouter une case » (task 28): a quiet hint, dropped on phones (no keyboard). */
+.ep-ed-kbd { font: inherit; font-size: 11px; font-weight: 500; color: var(--muted2); }
+@media (max-width: 768px) {
+  .ep-ed-kbd { display: none; }
+}
 .ep-ed-menu-row {
   display: flex;
   width: 100%;
@@ -244,9 +252,12 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
 /* A collaborator's name tag sits right of their caret, like the redesign's « Nadia » pill. */
 .ep-ed .ep-planche-canvas .collaboration-carets__label { top: -1px; left: 4px; border-radius: 4px; padding: 1px 5px; line-height: 1.3; }
 
-/* Cases mode — each case is a white card with its « CASE N » label (ink, red when a correction is open). */
+/* Cases mode — each case is a light card with its red « CASE N » label (task 28; a case with an open
+   correction adds the red outline and the « N CORRECTION » tag). Its greys (placeholder, « Description, »,
+   the delete icon) come from the card's own ink (--ed-card-muted). */
 .ep-ed--cases .ep-planche-canvas .ep-case-block,
 .ep-ed--cases .ep-version-sheet .ep-case-block {
+  --muted2: var(--ed-card-muted);
   position: relative;
   min-height: 0;
   margin: 0 0 14px;
@@ -265,8 +276,8 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
   position: absolute;
   top: 0;
   left: 0;
-  background: var(--on-thumb);
-  color: var(--thumb);
+  background: var(--red);
+  color: #fff;
   font-family: var(--font-display);
   font-size: 10px;
   letter-spacing: 0.14em;
@@ -301,8 +312,6 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
   color: var(--muted2);
 }
 .ep-ed--cases .ep-planche-canvas .ep-case-description > .is-empty:first-child::before { display: block; }
-/* An untouched case reads faded until the caret enters it. */
-.ep-ed--cases .ep-planche-canvas .ep-case-block:not(:focus-within):not(:has(p:not(.is-empty), li, h1, h2, h3, blockquote)) { opacity: 0.65; }
 /* Item 19 — « Supprimer la case », revealed on hover / keyboard focus. */
 .ep-ed--cases .ep-planche-canvas .ep-case-remove {
   display: inline-flex;
@@ -331,6 +340,9 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
 /* Chapter mode — one continuous sheet of prose (A4 pagination from the shared editor CSS). */
 .ep-ed--chapter .ep-planche-canvas .ep-case-block,
 .ep-ed--chapter .ep-version-sheet .ep-case-block { background: var(--thumb); color: var(--on-thumb); font-size: 14px; line-height: 1.7; }
+/* Same light card, same readable placeholder (task 28 addition). Not the novel manuscript: it sits on --surface. */
+.ep-ed--chapter:not(.ep-ed--novel) .ep-planche-canvas .ep-case-block,
+.ep-ed--chapter:not(.ep-ed--novel) .ep-version-sheet .ep-case-block { --muted2: var(--ed-card-muted); }
 .ep-ed--chapter .ep-planche-canvas .ep-case-content { padding: 40px 48px; }
 .ep-ed--chapter .ep-planche-canvas .ep-case-dialogue { margin-top: 0; }
 .ep-ed--chapter .ep-planche-canvas .ep-case-description > .is-empty:first-child::before { display: block; }

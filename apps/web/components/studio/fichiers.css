@@ -63,18 +63,42 @@
 .ep-fichiers-actions button { min-height: 44px !important; min-width: 44px; }
 .ep-fichiers-headrow { display: none; }
 
+/* A version section header (owner, task 28): the table-head treatment (paper fill, 2px ink rule) sets it
+   apart from the rows, and the whole row is the fold/unfold button of its section. */
 .ep-fichiers-group {
-  padding: 9px 14px;
-  background: var(--rail);
+  background: var(--paper);
   border-top: 1px solid var(--line);
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+}
+.ep-fichiers-group-cell { flex: 1; min-width: 0; display: flex; }
+.ep-fichiers-group-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 9px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
   font-family: var(--font-display);
   font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
   align-items: center;
+}
+.ep-fichiers-group-toggle svg { transition: transform 0.15s ease; }
+.ep-fichiers-group-toggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.ep-fichiers-group-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+@media (pointer: coarse) {
+  .ep-fichiers-group-toggle { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-fichiers-group-toggle svg { transition: none; }
 }
 .ep-fichiers-group-hint {
   margin-left: auto;
@@ -117,7 +141,7 @@
     text-transform: uppercase;
     color: var(--muted2);
   }
-  .ep-fichiers-group { padding: 9px 18px; }
+  .ep-fichiers-group-toggle { padding: 9px 18px; }
   .ep-fichiers-head .ep-select,
   .ep-fichiers-import-btn { min-height: 0; }
 }

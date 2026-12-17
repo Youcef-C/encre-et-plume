@@ -36,7 +36,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import { LINK_PROPOSED_NOTICE, PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { EditorCollabProvider, type CollabStatus } from '../../lib/editor-collab';
 import { buildRichTextExtensions } from '../editor/richtext/core';
-import { plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
+import { AddCaseShortcut, EmptyCaseEnter, plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
 import { commentRangesFrom, commentColor, resolveCommentTexts } from '../editor/richtext/comment-highlight';
 import { novelExtensions } from '../editor/richtext/novel-schema';
 import { useMaybeStudioProject } from '../studio/StudioProject';
@@ -291,6 +291,9 @@ export function EditorLoaded({
   const [canWrite, setCanWrite] = useState(true);
   const [peers, setPeers] = useState<Peer[]>([]);
   const [comments, setComments] = useState<CaseCommentDto[]>(initial.comments);
+  // Task 28b — read by EmptyCaseEnter (built once per provider): no case removal shifts a comment or correction.
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
   const toastSeq = useRef(0);
   const [provider, setProvider] = useState<EditorCollabProvider | null>(null);
@@ -410,6 +413,7 @@ export function EditorLoaded({
           placeholder: ({ editor: ed, pos }) => (cases ? casePlaceholder({ editor: ed, pos }) : chapterPlaceholder(ed, pos, !!novel)),
         }),
         ...plancheExtensions,
+        ...(cases ? [AddCaseShortcut, EmptyCaseEnter.configure({ commentedCases: () => commentsRef.current.map((c) => c.caseNo), onRemovalRefused: pushToast })] : []),
         ...(novel ? novelExtensions : []),
         Collaboration.configure({ document: ydoc }),
         ...(provider
@@ -858,12 +862,15 @@ export function EditorLoaded({
   const plancheHref = (id: string) => `/projet/${slug}/editeur/${id}${chQs}`;
   const currentPage = pageId && studio ? (studio.workspace.pages.find((p) => p.id === pageId) ?? null) : null;
 
-  // The Studio bar's chapter picker follows the planche being edited (a deep link may omit ?ch=).
+  // The Studio bar's chapter picker follows the planche being edited (a deep link may omit ?ch=). Once per
+  // planche only (task 28): a chapter picked later in the rail or the bar is the user's, and StudioProject
+  // turns it into a planche switch; snapping it back from here would bounce the buffered planche.
   const setStudioChapter = studio?.setChapterId;
   const studioChapterId = studio?.chapter?.id;
   useEffect(() => {
     if (pageId && chapter && setStudioChapter && studioChapterId && studioChapterId !== chapter.id) setStudioChapter(chapter.id);
-  }, [pageId, chapter, setStudioChapter, studioChapterId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId, chapter?.id]);
 
   // Open corrections per case → the red outline + « N CORRECTION » tag on that case block.
   const openByCase = useMemo(() => {
@@ -898,7 +905,6 @@ export function EditorLoaded({
             .map(
               ([no, n]) =>
                 `.ep-ed--cases .ep-case-block[data-case-no="${no}"]{outline:2px solid var(--red);outline-offset:0}` +
-                `.ep-ed--cases .ep-case-block[data-case-no="${no}"] .ep-case-content::before{background:var(--red);color:#fff}` +
                 `.ep-ed--cases .ep-case-block[data-case-no="${no}"]::after{content:"${n} CORRECTION${n > 1 ? 'S' : ''}"}`,
             )
             .join('')}
