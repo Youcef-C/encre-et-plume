@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as Y from 'yjs';
 import { Editor } from '@tiptap/core';
 import Collaboration from '@tiptap/extension-collaboration';
+import { yUndoPluginKey } from '@tiptap/y-tiptap';
 import { buildRichTextExtensions } from '../components/editor/richtext/core';
 import {
   plancheExtensions,
@@ -10,6 +11,9 @@ import {
   appendCase,
   removeCase,
   emptyCaseJson,
+  AddCaseShortcut,
+  EmptyCaseEnter,
+  CASE_REMOVAL_REFUSED,
 } from '../components/editor/richtext/planche-schema';
 
 // Item 18 regression — the per-field placeholder ("Description…" / "Dialogue…") must be a
@@ -228,6 +232,173 @@ describe('removeCase / renumberCases (item 19)', () => {
     expect(editor.state.doc.childCount).toBe(1);
     removeCase(editor, posOfCase(editor, 1)); // can't remove the only case
     expect(editor.state.doc.childCount).toBe(1);
+    editor.destroy();
+  });
+});
+
+// Task 28 (owner) — « Shift+Enter » is the shortcut for « Ajouter une case » in the case editor: it runs
+// appendCase (a new last case, caret in its description) and never inserts StarterKit's hard break.
+describe('Shift+Enter adds a case (task 28)', () => {
+  it('appends a case, puts the caret in it, and inserts no line break', () => {
+    const editor = new Editor({
+      extensions: [
+        ...buildRichTextExtensions({ collab: true, ownDocument: true, placeholder: casePlaceholder }),
+        ...plancheExtensions,
+        AddCaseShortcut,
+        Collaboration.configure({ document: new Y.Doc() }),
+      ],
+    });
+    editor.commands.setContent(blankPlancheDoc(), { emitUpdate: false });
+    editor.commands.setTextSelection(3); // inside CASE 1's description
+    const event = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true });
+    expect(editor.view.someProp('handleKeyDown', (f) => f(editor.view, event))).toBe(true);
+
+    expect(editor.state.doc.childCount).toBe(2);
+    const $caret = editor.state.selection.$from;
+    expect($caret.node(1).type.name).toBe('caseBlock');
+    expect($caret.node(1).attrs.no).toBe(2);
+    expect($caret.node(2).type.name).toBe('caseDescription');
+    expect(JSON.stringify(editor.getJSON())).not.toContain('hardBreak');
+    editor.destroy();
+  });
+});
+
+// Task 28b (owner) — « Return in an empty case which is not the first deletes it »: through removeCase (one
+// transaction, renumbered, undoable), caret at the end of the previous case. A first case, a case with text,
+// or a case something is attached to (a comment or correction) keeps Enter's usual line split.
+describe('Enter in an empty case removes it (task 28b)', () => {
+  const textCase = (no: number, description: string, dialogue: string) => ({
+    type: 'caseBlock',
+    attrs: { no },
+    content: [
+      { type: 'caseDescription', content: [{ type: 'paragraph', content: [{ type: 'text', text: description }] }] },
+      { type: 'caseDialogue', content: [{ type: 'paragraph', content: [{ type: 'text', text: dialogue }] }] },
+    ],
+  });
+  /** `commented`: the case numbers a comment or correction is filed on. */
+  const make = (cases: unknown[], commented: number[] = [], onRemovalRefused: (message: string) => void = () => {}) => {
+    const editor = new Editor({
+      extensions: [
+        ...buildRichTextExtensions({ collab: true, ownDocument: true, placeholder: casePlaceholder }),
+        ...plancheExtensions,
+        EmptyCaseEnter.configure({ commentedCases: () => commented, onRemovalRefused }),
+        Collaboration.configure({ document: new Y.Doc() }),
+      ],
+    });
+    editor.commands.setContent({ type: 'doc', content: cases } as never, { emitUpdate: false });
+    yUndoPluginKey.getState(editor.state)!.undoManager.clear(); // the seed is not the user's edit
+    return editor;
+  };
+  const caseAt = (ed: Editor, n: number) => {
+    let pos = -1;
+    ed.state.doc.forEach((node, offset, i) => i === n - 1 && (pos = offset));
+    return pos;
+  };
+  const enterInDescription = (ed: Editor, n: number, atEnd = false) => {
+    const desc = caseAt(ed, n) + 2; // caseBlock > caseDescription > paragraph
+    ed.commands.setTextSelection(atEnd ? desc + ed.state.doc.nodeAt(desc)!.nodeSize - 1 : desc + 1);
+    const event = new KeyboardEvent('keydown', { key: 'Enter' });
+    return ed.view.someProp('handleKeyDown', (f) => f(ed.view, event));
+  };
+  const nos = (ed: Editor) => {
+    const out: number[] = [];
+    ed.state.doc.forEach((c) => out.push(c.attrs.no as number));
+    return out;
+  };
+  const paragraphsOfDescription = (ed: Editor, n: number) => ed.state.doc.child(n - 1).child(0).childCount;
+
+  it('removes an empty 2nd case in one renumbered change, caret at the end of case 1, and undo restores it', () => {
+    const editor = make([textCase(1, 'Plan large sur le quai.', 'AYA : Il ne viendra pas.'), emptyCaseJson(2), textCase(3, 'Gros plan.', 'KENJI : Désolé.')]);
+    const changes: unknown[] = [];
+    editor.on('transaction', ({ transaction }) => transaction.docChanged && changes.push(transaction));
+
+    expect(enterInDescription(editor, 2)).toBe(true);
+    expect(nos(editor)).toEqual([1, 2]); // CASE 3 is now CASE 2
+    expect(changes).toHaveLength(1); // delete + renumber: one transaction
+    const $caret = editor.state.selection.$from;
+    expect($caret.node(1).attrs.no).toBe(1);
+    expect($caret.parent.textContent).toBe('AYA : Il ne viendra pas.');
+    expect($caret.parentOffset).toBe($caret.parent.content.size);
+
+    editor.commands.undo();
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(editor.state.doc.child(1).textContent).toBe('');
+    expect(editor.state.doc.child(2).textContent).toBe('Gros plan.KENJI : Désolé.');
+    editor.destroy();
+  });
+
+  it('an empty 1st case and a case with text keep Enter’s line split', () => {
+    const editor = make([emptyCaseJson(1), textCase(2, 'Gros plan.', 'KENJI : Désolé.')]);
+    expect(enterInDescription(editor, 1)).toBe(true);
+    expect(nos(editor)).toEqual([1, 2]);
+    expect(paragraphsOfDescription(editor, 1)).toBe(2);
+    expect(enterInDescription(editor, 2, true)).toBe(true);
+    expect(nos(editor)).toEqual([1, 2]);
+    expect(paragraphsOfDescription(editor, 2)).toBe(2);
+    editor.destroy();
+  });
+
+  it('an empty case with a comment or correction attached is kept', () => {
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2)], [2]);
+    expect(enterInDescription(editor, 2)).toBe(true);
+    expect(nos(editor)).toEqual([1, 2]);
+    expect(paragraphsOfDescription(editor, 2)).toBe(2);
+    editor.destroy();
+  });
+
+  // Review fix round 1 — comments and corrections point at a case by NUMBER and nothing rewrites it when the
+  // cases renumber: removing case 2 would slide case 3's comment onto the wrong case. A later case with
+  // something attached refuses the removal too.
+  it('is refused when a later case has a comment or correction attached', () => {
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [3]);
+    expect(enterInDescription(editor, 2)).toBe(true);
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(paragraphsOfDescription(editor, 2)).toBe(2); // Enter's usual line split
+    editor.destroy();
+  });
+
+  // Final review M3 — after two concurrent removals the numbers can have gaps ([1, 3, 5]): a case numbered
+  // past childCount must still see a later comment. The check is open-ended, not bounded by the case count.
+  it('is refused when the case numbers have gaps and a later number carries a comment', () => {
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(3), textCase(5, 'Gros plan.', 'KENJI : Désolé.')], [5]);
+    expect(enterInDescription(editor, 2)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(3);
+    editor.destroy();
+  });
+
+  // Final review I1 — the trash button goes through the same guard as Enter: comments and corrections point
+  // at a case by NUMBER, so removing a case before one that carries something is refused, with a toast.
+  const trash = (ed: Editor, n: number) =>
+    ed.view.dom.querySelectorAll('button.ep-case-remove')[n - 1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+  it('the trash button refuses to remove a case before a commented one and says why', () => {
+    const refused: string[] = [];
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), textCase(2, 'Plan moyen.', 'RIN : Oui.'), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [3], (m) => refused.push(m));
+    trash(editor, 2);
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(editor.state.doc.child(1).textContent).toBe('Plan moyen.RIN : Oui.');
+    expect(refused).toEqual(['Impossible de supprimer cette case : elle ou une case suivante a des commentaires ou des corrections.']);
+    expect(CASE_REMOVAL_REFUSED).toBe(refused[0]);
+    editor.destroy();
+  });
+
+  it('the trash button removes a case when only earlier cases carry something', () => {
+    const refused: string[] = [];
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), textCase(2, 'Plan moyen.', 'RIN : Oui.'), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [1], (m) => refused.push(m));
+    trash(editor, 2);
+    expect(nos(editor)).toEqual([1, 2]);
+    expect(editor.state.doc.child(1).textContent).toBe('Gros plan.KENJI : Désolé.');
+    expect(refused).toEqual([]);
+    editor.destroy();
+  });
+
+  it('the trash button does nothing when the editor is read-only', () => {
+    const refused: string[] = [];
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), textCase(2, 'Plan moyen.', 'RIN : Oui.'), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [], (m) => refused.push(m));
+    editor.setEditable(false);
+    trash(editor, 2);
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(refused).toEqual([]);
     editor.destroy();
   });
 });

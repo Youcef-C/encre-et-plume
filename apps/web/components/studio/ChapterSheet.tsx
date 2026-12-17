@@ -10,6 +10,7 @@ import {
   CHAPTER_END_NOTE_MAX,
   CHAPTER_RESUME_MAX,
   CONTENT_WARNINGS,
+  TARGET_PAGES_MAX,
   chapterChipLabel,
   type UpdateChapterRequest,
   type WorkspaceChapter,
@@ -74,6 +75,8 @@ export default function ChapterSheet({ chapter }: { chapter: WorkspaceChapter })
   const [tags, setTags] = useState<string[]>(chapter.tags ?? []);
   const [endNote, setEndNote] = useState(chapter.endNote ?? '');
   const [numberConflict, setNumberConflict] = useState(false);
+  const [target, setTarget] = useState(chapter.targetPages === null ? '' : String(chapter.targetPages));
+  const [targetError, setTargetError] = useState<string | null>(null);
 
   const { state, error, schedule, flush, saveNow } = useAutosave<UpdateChapterRequest>(async (delta) => {
     let res;
@@ -89,7 +92,7 @@ export default function ChapterSheet({ chapter }: { chapter: WorkspaceChapter })
       ...cur,
       chapters: cur.chapters.map((c) =>
         c.id === res.id
-          ? { ...c, number: res.number, title: res.title, resume: res.resume, coverImage: res.coverImage, warnings: res.warnings, tags: res.tags, endNote: res.endNote, publishAt: res.publishAt }
+          ? { ...c, number: res.number, title: res.title, resume: res.resume, coverImage: res.coverImage, warnings: res.warnings, tags: res.tags, endNote: res.endNote, publishAt: res.publishAt, targetPages: res.targetPages, progressPct: res.progressPct }
           : c,
       ),
     });
@@ -206,6 +209,43 @@ export default function ChapterSheet({ chapter }: { chapter: WorkspaceChapter })
                   {doubles > 0 && <span style={{ color: 'var(--muted2)' }}> dont {doubles} double{doubles > 1 ? 's' : ''}</span>}
                 </div>
               </Field>
+              {!ws.novel && (
+                <Field
+                  label="Planches prévues"
+                  htmlFor="chap-prevues"
+                  hint="Facultatif. Le chemin de fer affiche les planches à venir jusqu’à ce nombre, et la progression du chapitre s’y rapporte."
+                >
+                  <input
+                    id="chap-prevues"
+                    inputMode="numeric"
+                    maxLength={3}
+                    value={target}
+                    readOnly={readOnly}
+                    aria-invalid={targetError ? true : undefined}
+                    onChange={(e) => {
+                      const v = e.target.value.trim();
+                      setTarget(e.target.value);
+                      if (v === '') {
+                        setTargetError(null);
+                        return schedule({ targetPages: null });
+                      }
+                      if (!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > TARGET_PAGES_MAX) {
+                        setTargetError('Le nombre de planches prévues doit être un entier de 1 à 999.');
+                        return schedule({ targetPages: chapter.targetPages }); // never send the invalid value (nor a stale partial one)
+                      }
+                      setTargetError(null);
+                      schedule({ targetPages: Number(v) });
+                    }}
+                    className="ep-input"
+                    style={fieldBox}
+                  />
+                  {targetError && (
+                    <div role="alert" className="ep-error" style={{ marginTop: 0 }}>
+                      {targetError}
+                    </div>
+                  )}
+                </Field>
+              )}
               <Field
                 label="Sortie annoncée"
                 htmlFor="chap-sortie"

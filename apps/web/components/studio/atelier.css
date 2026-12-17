@@ -36,6 +36,22 @@
   cursor: pointer;
 }
 .ep-atelier-bar-file:hover { filter: brightness(1.15); }
+/* « ‹ Retour » to the planches strip: the file chip's look, as a link. */
+.ep-atelier-bar-back {
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--bar-line);
+  color: var(--bar-text);
+  border-radius: var(--radius);
+  padding: 3px 8px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  text-decoration: none;
+  display: inline-flex; /* min-height (the 44px touch rule) needs a box */
+  align-items: center;
+}
+.ep-atelier-bar-back:hover { filter: brightness(1.15); }
+.ep-atelier-bar-back:focus-visible { outline: 2px solid var(--bar-text); outline-offset: 1px; }
 /* The file chip paints its own fill on the dark bar: both parts keep the chip's text colour, weight splits them. */
 .ep-atelier-bar-file .ep-parts > * { color: inherit; }
 
@@ -78,24 +94,30 @@
   min-height: 0;
 }
 .ep-atelier-seg-tabs {
-  padding: 13px 18px;
+  /* Owner 2026-12-17: a tab selector, two equal halves edge to edge (was a padded segmented pill). */
+  padding: 0;
   border-bottom: 1px solid var(--line);
   display: flex;
   background: var(--chip);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 .ep-atelier-seg-tabs button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   text-align: center;
-  padding: 6px;
+  padding: 12px 10px;
   border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px; /* the selected rule sits on the strip's own bottom line */
   background: transparent;
   color: var(--muted);
   font: inherit;
   cursor: pointer;
 }
-.ep-atelier-seg-tabs button[aria-selected='true'] { background: var(--surface); color: var(--ink); }
+.ep-atelier-seg-tabs button + button { border-left: 1px solid var(--line); }
+.ep-atelier-seg-tabs button:hover { color: var(--ink); }
+.ep-atelier-seg-tabs button[aria-selected='true'] { background: var(--surface); color: var(--ink); border-bottom-color: var(--ink); }
 .ep-atelier-eyebrow {
   padding: 12px 18px 8px;
   font-size: 10px;
@@ -159,13 +181,13 @@
   text-align: center;
   font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--ink); /* owner 2026-12-17: the muted secondary read as disabled */
   padding: 9px;
   border: 1px solid var(--line);
   text-decoration: none;
 }
-.ep-atelier-left-btn.is-strong { color: var(--ink); background: var(--surface); }
-.ep-atelier-left-btn:hover { border-color: var(--ink); color: var(--ink); }
+.ep-atelier-left-btn.is-strong { background: var(--surface); }
+.ep-atelier-left-btn:hover { border-color: var(--ink); }
 
 /* ── Centre: canvas + stage bar ── */
 .ep-atelier-centre {
@@ -654,6 +676,7 @@
   .ep-atelier-stage,
   .ep-atelier-tabs button,
   .ep-atelier-seg-tabs button,
+  .ep-atelier-bar-back,
   .ep-atelier-handoff,
   .ep-atelier-corriger,
   .ep-atelier-mini,

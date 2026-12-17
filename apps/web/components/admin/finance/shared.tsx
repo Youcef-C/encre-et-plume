@@ -42,18 +42,9 @@ export function parseEuros(raw: string, allowNegative = false): number | null {
   return Math.round(Number(s) * 100);
 }
 
-/**
- * A fresh key per confirmation. `crypto.randomUUID` exists only in a secure context (HTTPS, localhost): elsewhere, a v4
- * UUID from `crypto.getRandomValues` (RFC 4122: version and variant bits set).
- */
-export function newIdempotencyKey(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  const b = crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
+/** A fresh key per confirmation (lives in lib so every browser caller shares the insecure-context fallback). */
+import { newIdempotencyKey } from '../../../lib/idempotency';
+export { newIdempotencyKey };
 
 /** Badges and lists listen for it: a decision changes the queues. */
 export const FINANCE_CHANGED = 'ep:finance-changed';

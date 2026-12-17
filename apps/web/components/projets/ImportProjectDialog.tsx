@@ -16,6 +16,7 @@ import { runProjectJob } from '../../lib/projectJobs';
 import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { formatBytes } from '../../lib/format';
 import { useModalDialog } from '../../lib/useModalDialog';
+import { newIdempotencyKey } from '../../lib/idempotency';
 import { XIcon } from '../icons';
 import '../studio/fichiers.css'; // the drop zone's drag-over look, shared with « Importer des fichiers »
 
@@ -44,7 +45,7 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const key = useRef(crypto.randomUUID()); // one import, one key: a retry is the same request
+  const key = useRef(newIdempotencyKey()); // one import, one key: a retry is the same request
   const abort = useRef<AbortController | null>(null);
   useEffect(() => {
     abort.current = new AbortController();

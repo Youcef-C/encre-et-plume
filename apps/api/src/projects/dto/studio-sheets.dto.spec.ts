@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { UpdateProjectInfoDto } from './update-project-info.dto';
-import { PublishChapterDto, UpdateChapterDto } from './chapter.dto';
+import { CreateChapterDto, PublishChapterDto, UpdateChapterDto } from './chapter.dto';
 
 // Studio 5C / 5E length caps live on the wire DTOs (the global ValidationPipe is the boundary).
 async function invalid(cls: new () => object, body: Record<string, unknown>): Promise<string[]> {
@@ -10,6 +10,14 @@ async function invalid(cls: new () => object, body: Record<string, unknown>): Pr
 }
 
 describe('Studio sheet DTOs', () => {
+  it('planches prévues: null or an integer 1 to 999, on create and update', async () => {
+    for (const cls of [CreateChapterDto, UpdateChapterDto]) {
+      for (const ok of [1, 999, null]) expect(await invalid(cls, { targetPages: ok })).toEqual([]);
+      for (const bad of [0, 1000, 1.5, '12']) expect(await invalid(cls, { targetPages: bad })).toEqual(['targetPages']);
+    }
+  });
+
+
   it('caps the work résumé at 600 characters (5C)', async () => {
     expect(await invalid(UpdateProjectInfoDto, { synopsis: 'a'.repeat(600) })).toEqual([]);
     expect(await invalid(UpdateProjectInfoDto, { synopsis: 'a'.repeat(601) })).toEqual(['synopsis']);

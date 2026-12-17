@@ -95,7 +95,7 @@ export default function ToutLeTome() {
             rows,
             numbered,
             validated,
-            planned: Math.max(c.targetPages, numbered),
+            planned: Math.max(c.targetPages ?? 0, numbered),
             done: rows.length > 0 && validated === numbered,
           };
         }),

@@ -21,7 +21,7 @@ import type {
 import {
   CONTENT_WARNINGS,
   PROJECT_RHYTHMS,
-  DEFAULT_TARGET_PAGES,
+  TARGET_PAGES_MAX,
   PAGE_STAGES,
   UNPUBLISH_LOCK_MS,
   chapterProgressPct,
@@ -45,12 +45,9 @@ const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
 /** R3-4 — retries left for the residual READ COMMITTED overlap the in-statement number can still lose. */
 const QUICK_CREATE_ATTEMPTS = 5;
 
-/**
- * The wire may still CARRY a `targetPages: null` (R2-7's "clear the target" body, retired by R3-2),
- * so the service answers with its own French 400 instead of class-validator's shape error.
- */
-type CreateChapterBody = Omit<CreateChapterRequest, 'targetPages'> & { targetPages?: number | null };
-type UpdateChapterBody = Omit<UpdateChapterRequest, 'targetPages'> & { targetPages?: number | null };
+// `targetPages: null` is live again (owner 2026-12-17): the planned length is optional and null clears it.
+type CreateChapterBody = CreateChapterRequest;
+type UpdateChapterBody = UpdateChapterRequest;
 
 type ProjectRow = {
   id: string;
@@ -69,7 +66,7 @@ type ChapterRow = {
   resume: string | null;
   status: string;
   likeCount: number;
-  targetPages: number;
+  targetPages: number | null;
   hasCover: boolean;
   coverImage: string | null;
   warnings: string[];
@@ -249,7 +246,7 @@ export class ChaptersService {
       title?: string;
       number?: number;
       resume?: string | null;
-      targetPages?: number;
+      targetPages?: number | null;
       hasCover?: boolean;
       coverImage?: string | null;
       warnings?: string[];
@@ -270,7 +267,7 @@ export class ChaptersService {
     // CS-6 — the « Couverture » toggle. A plain boolean field on the chapter, not a resource of its
     // own: the cover is always the first page, this only says whether the chapter opens on one.
     if (body.hasCover !== undefined) data.hasCover = Boolean(body.hasCover);
-    // R3-2: the planned length can no longer be cleared — `null` is a 400, like any non-positive value.
+    // The planned length is optional: null clears it, anything else is an integer 1 to 999.
     if (body.targetPages !== undefined) data.targetPages = assertTargetPages(body.targetPages);
     // Studio 5E — the chapter sheet.
     if (body.warnings !== undefined) data.warnings = assertWarnings(body.warnings);
@@ -563,19 +560,18 @@ export class ChaptersService {
 
 /** A chapter authored in the studio starts as a draft — publishing is PUB-1's job (the column default
  *  is `published` because DR-3 seeds reader chapters). */
-function chapterData(workId: string, title: string, number: number, resume: string | null, targetPages: number) {
+function chapterData(workId: string, title: string, number: number, resume: string | null, targetPages: number | null) {
   return { workId, title, number, resume, targetPages, status: 'draft' as const };
 }
 
 /**
- * « planches prévues »: a positive integer. R3-2 — omitted means the standard 20, and an explicit
- * `null` (R2-7's retired "clear the target") is a 400: the column is NOT NULL, there is nothing to
- * clear to.
+ * « planches prévues »: optional (owner 2026-12-17). Omitted or `null` means no target; otherwise an
+ * integer from 1 to TARGET_PAGES_MAX, anything else is a 400.
  */
-function assertTargetPages(value: number | null | undefined): number {
-  if (value === undefined) return DEFAULT_TARGET_PAGES;
-  if (value === null || !Number.isInteger(value) || value <= 0) {
-    throw new BadRequestException('Le nombre de planches prévues doit être un entier positif.');
+function assertTargetPages(value: number | null | undefined): number | null {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || value < 1 || value > TARGET_PAGES_MAX) {
+    throw new BadRequestException('Le nombre de planches prévues doit être un entier de 1 à 999.');
   }
   return value;
 }
@@ -632,9 +628,9 @@ function toPageRef(p: PageRow, thumbs: Map<string, string | null>): ChapterPageR
 
 function toChapterDto(c: ChapterRow, projectId: string, pages: ChapterPageRef[]): ChapterDto {
   const done = pages.filter((p) => p.stage === TERMINAL_STAGE).length;
-  // R2-7/R3-2: progress is done ÷ PLANNED length, through the ONE shared formula the kanban board
-  // also uses (R3-3), so the server value and the board's local recomputation cannot drift.
-  const progressPct = chapterProgressPct(done, c.targetPages);
+  // Progress is done ÷ PLANNED length (the existing planches when none is planned), through the ONE
+  // shared formula the kanban board also uses (R3-3), so the two cannot drift.
+  const progressPct = chapterProgressPct(done, c.targetPages ?? pages.length);
   return {
     id: c.id,
     projectId,

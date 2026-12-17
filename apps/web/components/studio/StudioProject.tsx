@@ -143,11 +143,20 @@ export default function StudioProject({ children }: { children: React.ReactNode 
     (id: string, number?: number) => {
       const n = workspace?.chapters.find((x) => x.id === id)?.number ?? number;
       if (n === undefined) return;
+      // Task 28 — the Cases editor's document is one planche of one chapter: picking another chapter there
+      // (the rail beside it, the bar) opens that chapter's first planche, or its scenario when it has none.
+      const editing = pathname.match(/^\/projet\/[^/]+\/editeur\/([^/]+)/)?.[1];
+      const editedPage = editing ? workspace?.pages.find((p) => p.id === editing) : undefined;
+      if (editedPage && editedPage.chapterId !== id) {
+        const first = workspace!.pages.filter((p) => p.chapterId === id).sort((a, b) => a.position - b.position)[0];
+        router.push(first ? `/projet/${slug}/editeur/${first.id}?ch=${n}` : `/projet/${slug}?tab=scenario&ch=${n}`);
+        return;
+      }
       const qs = new URLSearchParams(search.toString());
       qs.set('ch', String(n));
       router.replace(`${pathname}?${qs.toString()}`, { scroll: false });
     },
-    [workspace, search, pathname, router],
+    [workspace, search, pathname, router, slug],
   );
 
   const chapterPages = useMemo(

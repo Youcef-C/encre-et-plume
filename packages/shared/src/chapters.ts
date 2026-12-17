@@ -8,11 +8,8 @@ import type { PageFileTag } from './projects.js';
 
 export type ChapterStatusLabel = 'en_cours' | 'publie';
 
-/**
- * R3-2 — every chapter has a planned length. 20 planches is the standard manga chapter and the
- * column default, so a chapter nobody planned by hand still shows a real percentage and a real bar.
- */
-export const DEFAULT_TARGET_PAGES = 20;
+/** The planned length is optional (null = none): a whole number of planches from 1 to this cap. */
+export const TARGET_PAGES_MAX = 999;
 
 /**
  * R3-3 — the ONE progress formula. Used by the API derivation *and* by the kanban board, which
@@ -93,11 +90,11 @@ export interface ChapterDto {
   status: ChapterStatusLabel;
   /**
    * 0..100, `chapterProgressPct(done, targetPages)` where `done` = linked cards at the terminal
-   * PageStage. Derived, never stored. **R3-2: never null** — every chapter has a target.
+   * PageStage. Derived, never stored. With no target it is measured against the existing planches.
    */
   progressPct: number;
-  /** « PLANCHES PRÉVUES » — the chapter's planned length. R3-2: NOT NULL, defaults to 20. */
-  targetPages: number;
+  /** « PLANCHES PRÉVUES » — the chapter's planned length, optional (null = none planned). */
+  targetPages: number | null;
   plancheCount: number; // derived — count of linked board cards
   likeCount: number; // denormalized; DR-9 owns the writes
   pages: ChapterPageRef[]; // R8-1 — slot order (`position` asc)
@@ -147,8 +144,8 @@ export interface CreateChapterRequest {
   title?: string;
   number?: number;
   resume?: string;
-  /** R3-2 — a positive integer; omitted means the default 20, never "no planned length". */
-  targetPages?: number;
+  /** Optional planned length: an integer 1 to 999; omitted or null means none. */
+  targetPages?: number | null;
 }
 
 /**
@@ -170,8 +167,8 @@ export interface UpdateChapterRequest {
   /** CS-6 — « Couverture » toggle. Rides the existing chapter PATCH rather than a route of its own:
    *  it is one more chapter field, not a resource. */
   hasCover?: boolean;
-  /** R3-2 — a positive integer. It can no longer be CLEARED: the column is NOT NULL. */
-  targetPages?: number;
+  /** An integer 1 to 999, or null to clear the planned length. */
+  targetPages?: number | null;
   // ── Studio 5E « La fiche du chapitre » ──
   /** F-10 media reference (kind `cover`) — never bytes; null clears the chapter cover. */
   coverImage?: { mediaId: string } | null;

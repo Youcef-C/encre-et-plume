@@ -1,6 +1,8 @@
 // Studio 5A « Ce qui pèse » — the chapter's files in two groups (current / previous), the row data
 // (type, planche number, tags), the storage card, and the import modal's type → destination mapping.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetHistoryResponse, AssetItem, AssetListResponse, AssetUsageResponse, ProjectWorkspaceResponse, WorkspacePage } from '@encre-et-plume/shared';
@@ -168,6 +170,38 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
     expect(screen.queryByRole('button', { name: '＋ Importer' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Actions pour P02_encrage.psd' }));
     expect(screen.queryByRole('menuitem', { name: /Supprimer/ })).not.toBeInTheDocument();
+  });
+
+  // Owner (task 28, item 6): each version section is collapsible from its whole header, and the header
+  // stands apart from the rows (the design system's table head: --paper fill, 2px ink rule).
+  it('a section header folds and unfolds only its own rows, keeping its name and count', async () => {
+    render(<FichiersTab />);
+    await groupRow('Versions précédentes');
+    const prevHead = screen.getByRole('button', { name: /^Versions précédentes 1 fichier/ });
+    const currentHead = screen.getByRole('button', { name: /^Version courante 4 fichiers/ });
+    for (const head of [prevHead, currentHead]) expect(head).toHaveAttribute('aria-expanded', 'true'); // all open at first
+    const body = document.getElementById(prevHead.getAttribute('aria-controls')!)!;
+    const prevRow = screen.getAllByRole('row').find((r) => r.hasAttribute('data-asset-version'))!;
+    expect(body).toContainElement(prevRow);
+
+    await userEvent.click(prevHead);
+    expect(prevHead).toHaveAttribute('aria-expanded', 'false');
+    expect(prevRow).not.toBeVisible();
+    expect(prevHead).toHaveTextContent('Versions précédentes 1 fichier'); // still named and counted
+    expect(screen.getAllByRole('row').find((r) => r.hasAttribute('data-asset-card'))).toBeVisible(); // the other section stays
+
+    prevHead.focus();
+    await userEvent.keyboard('{Enter}'); // a real button: the keyboard opens it again
+    expect(prevHead).toHaveAttribute('aria-expanded', 'true');
+    expect(prevRow).toBeVisible();
+  });
+
+  it('a section header takes the table-head treatment (paper fill, 2px ink rule)', () => {
+    const css = readFileSync(join(__dirname, '../components/studio/fichiers.css'), 'utf8');
+    const at = css.indexOf('.ep-fichiers-group {');
+    const rule = css.slice(at, css.indexOf('}', at));
+    expect(rule).toMatch(/background: var\(--paper\);/);
+    expect(rule).toMatch(/border-bottom: 2px solid var\(--ink\);/);
   });
 
   describe('« Importer des fichiers »', () => {

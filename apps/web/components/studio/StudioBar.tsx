@@ -268,10 +268,11 @@ export default function StudioBar(props: StudioBarProps) {
       )}
       <MessagesControl />
       <span className="ep-studio-sep" aria-hidden="true" />
-      <AccountMenu variant="studio" />
+      {/* Owner 2026-12-17: right left of the account menu. */}
       <Link href="/" className="ep-studio-ctl ep-studio-ctl--quiet ep-studio-ctl--tall ep-studio-hide-sm" style={{ fontWeight: 700 }}>
         ‹ Retour au site
       </Link>
+      <AccountMenu variant="studio" />
     </div>
   );
 }

@@ -281,9 +281,14 @@ export default function Atelier({ pageId }: { pageId: string }) {
     setFileMenu({ x: r.left, y: r.bottom + 6 });
   };
   const barFile = shownFile ? fileLabel(shownFile).toUpperCase() : null;
+  const backHref = chapter ? `/projet/${slug}?ch=${chapter.number}` : `/projet/${slug}`;
   useEffect(() => {
     setBarExtra(
       <>
+        {/* Owner 2026-12-17: back to the planches strip, same chapter (the fiches' « Retour aux planches » target). */}
+        <Link href={backHref} className="ep-atelier-bar-back" aria-label="Retour aux planches">
+          ‹ Retour
+        </Link>
         <span className="ep-atelier-bar-planche">Planche {num}</span>
         {barFile && (
           <button type="button" className="ep-atelier-bar-file" aria-haspopup="menu" aria-label={`Fichier affiché : ${barFile}, v${shownVersion}`} onClick={(e) => openFileMenuRef.current(e.currentTarget)}>
@@ -292,7 +297,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
         )}
       </>,
     );
-  }, [setBarExtra, num, barFile, shownVersion]);
+  }, [setBarExtra, num, barFile, shownVersion, backHref]);
   useEffect(() => () => setBarExtra(null), [setBarExtra]);
 
   // ── writes ──────────────────────────────────────────────────────────────────

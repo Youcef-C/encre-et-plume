@@ -6,7 +6,8 @@
 // caseBlock is `isolating` so Backspace/Enter at block edges can never merge two cases — the
 // "structure preserved on edit" acceptance criterion becomes a schema guarantee, not app code.
 import { Extension, Node } from '@tiptap/core';
-import { Selection } from '@tiptap/pm/state';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import { Selection, type Transaction } from '@tiptap/pm/state';
 import type { Editor, Extensions, JSONContent } from '@tiptap/react';
 import { CommentHighlight } from './comment-highlight';
 import { PaginationExtension } from './pagination';
@@ -76,9 +77,12 @@ const CaseBlock = Node.create({
       btn.addEventListener('mousedown', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (typeof getPos !== 'function') return;
+        // Read-only (no « Écriture », view-as): the server refuses the change, the local doc would diverge.
+        if (!editor.isEditable || typeof getPos !== 'function') return;
         const pos = getPos();
         if (pos == null) return;
+        const guard = editor.extensionManager.extensions.find((x) => x.name === 'emptyCaseEnter')?.options as CaseRemovalOptions | undefined;
+        if (guard && shiftsAttachments(guard, editor.state.doc.nodeAt(pos)?.attrs.no)) return guard.onRemovalRefused(CASE_REMOVAL_REFUSED);
         removeCase(editor, pos);
       });
 
@@ -120,8 +124,79 @@ export function appendCase(editor: Editor): void {
   editor.chain().insertContentAt(pos, emptyCaseJson(nextNo)).focus(pos + 3).run();
 }
 
+/** Task 28 (owner) — « Shift+Enter » runs « ＋ Ajouter une case » in the case editor. Above StarterKit's
+ *  HardBreak (priority 100) so its Shift+Enter line break never fires there. Cases mode only: the chapter
+ *  scenario keeps the line break. */
+export const AddCaseShortcut = Extension.create({
+  name: 'addCaseShortcut',
+  priority: 1000,
+  addKeyboardShortcuts() {
+    return {
+      'Shift-Enter': () => {
+        appendCase(this.editor);
+        return true;
+      },
+    };
+  },
+});
+
+type CaseRemovalOptions = {
+  /** The case numbers a comment or correction is filed on (live). */
+  commentedCases: () => number[];
+  /** Tells the person why the trash button removed nothing. */
+  onRemovalRefused: (message: string) => void;
+};
+
+export const CASE_REMOVAL_REFUSED = 'Impossible de supprimer cette case : elle ou une case suivante a des commentaires ou des corrections.';
+
+/** The one guard of both removal paths (Enter, the trash button). Comments and corrections point at a case
+ *  by NUMBER and nothing rewrites it on a renumber, so removing case `no` would slide its own and every later
+ *  case's onto the wrong case. Open-ended (`>=`): numbers can have gaps after concurrent removals.
+ *  ponytail: number-keyed, refuses rather than remaps; stable case ids on the comment are the real cure. */
+function shiftsAttachments(options: CaseRemovalOptions, no: number): boolean {
+  return options.commentedCases().some((c) => c >= no);
+}
+
+/** Task 28b (owner) — plain Enter in an EMPTY case that is not the first removes it (removeCase: caret at
+ *  the end of the previous case, renumbered, one undoable change). A case with text, the first case, or a
+ *  removal `shiftsAttachments` refuses keeps Enter's usual line split. Cases mode only. Its options also
+ *  hold the trash button's guard (the CaseBlock NodeView reads them). */
+export const EmptyCaseEnter = Extension.create<CaseRemovalOptions>({
+  name: 'emptyCaseEnter',
+  priority: 1000,
+  addOptions() {
+    return { commentedCases: () => [], onRemovalRefused: () => {} };
+  },
+  addKeyboardShortcuts() {
+    return {
+      Enter: () => {
+        const { selection } = this.editor.state;
+        const { $from } = selection;
+        if (!selection.empty || $from.depth < 1 || $from.index(0) === 0) return false;
+        const node = $from.node(1);
+        if (node.type.name !== 'caseBlock' || !isEmptyCase(node)) return false;
+        if (shiftsAttachments(this.options, node.attrs.no as number)) return false;
+        removeCase(this.editor, $from.before(1));
+        return true;
+      },
+    };
+  },
+});
+
+/** Only empty lines in its fields: nothing typed, only the placeholders show. */
+function isEmptyCase(node: PMNode): boolean {
+  let empty = true;
+  node.descendants((child) => {
+    if (child.type.name === 'caseDescription' || child.type.name === 'caseDialogue') return true;
+    if (!child.isTextblock || child.content.size > 0) empty = false;
+    return false;
+  });
+  return empty;
+}
+
 /** Item 19 — remove the caseBlock at `pos`, then renumber the survivors 1..N so the "CASE N" labels
- *  and comment anchors stay contiguous (and appendCase's next-number is never a collision). */
+ *  and comment anchors stay contiguous (and appendCase's next-number is never a collision). One
+ *  transaction (task 28b): a single undo step and a single collaborative change. */
 export function removeCase(editor: Editor, pos: number): void {
   if (editor.state.doc.childCount <= 1) return; // keep at least one case (schema: caseBlock+)
   const node = editor.state.doc.nodeAt(pos);
@@ -130,21 +205,26 @@ export function removeCase(editor: Editor, pos: number): void {
   // Land the caret in the nearest text before the removed case so focus/scroll stay put.
   const near = Selection.findFrom(tr.doc.resolve(Math.min(pos, tr.doc.content.size)), -1, true);
   if (near) tr.setSelection(near);
+  renumberIn(tr);
   editor.view.dispatch(tr);
-  renumberCases(editor);
 }
 
 /** Set each caseBlock's `no` to its 1-based position. */
 export function renumberCases(editor: Editor): void {
-  const tr = editor.state.tr;
+  const tr = renumberIn(editor.state.tr);
+  if (tr.docChanged) editor.view.dispatch(tr);
+}
+
+function renumberIn(tr: Transaction): Transaction {
   let i = 0;
-  editor.state.doc.forEach((child, offset) => {
+  // Attribute steps keep every size, so the offsets of the doc being walked stay valid.
+  tr.doc.forEach((child, offset) => {
     if (child.type.name === 'caseBlock') {
       i += 1;
       if (child.attrs.no !== i) tr.setNodeAttribute(offset, 'no', i);
     }
   });
-  if (tr.docChanged) editor.view.dispatch(tr);
+  return tr;
 }
 
 // Item 25 — Backspace at the start of an EMPTY case-field line would default-`joinBackward`, flinging
