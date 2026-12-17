@@ -1,0 +1,261 @@
+/* Task 36: the statistics pages (Tendances and the admin « Statistiques »): layout and the chart kit. Tokens only, so
+   light and dark both follow; red is the hover/focus highlight (a state), never a series colour. */
+
+/* Task 34: one column of full-width blocks. On Tendances the dashboard's desktop `.ed-body` (row, flex-start) would
+   shrink-wrap every block to its content; two classes outrank it at every width. */
+.tr-body,
+.ed-body.tr-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+/* « Chiffres clés »: five in a row from 1024px (the side panel leaves ~690 to ~1100px, auto-fit alone would give 4 + 1
+   or 3 + 2 there), below it 3 + 2 at 768px, then 2, then 1 at 375px. */
+.tr-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+/* The sections under « Lectures par jour », the ranked tables included: one column, two from 1024px. */
+.tr-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .tr-kpis {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .tr-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The period and filters band; everything wraps on a phone, tap targets stay 44px. */
+.st-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 16px;
+}
+.st-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.st-tap {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 12px;
+  padding: 9px 13px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.st-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.st-dates label,
+.st-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 0;
+}
+.st-dates .ep-input {
+  min-height: 44px;
+}
+.st-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--red-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.st-chips {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A section's head: title, note, then the CSV link pushed to the end. */
+.st-head {
+  padding: 12px 16px;
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.st-note {
+  font-size: 12px;
+  color: var(--muted2);
+}
+.st-export {
+  margin-left: auto;
+}
+.st-none {
+  padding: 18px 16px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.st-more {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 1024px) and (pointer: fine) {
+  /* Dense desktop, like the admin tables; touch keeps 44px. */
+  .st-more .st-tap,
+  .st-head .st-tap {
+    min-height: 28px;
+    padding: 4px 10px;
+  }
+}
+
+/* The admin funnel's definitions under its bars. */
+.st-defs {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 12px 16px 14px;
+  font-size: 12px;
+  color: var(--muted2);
+}
+.st-defs dt {
+  font-weight: 700;
+  color: var(--ink);
+}
+.st-defs dd {
+  margin: 0;
+}
+
+/* Vertical bars: a 44px y-axis beside a fluid plot. */
+.st-vchart {
+  padding: 16px;
+  min-width: 0;
+}
+.st-vplot {
+  display: flex;
+  min-width: 0;
+}
+.st-yaxis {
+  flex: none;
+}
+.st-plot {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: visible;
+}
+.st-yaxis text,
+.st-xaxis text {
+  fill: var(--muted2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.st-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.st-prev {
+  fill: none;
+  stroke: var(--muted2);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.st-val,
+.st-hfill {
+  transition: fill 0.12s ease;
+}
+.st-hit {
+  cursor: default;
+  outline: none;
+}
+.st-hit:focus-visible {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.st-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted2);
+}
+.st-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.st-swatch {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  box-sizing: border-box;
+}
+.st-swatch-prev {
+  border: 1px dashed var(--muted2);
+}
+
+/* Horizontal bars: name, track, figures; rows reach 44px and wrap the track under the name on a phone. */
+.st-hlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.st-hrow {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 44px;
+  box-sizing: border-box;
+  outline: none;
+}
+.st-hrow:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.st-hname {
+  flex: 1 1 110px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.st-htrack {
+  flex: 2 1 120px;
+  min-width: 0;
+}
+.st-hbg {
+  fill: var(--chip);
+}
+.st-hval {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-val,
+  .st-hfill {
+    transition: none;
+  }
+}

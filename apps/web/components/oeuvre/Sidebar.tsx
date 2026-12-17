@@ -4,11 +4,17 @@
 // « Détails », then (ShareReportBox) « Avertissements ». Funding goals are real data the redesign
 // does not draw — kept as one more surface card in the same idiom. One file for the small,
 // always-co-rendered sections (ponytail). The creative team moved to the hero credits.
+// Task 24: the « Édition » card (EditorCard), the publisher tools, is one more card in the same idiom.
 import { useEffect, useState } from 'react';
-import type { FundingGoalDto } from '@encre-et-plume/shared';
-import { getSupportTiers } from '../../lib/api';
+import type { AccountSummary, FundingGoalDto, WorkDetail } from '@encre-et-plume/shared';
+import { getScoutState, getSupportTiers, scoutWork, unscoutWork } from '../../lib/api';
+import { apiErrorMessage } from '../../lib/apiError';
 import { sinceLabel, formatEuros } from '../../lib/work';
 import SupportChooser from '../soutien/SupportChooser';
+import EditorContactModal from '../espace-editeur/EditorContactModal';
+import { CheckIcon, PlusIcon } from '../icons';
+import Toast from '../Toast';
+import { useReadOnly } from '../../lib/viewAs';
 
 export const asideCard: React.CSSProperties = { background: 'var(--surface)', borderRadius: 4, padding: 17 };
 export const asideEyebrow: React.CSSProperties = {
@@ -118,5 +124,78 @@ export function FundingGoals({ goals }: { goals: FundingGoalDto[] }) {
         ))}
       </div>
     </div>
+  );
+}
+
+/** Task 24 « Édition »: the publisher tools on a work page. The page shows it to verified publishers and admins only
+ *  (`useStaffView`, the viewed role); the API re-checks. « Ajouter à À repérer » is optimistic and rolls back with a
+ *  toast; « Contacter les artistes » opens the publisher space's contact flow, addressed to the credited creators. */
+export function EditorCard({ work, account }: { work: Pick<WorkDetail, 'id' | 'title' | 'team'>; account: AccountSummary | null }) {
+  const [scouted, setScouted] = useState<boolean | null>(null); // null until read
+  const { lock } = useReadOnly(); // Task 25
+  const [busy, setBusy] = useState(false);
+  const [contact, setContact] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getScoutState(work.id)
+      .then((r) => live && setScouted(r.scouted))
+      .catch(() => live && setScouted(false)); // an add is idempotent, so a wrong « false » costs nothing
+    return () => {
+      live = false;
+    };
+  }, [work.id]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+  // One entry per person (a creator can hold two credits), never the viewer.
+  const members = [...new Map(work.team.filter((m) => m.id !== account?.id).map((m) => [m.id, m])).values()];
+
+  async function toggle() {
+    const was = !!scouted;
+    setScouted(!was);
+    setBusy(true);
+    try {
+      await (was ? unscoutWork(work.id) : scoutWork(work.id));
+    } catch (e) {
+      setScouted(was);
+      setToast(apiErrorMessage(e, "Impossible d'enregistrer dans À repérer."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="oeuvre-editor-title" style={{ ...asideCard, display: 'flex', flexDirection: 'column', gap: 11 }}>
+      <div id="oeuvre-editor-title" style={asideEyebrow}>
+        Édition
+      </div>
+      <button
+        type="button"
+        onClick={() => void toggle()}
+        aria-pressed={!!scouted}
+        disabled={scouted === null || busy}
+        {...lock}
+        className="ep-btn-secondary ep-oeuvre-tap"
+        style={{ width: '100%', fontSize: 12, padding: 9, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+      >
+        {scouted ? <CheckIcon size={13} /> : <PlusIcon size={13} />}
+        {scouted ? "Retirer d'À repérer" : 'Ajouter à À repérer'}
+      </button>
+      <button
+        type="button"
+        onClick={() => setContact(true)}
+        disabled={members.length === 0}
+        {...lock}
+        className="ep-btn-dark ep-oeuvre-tap"
+        style={{ width: '100%', fontSize: 12, padding: 9 }}
+      >
+        Contacter les artistes
+      </button>
+      {contact && <EditorContactModal workTitle={work.title} members={members} onClose={() => setContact(false)} />}
+      <Toast message={toast} />
+    </section>
   );
 }

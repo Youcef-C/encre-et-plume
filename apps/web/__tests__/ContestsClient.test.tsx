@@ -1,17 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
 import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => nav }));
+vi.mock('next/navigation', () => ({ useRouter: () => nav, usePathname: () => '/admin/concours', useSearchParams: () => new URLSearchParams() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => <a href={href} {...rest}>{children}</a>,
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
   getMyContests: vi.fn(), createContest: vi.fn(), getMyContest: vi.fn(), getOrganizerContestEntries: vi.fn(), publishContest: vi.fn(), rankContestEntries: vi.fn(),
-  getAdminArticles: vi.fn(), searchPeople: vi.fn(), addContestReviewer: vi.fn(), createAdminContest: vi.fn(), getAdminContests: vi.fn(),
+  getAdminArticles: vi.fn(), searchPeople: vi.fn(), addContestReviewer: vi.fn(), createAdminContest: vi.fn(), getAdminContests: vi.fn(), adminList: vi.fn(), adminExportUrl: vi.fn(() => '/export'),
 }));
 
 import * as api from '../lib/api';
@@ -33,6 +34,7 @@ describe('ContestsClient (PE-6)', () => {
     render(<ContestsClient />);
     expect(await screen.findByRole('link', { name: 'Prix du jeune mangaka' })).toHaveAttribute('href', '/espace-editeur/concours/c1');
     expect(screen.getByText('Brouillon')).toBeInTheDocument();
+    expect(screen.queryByText('Espace édition')).toBeNull(); // Task 23 polish: the side panel names the space
   });
 
   it('creates a draft from the « Lancer un concours » dialog', async () => {
@@ -50,6 +52,27 @@ describe('ContestsClient (PE-6)', () => {
     await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
     const sent = vi.mocked(api.createContest).mock.calls[0][0];
     expect(sent).toMatchObject({ title: 'Prix du jeune mangaka', contentTypes: ['manga'], prizes: ['1re place : Une rencontre'], participation: 'solo' });
+  });
+
+  it('AD-8: the description and the rules are written in rich text editors and sent as HTML', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.createContest).mockResolvedValue(contest());
+    render(<ContestsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Lancer un concours' }));
+    const editorOf = async (name: string) => ((await screen.findByRole('textbox', { name })) as HTMLElement & { editor: Editor }).editor;
+    const desc = await editorOf('Description');
+    const rules = await editorOf('Règlement et conditions');
+    expect(screen.getByText('0 / 4 000 caractères')).toBeInTheDocument();
+    expect(screen.getByText('0 / 8 000 caractères')).toBeInTheDocument();
+    act(() => void desc.commands.insertContent('<h2>Le thème</h2>'));
+    act(() => void rules.commands.insertContent('<ol><li><p>Une planche</p></li></ol>'));
+    await user.type(screen.getByLabelText('Titre'), 'Prix du jeune mangaka');
+    await user.type(screen.getByLabelText('Thème'), 'Premiers pas');
+    await user.type(screen.getByLabelText('Date limite'), '2027-03-01');
+    await user.type(screen.getByLabelText('Récompense, 1re place'), 'Une rencontre');
+    await user.click(screen.getByRole('button', { name: 'Créer le brouillon' }));
+    expect(vi.mocked(api.createContest).mock.calls[0][0]).toMatchObject({ description: '<h2>Le thème</h2>', rules: '<ol><li><p>Une planche</p></li></ol>' });
   });
 
   const fillBrief = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -149,7 +172,7 @@ describe('ContestsClient (PE-6)', () => {
 
   it('PE-6: a platform contest carries the Encre & Plume banner, no house option', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.adminList).mockResolvedValue({ items: [], total: 0, page: 1, size: 25 });
     render(<ContestsClient staff />);
     await user.click(await screen.findByRole('button', { name: '＋ Nouveau concours' }));
     expect(screen.queryByRole('checkbox', { name: /bannière de ma maison/ })).toBeNull();

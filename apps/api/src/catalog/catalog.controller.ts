@@ -26,7 +26,10 @@ export class CatalogController {
   @Get('catalog')
   @UseGuards(OptionalSessionGuard)
   async catalog(@Query() query: Record<string, unknown>, @Req() req: AuthRequest): Promise<CatalogResponse> {
-    const res = await this.catalogService.findWorks(parseCatalogQuery(query));
+    const q = parseCatalogQuery(query);
+    // Task 24 « Repérées »: the viewer's own picks, for a verified editor or an admin only (from the DB); ignored for anyone else.
+    const scoutedBy = q.reperees && req.accountId && (await this.catalogService.mayScout(req.accountId)) ? req.accountId : undefined;
+    const res = await this.catalogService.findWorks({ ...q, reperees: undefined }, scoutedBy);
     const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     if (!hc) return res;
     // total stays global (D10) — a filtered page may render fewer cards.

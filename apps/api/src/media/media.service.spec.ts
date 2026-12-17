@@ -15,6 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE } from '../maintenance/sweep';
+import { requestContext } from '../observability/request-context';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -210,6 +211,21 @@ describe('MediaService', () => {
       await expect(
         service.requestUpload('acc-1', { kind: 'application_document', contentType: 'application/pdf', size: 2048 }),
       ).resolves.toBeDefined();
+    });
+
+    it('AD-8: the article_document kind takes a PDF or a plain-text file only, public (articles and contests are public)', async () => {
+      for (const contentType of ['application/pdf', 'text/plain']) {
+        prisma.media.create.mockResolvedValue(makeMedia({ kind: 'article_document' }));
+        await service.requestUpload('acc-1', { kind: 'article_document', contentType, size: 2048 });
+      }
+      expect(prisma.media.create.mock.calls.map((c) => [c[0].data.kind, c[0].data.visibility, c[0].data.bucketKey.split('.').pop()])).toEqual([
+        ['article_document', 'public', 'pdf'],
+        ['article_document', 'public', 'txt'],
+      ]);
+      for (const contentType of ['image/png', 'text/html', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']) {
+        await expect(service.requestUpload('acc-1', { kind: 'article_document', contentType, size: 2048 })).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(prisma.media.create).toHaveBeenCalledTimes(2);
     });
 
     it('rejects image types for a document kind (PDF-only)', async () => {
@@ -445,6 +461,29 @@ describe('MediaService', () => {
       expect(typeof result.expiresIn).toBe('number');
     });
 
+    describe('Task 25: in « Voir en tant que »', () => {
+      const viewing = <T>(fn: () => Promise<T>) => requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-1' } }, fn);
+
+      it('a private message attachment answers 403 « Messages privés » (AD-11), no URL signed', async () => {
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'private', kind: 'attachment', bucketKey: 'attachment/acc-1/m.png' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).rejects.toMatchObject({ status: 403, response: expect.objectContaining({ error: 'VIEW_AS_PRIVATE_MESSAGES' }) });
+        expect(s3.presignGet).not.toHaveBeenCalled();
+      });
+
+      it('another private document (an application file) answers 403 « Document privé »', async () => {
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'private', kind: 'application_document' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).rejects.toMatchObject({ status: 403, response: expect.objectContaining({ error: 'VIEW_AS_PRIVATE_FILE' }) });
+        expect(s3.presignGet).not.toHaveBeenCalled();
+      });
+
+      it('a Studio file (asset) and public media stay viewable', async () => {
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'private', kind: 'asset' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).resolves.toMatchObject({ url: 'https://minio/signed-get' });
+        prisma.media.findUnique.mockResolvedValue(makeMedia({ visibility: 'public' }));
+        await expect(viewing(() => service.signedUrl('acc-1', 'media-1'))).resolves.toMatchObject({ url: 'https://cdn/avatar/acc-1/media-1.jpg' });
+      });
+    });
+
     // MC-9: message attachments are private but readable by every conversation participant, not only the owner.
     it('MC-9: issues a presigned GET for a NON-owner who participates in a conversation with this attachment', async () => {
       prisma.media.findUnique.mockResolvedValue(
@@ -532,6 +571,19 @@ describe('MediaService', () => {
           where: expect.objectContaining({ id: { not: 'm1' } }),
         }),
       );
+    });
+
+    it('Task 35: the same cleanup for a house logo, under its own kind and key prefix', async () => {
+      const m3 = makeMedia({ id: 'm3', kind: 'house_logo', bucketKey: 'house_logo/acc-1/m3.png' });
+      prisma.media.findMany.mockResolvedValue([m3]);
+      prisma.media.deleteMany.mockResolvedValue({ count: 1 });
+
+      await service.deleteOwnerAvatarMedia('acc-1', 'm4', 'house_logo');
+
+      expect(prisma.media.findMany).toHaveBeenCalledWith({ where: { ownerId: 'acc-1', kind: 'house_logo', id: { not: 'm4' } } });
+      expect(s3.deleteObject).toHaveBeenCalledWith('house_logo/acc-1/m3.png');
+      expect(s3.deleteObject).toHaveBeenCalledWith('house_logo/acc-1/m3/web.webp');
+      expect(prisma.media.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['m3'] } } });
     });
 
     it('does nothing when no avatar media exist', async () => {
@@ -682,7 +734,8 @@ describe('MediaService', () => {
     });
 
     it('work and project kinds are never personal: co-creators\' pages, assets, covers, illustrations, contest and call files keep their bytes', () => {
-      expect([...PERSONAL_MEDIA_KINDS].sort()).toEqual(['application_document', 'application_sample', 'attachment', 'avatar', 'portfolio']);
+      // Task 35: a house logo is the publisher's own, it goes with the account.
+      expect([...PERSONAL_MEDIA_KINDS].sort()).toEqual(['application_document', 'application_sample', 'attachment', 'avatar', 'house_logo', 'portfolio']);
     });
 
     it('no-ops when owner has no media', async () => {

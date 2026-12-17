@@ -86,6 +86,28 @@
     width: 266px;
     flex-shrink: 0;
   }
+  /* Task 23: inside the staff side panel the content is narrower than the viewport, so the dashboard's rail wraps
+     under the main column whenever the two no longer fit side by side (a viewport query cannot tell). */
+  .ed-body--rail {
+    flex-wrap: wrap;
+  }
+  .ed-body--rail > .ed-main {
+    flex: 999 1 560px;
+  }
+  .ed-body--rail > .ed-aside {
+    flex: 1 1 266px;
+    width: auto;
+  }
+}
+
+/* Task 23: inside the staff side panel's content, the shell already draws the page gutters. */
+.adm-content .ed-head,
+.adm-content .ed-body {
+  padding-left: 0;
+  padding-right: 0;
+}
+.adm-content .ed-head {
+  padding-top: 0;
 }
 
 @media (max-width: 560px) {

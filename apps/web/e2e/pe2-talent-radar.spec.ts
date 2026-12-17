@@ -57,3 +57,36 @@ test('no match shows the empty state; a failure offers a retry', async ({ page }
   await page.getByRole('button', { name: 'Réessayer' }).click();
   await expect(page.getByText('Aucun talent ne correspond à ces filtres.')).toBeVisible();
 });
+
+test('Task 33: the editor sets the editorial line the compatibility reads, then the radar refetches', async ({ page }) => {
+  await asEditor(page);
+  let talentFetches = 0;
+  let saved: unknown = null;
+  await page.route(`${API}/editeur/talents?**`, (route) => {
+    talentFetches += 1;
+    const editorialCompatibility = saved ? 100 : null;
+    return route.fulfill({ json: { items: [{ ...TALENT, editorialCompatibility }], total: 1, page: 1, pageSize: 20 } });
+  });
+  await page.route(`${API}/editeur/editorial-line`, (route) => {
+    if (route.request().method() === 'PUT') {
+      saved = route.request().postDataJSON();
+      return route.fulfill({ json: { tags: ['Josei'], profileTags: [] } });
+    }
+    return route.fulfill({ json: { tags: [], profileTags: [] } });
+  });
+  await page.goto('/espace-editeur/talents');
+  const band = page.getByRole('region', { name: 'Votre ligne éditoriale' });
+  await expect(band.getByText('Définissez votre ligne éditoriale pour voir la compatibilité des talents.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'À définir' }).click();
+  const input = band.getByRole('combobox', { name: 'Ajouter un genre ou une étiquette' });
+  await expect(input).toBeFocused();
+  await input.fill('Josei');
+  await page.getByRole('option', { name: 'Josei' }).click();
+  const before = talentFetches;
+  await band.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect.poll(() => saved).toEqual({ tags: ['Josei'] });
+  await expect.poll(() => talentFetches).toBeGreaterThan(before);
+  await expect(page.getByLabel('Compatibilité avec votre ligne éditoriale : 100 pour cent')).toBeVisible();
+  await expect(band.getByText('Josei')).toBeVisible();
+});

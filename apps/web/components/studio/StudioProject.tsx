@@ -14,6 +14,7 @@ import ExportMenu from './ExportMenu';
 import StudioBar from './StudioBar';
 import { fmt, novelHref, stateOf } from './novel-kit';
 import './studio.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 export const STUDIO_TABS = [
   { key: 'planches', label: 'Planches' },
@@ -124,7 +125,13 @@ export default function StudioProject({ children }: { children: React.ReactNode 
     };
   }, [slug, account, sessionLoading, router, reloadKey]);
 
-  const workspace = state.kind === 'ready' ? state.data : null;
+  // Task 25: while an admin views the site as a member, the whole Studio reads as theirs but locked (the API refuses the writes anyway).
+  const { readOnly } = useReadOnly();
+  const workspace = useMemo(() => {
+    if (state.kind !== 'ready') return null;
+    if (!readOnly) return state.data;
+    return { ...state.data, viewer: { ...state.data.viewer, canWrite: false, canManage: false, canMerge: false, isLeader: false } };
+  }, [state, readOnly]);
   const chParam = search.get('ch');
   const chapter = useMemo(() => {
     if (!workspace) return null;

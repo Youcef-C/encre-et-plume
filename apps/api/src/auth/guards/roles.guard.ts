@@ -23,7 +23,8 @@ export class RolesGuard implements CanActivate {
     // ponytail: load only role+verified; never trust a claim from the JWT
     const account = await this.prisma.account.findUniqueOrThrow({ where: { id: req.accountId }, select: { role: true, verified: true } });
 
-    if (!required.includes(account.role as UserRole)) throw new ForbiddenException();
+    // Task 22: an admin holds every staff power (publisher space and moderation desk included).
+    if (account.role !== 'admin' && !required.includes(account.role as UserRole)) throw new ForbiddenException();
     // BE-AC5: editor surfaces additionally require verified === true
     if (account.role === 'editor' && !account.verified) throw new ForbiddenException();
 

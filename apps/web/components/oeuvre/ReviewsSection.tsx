@@ -27,6 +27,7 @@ import { XIcon } from '../icons';
 import { sectionTitle } from './SynopsisBlock';
 import { dotAvatar } from './Sidebar';
 import Parts from '../Parts';
+import { useReadOnly } from '../../lib/viewAs';
 import './oeuvre.css'; // also mounted by the Studio's Infos tab, away from the Œuvre page
 
 const messageOf = (e: unknown) => (e as Partial<ApiError>)?.message ?? 'Une erreur est survenue, réessayez.';
@@ -66,6 +67,7 @@ function Rating({ label, value, onChange }: { label: string; value: number; onCh
 /** « Votre avis » — the modal the redesign draws under « Laisser un avis »; prefilled when editing. */
 function ReviewModal({ workId, mine, onClose, onSaved }: { workId: string; mine: ReviewDto | null; onClose: () => void; onSaved: (r: ReviewDto & ReviewAggregates) => void }) {
   useScrollLock();
+  const { lock } = useReadOnly(); // Task 25
   const [story, setStory] = useState(mine?.storyRating ?? 0);
   const [art, setArt] = useState(mine?.artRating ?? 0);
   const [draft, setDraft] = useState(mine?.text ?? '');
@@ -140,7 +142,7 @@ function ReviewModal({ workId, mine, onClose, onSaved }: { workId: string; mine:
             <button type="button" onClick={onClose} className="ep-btn-secondary ep-oeuvre-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
               Annuler
             </button>
-            <button type="button" onClick={submit} disabled={pending} className="ep-btn-primary ep-oeuvre-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
+            <button type="button" onClick={submit} disabled={pending} {...lock} className="ep-btn-primary ep-oeuvre-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
               {pending ? 'Publication…' : 'Publier mon avis'}
             </button>
           </div>

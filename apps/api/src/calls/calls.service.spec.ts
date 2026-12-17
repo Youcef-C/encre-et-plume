@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { CallsService, parseCallsLimit } from './calls.service';
+import { CALL_FORBIDDEN_FOR_EDITOR, CallsService, parseCallsLimit } from './calls.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { QueueService } from '../queue/queue.service';
 import type { NotificationsService } from '../notifications/notifications.service';
@@ -382,6 +382,22 @@ describe('CallsService.createCall', () => {
     await expect(
       service.createCall('acc-1', DTO({ sampleMediaIds: ['a', 'b', 'c', 'd', 'e', 'f'] }) as never),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('403s an editor account and creates nothing', async () => {
+    prisma.account.findUnique.mockResolvedValue({ displayName: 'Maison X', role: 'editor' });
+    await expect(service.createCall('acc-1', DTO() as never)).rejects.toThrow(new ForbiddenException(CALL_FORBIDDEN_FOR_EDITOR));
+    expect(prisma.projectCall.create).not.toHaveBeenCalled();
+  });
+
+  it('seedFromProject skips an editor owner and still seeds a regular one', async () => {
+    prisma.account.findUnique.mockResolvedValue({ displayName: 'Maison X', role: 'editor' });
+    const seed = { projectId: 'p1', title: 'T', seats: { dessinateur: 1 }, genres: ['seinen'], description: 'd' };
+    await service.seedFromProject('acc-1', seed as never);
+    expect(prisma.projectCall.create).not.toHaveBeenCalled();
+    prisma.account.findUnique.mockResolvedValue({ displayName: 'Camille R.', role: 'utilisateur' });
+    await service.seedFromProject('acc-1', seed as never);
+    expect(prisma.projectCall.create).toHaveBeenCalledTimes(1);
   });
 
   it('rejects more than CALL_MAX_DOCUMENTS documents', async () => {

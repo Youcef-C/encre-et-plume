@@ -1,26 +1,12 @@
 import { Type } from 'class-transformer';
-import { SUSPENSION_DURATIONS } from '@encre-et-plume/shared';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { ADMIN_BULK_MAX, REPORT_BULK_ACTIONS, SUSPENSION_DURATIONS, type ReportBulkAction } from '@encre-et-plume/shared';
+import { ArrayMaxSize, ArrayMinSize, IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import {
-  ADMIN_REPORT_FILTERS,
   REPORT_ACTIONS,
   REPORT_NOTE_MAX,
-  type AdminReportFilter,
   type ReportAction,
   type ReportActionRequest,
 } from '@encre-et-plume/shared';
-
-export class ListReportsQueryDto {
-  @IsOptional()
-  @IsIn(ADMIN_REPORT_FILTERS)
-  status: AdminReportFilter = 'a_traiter';
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page: number = 1;
-}
 
 export class ReportActionDto implements ReportActionRequest {
   @IsIn(REPORT_ACTIONS)
@@ -35,4 +21,18 @@ export class ReportActionDto implements ReportActionRequest {
   @IsInt()
   @IsIn(SUSPENSION_DURATIONS)
   durationHours?: number;
+}
+
+export class BulkReportsDto {
+  @IsIn(REPORT_BULK_ACTIONS)
+  action!: ReportBulkAction;
+
+  @IsString()
+  @MaxLength(REPORT_NOTE_MAX)
+  note!: string;
+
+  @ArrayMinSize(1)
+  @ArrayMaxSize(ADMIN_BULK_MAX)
+  @IsUUID('all', { each: true })
+  ids!: string[];
 }

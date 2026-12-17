@@ -1,7 +1,7 @@
 'use client';
 
-// PUB-8: article page. The body arrives as server-sanitized HTML (marked + sanitize-html allowlist in
-// NewsService); it is the only HTML injected here. The « Concours lié » sidebar shows when the
+// PUB-8: article page. The body arrives as server-sanitized HTML (AD-8: the rich text allowlist, applied on
+// every write); RichTextView is the only place it is injected. The « Concours lié » sidebar shows when the
 // article is tied to a contest.
 import Link from 'next/link';
 import type { NewsArticle } from '@encre-et-plume/shared';
@@ -9,6 +9,7 @@ import * as api from '../../lib/api';
 import { formatPublishedDate } from '../../lib/illustration';
 import { useFetchState } from '../../lib/useFetchState';
 import BackButton from '../BackButton';
+import RichTextView from '../richtext/RichTextView';
 import Parts from '../Parts';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import NewsBadge from './NewsBadge';
@@ -98,7 +99,7 @@ export default function ArticleClient({ id }: { id: string }) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {a.coverImage && <img src={a.coverImage} alt="" className="ep-news-hero" />}
           {/* Sanitized server-side (allowlist), never raw author HTML. */}
-          <div className="ep-news-body" dangerouslySetInnerHTML={{ __html: a.bodyHtml }} />
+          <RichTextView html={a.bodyHtml} />
         </article>
         {a.contest && <ContestSidebar contest={a.contest} />}
       </div>
@@ -106,7 +107,7 @@ export default function ArticleClient({ id }: { id: string }) {
   }
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '40px 20px 60px' }}>
       {back}
       {body}
     </div>

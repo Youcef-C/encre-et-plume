@@ -6,6 +6,7 @@ import * as api from '../../lib/api';
 import { deadlineLabel, entryCountLabel } from '../../lib/contests';
 import { useFetchState } from '../../lib/useFetchState';
 import Parts from '../Parts';
+import { richTextPlain } from '../richtext/RichTextView';
 import './contests.css';
 
 export default function ContestsClient() {
@@ -40,7 +41,12 @@ export default function ContestsClient() {
               <h3 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 24, lineHeight: 1.05, textTransform: 'uppercase', margin: '0 0 6px' }}>
                 <Link href={`/concours/${c.id}`} className="ep-contest-link">{c.title}</Link>
               </h3>
-              {c.description && <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.5, margin: '0 0 8px' }}>{c.description}</p>}
+              {/* AD-8: the description is rich text; the list shows its first lines as plain text. */}
+              {c.description && (
+                <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.5, margin: '0 0 8px', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                  {richTextPlain(c.description)}
+                </p>
+              )}
               <div style={{ fontSize: 13 }}>
                 <Parts items={[deadlineLabel(c.deadline), entryCountLabel(c.entryCount)]} />
               </div>
@@ -61,7 +67,7 @@ export default function ContestsClient() {
 
   const h2 = { fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--muted2)', margin: '24px 0 10px' } as const;
   return (
-    <div style={{ maxWidth: 900, margin: '0 auto' }}>
+    <div style={{ maxWidth: 900, margin: '0 auto', padding: '40px 20px 60px' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 18 }}>
         <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 42, lineHeight: 0.94, textTransform: 'uppercase', margin: 0 }}>Concours</h1>
         <p style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>Participez avec une œuvre ou une illustration avant la date de clôture.</p>

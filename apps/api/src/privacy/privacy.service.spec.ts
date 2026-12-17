@@ -6,6 +6,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { PrivacyService } from './privacy.service';
 import { SWEEP_PAGE } from '../maintenance/sweep';
+import { requestContext } from '../observability/request-context';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -209,6 +210,23 @@ describe('PrivacyService', () => {
         where: { id: EXPORT_ID },
         data: { status: 'expired', mediaId: null },
       });
+      expect(result.status).toBe('expired');
+      expect(result.downloadUrl).toBeNull();
+    });
+
+    it('Task 25 fix 2: an admin viewing the account sees a ready export, never its download link', async () => {
+      prisma.dataExport.findFirst.mockResolvedValue(READY_EXPORT);
+      const result = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: ACCOUNT_ID } }, () => service.getExport(ACCOUNT_ID));
+      expect(result.status).toBe('ready');
+      expect(result.downloadUrl).toBeNull();
+      expect(media.signedUrl).not.toHaveBeenCalled();
+    });
+
+    it('Task 25: an admin viewing the account sees it expired without purging anything', async () => {
+      prisma.dataExport.findFirst.mockResolvedValue({ ...READY_EXPORT, expiresAt: new Date(Date.now() - 1000) });
+      const result = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: ACCOUNT_ID } }, () => service.getExport(ACCOUNT_ID));
+      expect(media.deleteMediaById).not.toHaveBeenCalled();
+      expect(prisma.dataExport.update).not.toHaveBeenCalled();
       expect(result.status).toBe('expired');
       expect(result.downloadUrl).toBeNull();
     });

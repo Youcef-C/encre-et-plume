@@ -10,10 +10,12 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { useFetchState } from '../../lib/useFetchState';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import Parts from '../Parts';
+import { useReadOnly } from '../../lib/viewAs';
 
 const small = { fontSize: 12, padding: '8px 12px' } as const;
 
 export default function ContestRanking({ id, frozen, canOperate, refreshKey, onChanged }: { id: string; frozen: boolean; canOperate: boolean; refreshKey: number; onChanged: () => void }) {
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const feed = useFetchState<ContestRankingResponse>(() => api.getContestRanking(id), [id, refreshKey]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,7 +57,7 @@ export default function ContestRanking({ id, frozen, canOperate, refreshKey, onC
               <input className="ep-input" inputMode="numeric" value={weight} onChange={(e) => setWeight(e.target.value)} style={{ width: 96, padding: '8px 10px' }} />
             </label>
           )}
-          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!dirty || busy} aria-busy={busy} onClick={() => save(() => api.setContestVoting(id, { publicVoting: voting, publicWeight: voting ? Number(weight) || 0 : 0 }))}>
+          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!dirty || busy} {...lock} aria-busy={busy} onClick={() => save(() => api.setContestVoting(id, { publicVoting: voting, publicWeight: voting ? Number(weight) || 0 : 0 }))}>
             {busy ? 'Enregistrement...' : 'Enregistrer le vote du public'}
           </button>
         </div>
@@ -74,9 +76,9 @@ export default function ContestRanking({ id, frozen, canOperate, refreshKey, onC
                 </span>
               </span>
               {!frozen && (i.rank ? (
-                <button type="button" className="ep-btn-secondary ed-tap" aria-label={`Retirer la place de ${i.title}`} disabled={busy} style={small} onClick={() => mark(i.entryId, null)}>Place {i.rank}, retirer</button>
+                <button type="button" className="ep-btn-secondary ed-tap" aria-label={`Retirer la place de ${i.title}`} disabled={busy} {...lock} style={small} onClick={() => mark(i.entryId, null)}>Place {i.rank}, retirer</button>
               ) : (
-                <button type="button" className="ep-btn-success ed-tap" aria-label={`Attribuer une place à ${i.title}`} disabled={full || busy} aria-busy={busy} style={small} onClick={() => mark(i.entryId, nextPlace)}>Attribuer une place</button>
+                <button type="button" className="ep-btn-success ed-tap" aria-label={`Attribuer une place à ${i.title}`} disabled={full || busy} {...lock} aria-busy={busy} style={small} onClick={() => mark(i.entryId, nextPlace)}>Attribuer une place</button>
               ))}
             </li>
           ))}

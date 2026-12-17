@@ -68,6 +68,7 @@ describe('ProjectsService', () => {
     page: { groupBy: jest.Mock };
     pageAssignee: { findMany: jest.Mock };
     chapter: { findMany: jest.Mock };
+    review: { groupBy: jest.Mock };
   };
   let collections: { getMine: jest.Mock };
 
@@ -87,6 +88,7 @@ describe('ProjectsService', () => {
       page: { groupBy: jest.fn().mockResolvedValue([]) },
       pageAssignee: { findMany: jest.fn().mockResolvedValue([]) },
       chapter: { findMany: jest.fn().mockResolvedValue([]) },
+      review: { groupBy: jest.fn().mockResolvedValue([]) },
     };
     collections = { getMine: jest.fn().mockResolvedValue(mine) };
     const s = stubs();
@@ -573,6 +575,15 @@ describe('ProjectsService', () => {
     expect(res.items.find((i) => i.id === 'p-oneshot')!.status).toBe('terminé');
     expect(res.items.find((i) => i.id === 'p-draft')!.status).toBe('en cours');
     expect(res.items.find((i) => i.id === 'p-serie')!.status).toBe('en cours');
+  });
+
+  it('workSlug: the published œuvre slug for a published project, null while unpublished', async () => {
+    const published = PROJECT({ id: 'p-pub', work: { format: 'Manga', slug: 'mon-oeuvre', publishedAt: new Date() } });
+    const draft = PROJECT({ id: 'p-draft', work: { format: 'Manga', slug: 'brouillon', publishedAt: null } });
+    build([published, draft], []);
+    const res = await service.getMine('acc-me', q());
+    expect(res.items.find((i) => i.id === 'p-pub')!.workSlug).toBe('mon-oeuvre');
+    expect(res.items.find((i) => i.id === 'p-draft')!.workSlug).toBeNull();
   });
 
   it('status=publies matches both "publié" and a one-shot "terminé"', async () => {

@@ -87,13 +87,18 @@ describe('RedisService — F-23 list + SETNX primitives', () => {
   describe('delIfEquals (MR-4: release a mutex only while it is still ours)', () => {
     it('deletes atomically only when the value is the caller\'s token', async () => {
       jest.spyOn(client, 'eval').mockResolvedValue(1);
-      await service.delIfEquals('sub-change:s1', 'token-1');
+      await expect(service.delIfEquals('sub-change:s1', 'token-1')).resolves.toBe(true);
       expect(client.eval).toHaveBeenCalledWith(expect.stringMatching(/get.*==.*del/s), 1, 'sub-change:s1', 'token-1');
+    });
+
+    it('Task 25: reports false when the key no longer held the value (someone else deleted it)', async () => {
+      jest.spyOn(client, 'eval').mockResolvedValue(0);
+      await expect(service.delIfEquals('k', 't')).resolves.toBe(false);
     });
 
     it('fail-open: a Redis error leaves the key to expire', async () => {
       jest.spyOn(client, 'eval').mockRejectedValue(new Error('ECONNREFUSED'));
-      await expect(service.delIfEquals('k', 't')).resolves.toBeUndefined();
+      await expect(service.delIfEquals('k', 't')).resolves.toBe(false);
     });
   });
 

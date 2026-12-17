@@ -206,14 +206,16 @@ export default function AppelsClient() {
         >
           Mes candidatures
         </Link>
-        <button
-          type="button"
-          onClick={() => setPosting(true)}
-          className="ep-btn-primary ap-tap"
-          style={{ fontSize: 12, padding: '10px 15px' }}
-        >
-          ＋ Poster un appel
-        </button>
+        {account?.role !== 'editor' && (
+          <button
+            type="button"
+            onClick={() => setPosting(true)}
+            className="ep-btn-primary ap-tap"
+            style={{ fontSize: 12, padding: '10px 15px' }}
+          >
+            ＋ Poster un appel
+          </button>
+        )}
       </div>
 
       {/* Filter row — auto-applies on change. Genres is the approved multi-select deviation. */}
@@ -295,7 +297,7 @@ export default function AppelsClient() {
         </>
       )}
 
-      {posting && <PostCallModal onClose={() => setPosting(false)} onCreated={handleCreated} />}
+      {posting && account?.role !== 'editor' && <PostCallModal onClose={() => setPosting(false)} onCreated={handleCreated} />}
 
       {detailCallId && (
         <CallDetailModal

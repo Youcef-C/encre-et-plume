@@ -20,7 +20,7 @@ export interface TalentDto {
   growth30d: number;
   /** Published, non-18+ works marked complete, current credits only. */
   completedWorks: number;
-  /** 0 to 100, share of the editor's declared editorial-line tags the creator covers; null when the editor declared none. */
+  /** 0 to 100, share of the editor's editorial line (its `editorialTags`, else its profile tags) the creator covers; null when both are empty. */
   editorialCompatibility: number | null;
   /** In the calling editor's private shortlist (PE-3). */
   shortlisted: boolean;
@@ -31,4 +31,18 @@ export interface TalentsResponse {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** Task 33: GET / PUT /editeur/editorial-line, the publisher's own editorial line (F-20 vocabulary, stored as fr labels). */
+export const EDITORIAL_LINE_MAX = 20;
+
+export interface EditorialLineDto {
+  /** The line the publisher set; empty until they set one. */
+  tags: string[];
+  /** Their profile tags: what the radar reads while `tags` is empty, and the editor's prefill. */
+  profileTags: string[];
+}
+
+export interface SetEditorialLineRequest {
+  tags: string[];
 }

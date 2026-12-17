@@ -16,13 +16,16 @@ import BackButton from '../BackButton';
 import { CheckIcon } from '../icons';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
+import RichTextView from '../richtext/RichTextView';
 import Toast from '../Toast';
 import './contests.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 const errMsg = (e: unknown, fallback: string) => (e as { message?: string } | null)?.message ?? fallback;
 
 function Participate({ contest, onEntered, notify }: { contest: ContestDetail; onEntered: () => void; notify: (m: string) => void }) {
   const { account, loading } = useSession();
+  const { lock } = useReadOnly(); // Task 25
   const [choice, setChoice] = useState('');
   const [sending, setSending] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -97,7 +100,7 @@ function Participate({ contest, onEntered, notify }: { contest: ContestDetail; o
             ))}
           </OnBrandSelect>
           {invalid && <p role="alert" style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: 0 }}>Choisissez ce que vous présentez.</p>}
-          <button type="submit" className="ep-btn-primary" disabled={sending} aria-label={`Participer au concours ${contest.title}`} style={{ minHeight: 44 }}>
+          <button type="submit" className="ep-btn-primary" disabled={sending} {...lock} aria-label={`Participer au concours ${contest.title}`} style={{ minHeight: 44 }}>
             {sending ? 'Envoi en cours…' : 'Envoyer ma participation'}
           </button>
         </>
@@ -130,6 +133,7 @@ function Feedback({ contestId, entryId }: { contestId: string; entryId: string }
 function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryItem; contest: ContestDetail; notify: (m: string) => void; onWithdrawn: () => void }) {
   const { account } = useSession();
   const gate = useAuthGate(account);
+  const { lock } = useReadOnly(); // Task 25
   const [vote, setVote] = useState({ votes: entry.votes, hasVoted: entry.hasVoted });
   const [busy, setBusy] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -188,6 +192,7 @@ function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryIte
             onClick={() => void toggle()}
             aria-busy={gate.pending || undefined}
             disabled={busy}
+            {...lock}
             aria-pressed={vote.hasVoted}
             aria-label={`${vote.hasVoted ? 'Retirer mon vote pour' : 'Voter pour'} ${s.title}`}
             className={vote.hasVoted ? 'ep-btn-dark' : 'ep-btn-secondary'}
@@ -216,7 +221,7 @@ function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryIte
               </button>
             </div>
           ) : (
-            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation, ${s.title}`} onClick={() => setConfirming(true)} style={{ minHeight: 44 }}>
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation, ${s.title}`} onClick={() => setConfirming(true)} {...lock} style={{ minHeight: 44 }}>
               Retirer la participation
             </button>
           ))}
@@ -319,11 +324,12 @@ export default function ContestClient({ id }: { id: string }) {
           <div style={{ fontSize: 13, marginBottom: 16 }}>
             <Parts lead items={[...(c.theme ? [`Thème « ${c.theme} »`] : []), deadlineLabel(c.deadline), entryCountLabel(c.entryCount)]} />
           </div>
-          {c.description && <p style={{ fontSize: 16, lineHeight: 1.6, margin: '0 0 18px' }}>{c.description}</p>}
+          {/* AD-8: both are the server's sanitized rich text. */}
+          {c.description && <RichTextView html={c.description} />}
           {c.rules && (
             <section aria-label="Règlement" style={{ marginBottom: 18 }}>
               <div style={{ ...label, marginBottom: 8 }}>Règlement</div>
-              <p style={{ fontSize: 14, lineHeight: 1.6, margin: 0, whiteSpace: 'pre-line' }}>{c.rules}</p>
+              <RichTextView html={c.rules} />
             </section>
           )}
           <h2 style={{ ...label, margin: '28px 0 12px' }}>Participations</h2>
@@ -356,7 +362,7 @@ export default function ContestClient({ id }: { id: string }) {
   }
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto' }}>
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '40px 20px 60px' }}>
       <BackButton fallbackHref="/concours" fallbackLabel="Concours" />
       {body}
       <Toast message={toast} />

@@ -212,6 +212,31 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(open).toHaveClass('ep-btn-compact--secondary');
   });
 
+  it('a published row lists its counters with accessible names; an unpublished one lists none', async () => {
+    serve(
+      response([
+        project({ stats: { views: 1240, likes: 85, favorites: 12, rating: 4.5, reviews: 12 } }),
+        collection({ stats: { views: 1, likes: 1, favorites: 1, rating: null, reviews: 0 } }),
+        project({ id: 'p2', title: 'Brouillon', slug: 'brouillon', publishedChapter: null, online: false, stats: { views: 0, likes: 0, favorites: 0, rating: null, reviews: 0 } }),
+      ]),
+    );
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const row = rowOf('Lame de fond');
+    expect(within(row).getByLabelText('1 240 vues')).toBeInTheDocument();
+    expect(within(row).getByLabelText('85 j\u2019aime')).toBeInTheDocument();
+    expect(within(row).getByLabelText('12 favoris')).toBeInTheDocument();
+    expect(within(row).getByLabelText('Note moyenne 4,5 sur 5')).toBeInTheDocument();
+    expect(within(row).getByLabelText('12 avis')).toBeInTheDocument();
+    const col = rowOf('Carnet du port');
+    expect(within(col).getByLabelText('1 vue')).toBeInTheDocument();
+    expect(within(col).getByLabelText('1 favori')).toBeInTheDocument();
+    expect(within(col).getByLabelText('1 j\u2019aime')).toBeInTheDocument();
+    expect(within(col).getByLabelText('0 avis')).toBeInTheDocument();
+    expect(within(col).getByLabelText('Note moyenne 0 sur 5')).toBeInTheDocument();
+    expect(within(rowOf('Brouillon')).queryByLabelText(/vue|favori/)).toBeNull();
+  });
+
   it('a project that never went online reads « Jamais publié »', async () => {
     serve(response([project({ publishedChapter: null, online: false })]));
     renderClient();
@@ -645,5 +670,64 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(within(list).getByText('En cours de purge')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Charger plus' }));
     expect(await screen.findByText('Page deux')).toBeInTheDocument();
+  });
+
+  describe('row click, public page, hover', () => {
+    it('clicking the row opens the project in the Studio; its controls do not', async () => {
+      serve(response([project()]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      const row = rowOf('Lame de fond');
+      const user = userEvent.setup();
+      await user.click(within(row).getByText('3 chez toi'));
+      expect(push).toHaveBeenCalledWith('/projet/lame-de-fond');
+      push.mockClear();
+      await user.click(within(row).getByRole('button', { name: 'Actions pour Lame de fond' }));
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it('a click that ends a text selection does not open the project; a plain click does', async () => {
+      serve(response([project()]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      const row = rowOf('Lame de fond');
+      const user = userEvent.setup();
+      const sel = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => 'Ch. 2' } as Selection);
+      await user.click(within(row).getByText('3 chez toi'));
+      expect(push).not.toHaveBeenCalled();
+      sel.mockRestore();
+      await user.click(within(row).getByText('3 chez toi'));
+      expect(push).toHaveBeenCalledWith('/projet/lame-de-fond');
+    });
+
+    it('the title is a link to the Studio; the row carries the hover classes', async () => {
+      serve(response([project()]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      expect(screen.getByRole('link', { name: 'Lame de fond' })).toHaveAttribute('href', '/projet/lame-de-fond');
+      expect(rowOf('Lame de fond')).toHaveClass('ep-row-hover', 'ep-row-hover--click');
+    });
+
+    it('an archived row does not open on click (it offers Restaurer) and has no title link', async () => {
+      serve(response([]), response([project({ archivedAt: '2026-01-01T00:00:00.000Z' })]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      await userEvent.setup().click(screen.getByText('Lame de fond'));
+      expect(push).not.toHaveBeenCalled();
+      expect(screen.queryByRole('link', { name: 'Lame de fond' })).toBeNull();
+    });
+
+    it('« Voir la page publique » points to the published œuvre, disabled « Pas encore publiée » otherwise', async () => {
+      serve(response([project({ workSlug: 'lame-de-fond-oeuvre' }), project({ id: 'p2', title: 'Brouillon', slug: 'brouillon', workSlug: null })]));
+      renderClient();
+      await screen.findByText('Lame de fond');
+      const first = await openMenu('Lame de fond');
+      expect(within(first.menu).getByRole('menuitem', { name: 'Voir la page publique' })).toHaveAttribute('href', '/oeuvre/lame-de-fond-oeuvre');
+      await first.user.keyboard('{Escape}');
+      const second = await openMenu('Brouillon');
+      const item = within(second.menu).getByRole('menuitem', { name: /Voir la page publique/ });
+      expect(item).toBeDisabled();
+      expect(item).toHaveTextContent('Pas encore publiée');
+    });
   });
 });

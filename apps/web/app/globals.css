@@ -10,9 +10,12 @@
    Values are the redesign's `data-variant="clair"` / `"sombre"` custom properties, verbatim. */
 :root {
   --paper: #ececec;
+  /* Owner 2026-12-17: the body paper is a quiet vertical gradient from --paper to this deeper, warmer stop. */
+  --paper-2: #e2e1dd;
   --surface: #ffffff;
   --surface2: #f7f7f7;
   --rail: #e3e3e2;
+  --menu-hover: var(--chip); /* hover/active row of every floating menu or listbox */
   --rail-active: #ffffff; /* the selected row of a rail — stands off --rail in both themes */
   --line: rgba(20, 20, 20, 0.13);
   --ink: #16130f;
@@ -76,9 +79,11 @@
   :root[data-theme="system"] {
     color-scheme: dark;
     --paper: #1b1b1d;
+    --paper-2: #141415;
     --surface: #232325;
     --surface2: #2a2a2c;
     --rail: #202022;
+    --menu-hover: #36363a;
     --rail-active: #36363a;
     --line: rgba(255, 255, 255, 0.11);
     --ink: #ececec;
@@ -157,6 +162,10 @@
   color: var(--muted2);
   text-decoration: none;
 }
+/* Shared table-row hover (also on keyboard focus); --click adds the pointer where the whole row opens something. */
+.ep-row-hover:hover,
+.ep-row-hover:focus-within { background: var(--menu-hover); }
+.ep-row-hover--click { cursor: pointer; }
 .ep-back:hover { color: var(--parts-lead); text-decoration: underline; text-underline-offset: 3px; }
 .ep-back:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 @media (pointer: coarse) { .ep-back { min-height: 44px; } }
@@ -202,8 +211,10 @@ body {
 
 body {
   font-family: var(--font-body);
-  /* Redesign: flat grey paper, no halftone. */
+  /* Redesign: grey paper, no halftone; a quiet gradient to --paper-2 (owner 2026-12-17), fixed so long pages never band. */
   background-color: var(--paper);
+  background-image: linear-gradient(180deg, var(--paper), var(--paper-2));
+  background-attachment: fixed;
   color: var(--ink);
   /* Sticky footer: column layout + main flex:1 pushes LegalFooter to the bottom on short pages */
   min-height: 100dvh;
@@ -624,10 +635,16 @@ h1, h2, h3, h4, h5, h6 {
   background: transparent;
   color: var(--ink);
 }
-.ep-menu-item:hover,
-.ep-menu-item:focus-visible {
-  background: var(--paper);
+/* ONE row highlight for every floating list (--menu-hover, one token for both themes). Listbox rows carry
+   .ep-option, lit by the pointer (:hover) and by the keyboard-active option (data-active) alike; disabled rows stay flat. */
+.ep-menu-item:hover:not(.ep-menu-item--danger):not(:disabled):not([aria-disabled='true']),
+.ep-menu-item:focus-visible:not(.ep-menu-item--danger):not(:disabled):not([aria-disabled='true']),
+.ep-option:hover:not([aria-disabled='true']),
+.ep-option:focus-visible:not([aria-disabled='true']),
+.ep-option[data-active='true']:not([aria-disabled='true']) {
+  background: var(--menu-hover);
 }
+.ep-option { transition: background 0.08s; }
 .ep-menu-item:focus-visible {
   outline: 1px solid var(--line);
   outline-offset: -2px;
@@ -1490,6 +1507,13 @@ body:has([data-ep-reader]) footer[aria-label="Informations légales"] [aria-hidd
   opacity: 0.45;
   cursor: default;
 }
+/* Row actions of the staff lists outside AdminTable (talent radar and shortlist rows, contract moves): ONE size rule,
+   intents unchanged. Thin on a dense desktop like the tables' buttons; touch and narrow widths keep their tap targets. */
+.ep-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ep-row-actions > :is(button, a) { font-size: 12px; padding: 8px 12px; }
+@media (min-width: 1024px) and (pointer: fine) {
+  .ep-row-actions > :is(button, a) { min-height: 28px; padding: 4px 10px; font-size: 12px; line-height: 1; }
+}
 .ep-btn-compact--primary { background: var(--red); color: #fff; }
 .ep-btn-compact--ghost,
 .ep-btn-compact--secondary { background: var(--surface); color: var(--ink); border-color: var(--line); }
@@ -1888,3 +1912,8 @@ body:has([data-ep-reader]) footer[aria-label="Informations légales"] [aria-hidd
   }
 }
 
+
+/* InfoTip: small visible icon, 44px hit area on touch and stacked-card sizes (no layout growth). */
+@media (pointer: coarse), (max-width: 767px) {
+  .ep-infotip::after { content: ''; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+}

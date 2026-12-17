@@ -1,4 +1,4 @@
-import { ConflictException, Logger } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
 import { SWEEP_PAGE } from '../maintenance/sweep';
 import { deleteSoleProjects, purgeDeletedProjects } from './project-purge';
@@ -104,7 +104,7 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
   beforeEach(() => {
     prisma = {
       project: {
-        findMany: jest.fn().mockResolvedValue([{ id: 'p1', slug: 'brume', workId: 'w1' }]),
+        findMany: jest.fn().mockResolvedValue([{ id: 'p1', slug: 'brume', title: 'Brume', workId: 'w1' }]),
         findFirst: jest.fn().mockResolvedValue({ id: 'p1' }),
         delete: jest.fn().mockResolvedValue({}),
       },
@@ -137,13 +137,14 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
     await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
     expect(prisma.project.findMany).toHaveBeenCalledWith({
       where: { ownerId: 'acc', slug: { not: null }, work: { creators: { every: { accountId: 'acc' } } } },
-      select: { id: true, slug: true, workId: true },
+      select: { id: true, slug: true, title: true, workId: true },
     });
   });
 
-  it('goes through ProjectDeletionService.remove (offline guard, stamp, group history), then purges at once with its private files', async () => {
+  it('goes through ProjectDeletionService.remove (stamp, group history), then purges at once with its private files', async () => {
     expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(1);
-    expect(deletion.remove).toHaveBeenCalledWith('acc', 'brume');
+    // the exact title, and never the readers acknowledgement: an erasure does not take chapters away from readers
+    expect(deletion.remove).toHaveBeenCalledWith('acc', 'brume', { title: 'Brume' });
     expect(prisma.project.delete).toHaveBeenCalledWith({ where: { id: 'p1' } });
     expect(media.deleteMediaById).toHaveBeenCalledWith('m1');
     // the purge's own window check is satisfied by the fresh stamp: nobody is left to restore it
@@ -163,8 +164,8 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
     expect(prisma.project.delete).not.toHaveBeenCalled();
   });
 
-  it('a published, scheduled or parked publication (remove 409s) stays, never purged', async () => {
-    deletion.remove.mockRejectedValue(new ConflictException('Dépubliez d’abord les chapitres publiés.'));
+  it('a project with a published or scheduled chapter (remove 400s: not acknowledged) stays, never purged', async () => {
+    deletion.remove.mockRejectedValue(new BadRequestException('Confirmez que le lectorat n’aura plus accès aux chapitres en ligne et programmés.'));
     expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(0);
     expect(prisma.project.delete).not.toHaveBeenCalled();
     expect(prisma.conversation.deleteMany).not.toHaveBeenCalled();

@@ -39,6 +39,7 @@ import { S3StorageService } from './s3-storage.service';
 import { RedisService } from '../redis/redis.service';
 import { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
+import { refuseInViewAs } from '../auth/guards/view-as.guard';
 
 // ponytail: per-user upload rate-limit key, 30 req/hour is generous for real use.
 const RATE_LIMIT_MAX = 30;
@@ -59,7 +60,7 @@ const PRIVATE_KINDS = new Set<MediaKind>(['attachment', 'chapter_page', 'asset']
 // is KEPT, in project chats (CS-8) and DMs / groups alike; participants still read it through
 // isConversationAttachmentReadable and Message.attachments is never stripped. A personal attachment is an
 // UNREFERENCED file only (the export archive, an abandoned upload): see personalMediaWhere.
-export const PERSONAL_MEDIA_KINDS: MediaKind[] = ['avatar', 'portfolio', 'attachment', 'application_sample', 'application_document'];
+export const PERSONAL_MEDIA_KINDS: MediaKind[] = ['avatar', 'portfolio', 'attachment', 'application_sample', 'application_document', 'house_logo'];
 
 // CS-3: magic-byte signatures for the asset-only formats (docx = zip container, psd = 8BPS).
 const DOCX_ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // "PK\x03\x04"
@@ -404,6 +405,10 @@ export class MediaService {
       // Public media: return CDN URL directly
       return { url: this.s3.publicUrl(row['bucketKey'] as string), expiresIn: ttl };
     }
+
+    // Task 25: in « Voir en tant que » the Studio's private files stay viewable (the Studio is in scope); every other
+    // private file never is: a message attachment (AD-11) or the person's documents and exports.
+    if (row['kind'] !== 'asset') refuseInViewAs(row['kind'] === 'attachment' ? 'messages' : 'file');
 
     // Private: owner-gated, plus MC-9's exception — a message attachment is readable by any account that
     // participates in a conversation whose message references this mediaId (one query, no leak: a
@@ -766,11 +771,12 @@ export class MediaService {
    * Delete all avatar Media rows for an owner, plus their S3 objects (main + variant keys).
    * Pass exceptId to skip the newly-set media when called from setAvatar.
    * Best-effort S3 deletes — DB rows are always removed.
+   * Task 35: `kind` 'house_logo' does the same for a publisher's replaced or removed house logo.
    */
-  async deleteOwnerAvatarMedia(ownerId: string, exceptId?: string): Promise<void> {
+  async deleteOwnerAvatarMedia(ownerId: string, exceptId?: string, kind: 'avatar' | 'house_logo' = 'avatar'): Promise<void> {
     const where = {
       ownerId,
-      kind: 'avatar' as never,
+      kind: kind as never,
       ...(exceptId ? { id: { not: exceptId } } : {}),
     };
 
@@ -783,9 +789,9 @@ export class MediaService {
       const id = r['id'] as string;
       // main + known variant keys — best-effort (keys may not exist if status=pending)
       await this.s3.deleteObject(key).catch(() => {});
-      await this.s3.deleteObject(`avatar/${ownerId}/${id}/thumb.webp`).catch(() => {});
-      await this.s3.deleteObject(`avatar/${ownerId}/${id}/web.webp`).catch(() => {});
-      await this.s3.deleteObject(`avatar/${ownerId}/${id}/web.avif`).catch(() => {});
+      await this.s3.deleteObject(`${kind}/${ownerId}/${id}/thumb.webp`).catch(() => {});
+      await this.s3.deleteObject(`${kind}/${ownerId}/${id}/web.webp`).catch(() => {});
+      await this.s3.deleteObject(`${kind}/${ownerId}/${id}/web.avif`).catch(() => {});
     }
 
     await this.prisma.media.deleteMany({

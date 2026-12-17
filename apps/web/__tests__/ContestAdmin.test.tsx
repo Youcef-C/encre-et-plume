@@ -3,13 +3,13 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/admin/concours', useSearchParams: () => new URLSearchParams() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => <a href={href} {...rest}>{children}</a>,
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
-  getAdminContests: vi.fn(), getAdminContest: vi.fn(), getAdminContestCounts: vi.fn(), setAdminContestStatus: vi.fn(), getJudgingContest: vi.fn(), getJudgingEntries: vi.fn(), decideJudgingEntry: vi.fn(),
+  adminList: vi.fn(), adminExportUrl: vi.fn(() => '/export'), getAdminContests: vi.fn(), getAdminContest: vi.fn(), getAdminContestCounts: vi.fn(), setAdminContestStatus: vi.fn(), getJudgingContest: vi.fn(), getJudgingEntries: vi.fn(), decideJudgingEntry: vi.fn(),
   getContestRanking: vi.fn(), setContestVoting: vi.fn(), getJudgingSubmissionOptions: vi.fn(), addJudgingEntry: vi.fn(), getContestReviewers: vi.fn(), addContestReviewer: vi.fn(), removeContestReviewer: vi.fn(), searchPeople: vi.fn(), rankJudgingEntries: vi.fn(),
 }));
 
@@ -17,6 +17,7 @@ import * as api from '../lib/api';
 import ContestsClient from '../components/espace-editeur/ContestsClient';
 import ContestDetailClient from '../components/espace-editeur/ContestDetailClient';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
+import { SessionContext } from '../lib/session';
 
 const contest = (over: Partial<OrganizerContestDto & { owner: string | null }> = {}) => ({
   id: 'c1', title: 'Prix de la plateforme', theme: 'Ombre', description: null, rules: null, contentTypes: ['manga'], lengthTypes: [], genres: [], level: 'ouvert',
@@ -41,23 +42,22 @@ describe('AD-9 admin console', () => {
     expect(ADMIN_SECTIONS.find((s) => s.href === '/admin/concours')?.roles).toEqual(['admin', 'maintainer']);
   });
 
-  it('lists every contest with its owner, « Plateforme » for the platform own', async () => {
-    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [contest(), contest({ id: 'c2', title: 'Prix Tsubaki', owner: 'Tsubaki' })], nextCursor: null });
+  it('lists every contest with its owner in a sortable, exportable table', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest(), contest({ id: 'c2', title: 'Prix Tsubaki', owner: 'Tsubaki' })], total: 2, page: 1, size: 25 });
     render(<ContestsClient staff />);
     expect(await screen.findByRole('link', { name: 'Prix de la plateforme' })).toHaveAttribute('href', '/admin/concours/c1');
+    expect(api.adminList).toHaveBeenCalledWith('/admin/contests', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
+    for (const h of ['Titre', 'Organisation', 'État', 'Date limite', 'Participations']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
     expect(screen.getByText('Plateforme')).toBeInTheDocument();
     expect(screen.getByText('Tsubaki')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '＋ Nouveau concours' })).toBeInTheDocument();
   });
 
-  it('AD-9: the « En attente » filter lists the contests waiting for approval', async () => {
-    const user = userEvent.setup();
-    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [contest({ state: 'pending', publishedAt: null, owner: 'Tsubaki' })], nextCursor: null });
+  it('AD-9: a pending contest shows its « En attente » state (the state filter replaces the old toggle)', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest({ state: 'pending', publishedAt: null, owner: 'Tsubaki' })], total: 1, page: 1, size: 25 });
     render(<ContestsClient staff />);
-    expect(await screen.findByText('En attente', { selector: 'span' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'En attente' }));
-    await waitFor(() => expect(api.getAdminContests).toHaveBeenLastCalledWith(undefined, 'pending'));
-    expect(screen.getByRole('button', { name: 'En attente' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByText('En attente', { selector: 'b' })).toBeInTheDocument();
   });
 
   it('AD-9: a pending editor contest is approved, or refused with a reason', async () => {
@@ -250,5 +250,47 @@ describe('AD-9 admin console', () => {
     expect(busy).toHaveAttribute('aria-busy', 'true');
     done();
     expect(await screen.findByRole('button', { name: 'Enregistrer les notes' })).toBeEnabled();
+  });
+});
+
+// « Voir en tant que » (Task 25 lock, final review B-I1): the session carries `viewAs`, every write control is locked.
+const VIEW_AS = { id: 'v1', role: 'editor', verified: true, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never;
+const viewingAs = (ui: React.ReactElement) =>
+  render(<SessionContext.Provider value={{ account: VIEW_AS, loading: false, refresh: vi.fn(), logout: vi.fn() }}>{ui}</SessionContext.Provider>);
+const locked = (el: HTMLElement) => {
+  expect(el).toBeDisabled();
+  expect(el).toHaveAttribute('title', 'Lecture seule');
+};
+
+// Final review B-I4: from 1001px the dashboard's `.ed-body` is a row aligned to the start; a one-column page must
+// stretch its blocks (like Tendances' .tr-body), or the table and cards shrink to their content.
+describe('contest pages use the whole width', () => {
+  it('the admin list and the detail stretch their column', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest()], total: 1, page: 1, size: 25 });
+    const { container, unmount } = render(<ContestsClient staff />);
+    expect(container.querySelector<HTMLElement>('.ed-body')!.style.alignItems).toBe('stretch');
+    unmount();
+    vi.mocked(api.getAdminContest).mockResolvedValue(contest());
+    const detail = render(<ContestDetailClient id="c1" scope="admin" />);
+    await screen.findByRole('button', { name: 'Clôturer' });
+    expect(detail.container.querySelector<HTMLElement>('.ed-body')!.style.alignItems).toBe('stretch');
+  });
+});
+
+describe('contest screens in « Voir en tant que »', () => {
+  it('locks « Nouveau concours » and every lifecycle, entry, ranking and jury action, reading stays open', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest()], total: 1, page: 1, size: 25 });
+    const { unmount } = viewingAs(<ContestsClient staff />);
+    locked(screen.getByRole('button', { name: '＋ Nouveau concours' }));
+    unmount();
+    vi.mocked(api.getAdminContest).mockResolvedValue(contest());
+    viewingAs(<ContestDetailClient id="c1" scope="admin" />);
+    locked(await screen.findByRole('button', { name: 'Clôturer' }));
+    locked(screen.getByRole('button', { name: 'Modifier' }));
+    locked(await screen.findByRole('button', { name: 'Disqualifier' }));
+    locked(screen.getByRole('button', { name: 'Enregistrer les notes' }));
+    locked(await screen.findByRole('button', { name: 'Retirer Mina du jury' }));
+    locked(await screen.findByRole('button', { name: 'Attribuer une place à Titre' }));
+    expect(screen.getByRole('button', { name: 'Toutes' })).toBeEnabled(); // a filter is a read
   });
 });

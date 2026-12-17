@@ -73,7 +73,7 @@ const NAMED: Record<string, string> = {
   '/invitations': 'Retour aux invitations',
   '/mes-candidatures': 'Retour à mes candidatures',
   '/candidatures-recues': 'Retour aux candidatures',
-  '/espace-editeur': 'Retour à l’espace éditeur',
+  '/espace-editeur': 'Retour à l’espace édition',
   '/projets': 'Retour au studio',
   '/parametres': 'Retour aux paramètres',
 };

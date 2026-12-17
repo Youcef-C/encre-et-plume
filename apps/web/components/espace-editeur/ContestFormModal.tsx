@@ -9,8 +9,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CONTEST_CONTENT_TYPES,
+  CONTEST_DESCRIPTION_MAX,
   CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
+  CONTEST_RULES_MAX,
   type ContestBrief,
   type ContestContentType,
   type ContestLengthType,
@@ -29,6 +31,7 @@ import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import GenreChip from '../GenreChip';
 import GenreSuggestInput from '../GenreSuggestInput';
+import RichTextEditor from '../richtext/RichTextEditor';
 import { XIcon } from '../icons';
 import { bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle, sectionLabel } from '../appels/modalShell';
 
@@ -150,13 +153,16 @@ export default function ContestFormModal({
   }
   const close = () => (created ? finish(created.contest) : onClose());
 
+  // justify-content: flex-end puts the free space above the label, so the inputs of a side-by-side row share one
+  // bottom line even when one label wraps onto two lines.
   const field = (fid: string, label: string, input: ReactNode) => (
-    <div style={{ flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', gap: 6, minWidth: 0 }}>
       <label htmlFor={fid} style={sectionLabel}>{label}</label>
       {input}
     </div>
   );
   const legend = (t: string) => <legend style={{ ...sectionLabel, fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--ink)', padding: 0, marginBottom: 6 }}>{t}</legend>;
+  const grid = (min: number) => ({ display: 'grid', gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))`, gap: 12 }) as const;
   const set = { border: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } as const;
   const input = { padding: '10px 12px' } as const;
 
@@ -217,8 +223,8 @@ export default function ContestFormModal({
               <button type="button" className="ep-btn-secondary ed-tap" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '8px 12px' }} onClick={moreArticles}>Voir plus d&apos;articles</button>
             )}
           </fieldset>
-          {field(`${id}-desc`, 'Description', <textarea id={`${id}-desc`} className="ep-input" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} style={input} />)}
-          {field(`${id}-rules`, 'Règlement et conditions', <textarea id={`${id}-rules`} className="ep-input" rows={3} value={rules} onChange={(e) => setRules(e.target.value)} maxLength={8000} style={input} />)}
+          <RichTextEditor id={`${id}-desc`} label="Description" value={description} onChange={setDescription} maxTextLength={CONTEST_DESCRIPTION_MAX} imageKind="contest" documentKind="article_document" />
+          <RichTextEditor id={`${id}-rules`} label="Règlement et conditions" value={rules} onChange={setRules} maxTextLength={CONTEST_RULES_MAX} imageKind="contest" documentKind="article_document" />
           <fieldset style={set} disabled={live}>
             {legend('Participation')}
             <div role="group" aria-label="Type de contenu jugé" style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
@@ -242,7 +248,7 @@ export default function ContestFormModal({
                 <button type="button" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => setAddingGenre(true)}>＋ Genre</button>
               )}
             </div>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <div style={grid(160)}>
               {field(`${id}-level`, 'Niveau', (
                 <OnBrandSelect id={`${id}-level`} value={level} onChange={(e) => setLevel(e.target.value as ContestLevel)} style={input}>
                   {CONTEST_LEVELS.map((l) => <option key={l} value={l}>{LEVEL_LABEL[l]}</option>)}
@@ -257,11 +263,11 @@ export default function ContestFormModal({
               {teams && field(`${id}-team`, "Taille maximale d'équipe", <input id={`${id}-team`} className="ep-input" inputMode="numeric" value={teamSize} onChange={(e) => setTeamSize(e.target.value)} style={input} />)}
             </div>
           </fieldset>
-          <fieldset style={{ ...set, flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          <fieldset style={{ ...set, ...grid(160) }}>
             <legend style={{ ...sectionLabel, fontFamily: 'var(--font-display)', fontSize: 14, color: 'var(--ink)', padding: 0, marginBottom: 6 }}>Dates</legend>
-            {field(`${id}-start`, 'Début (facultatif)', <input id={`${id}-start`} type="date" className="ep-input" value={startAt} disabled={live} onChange={(e) => setStartAt(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
-            {field(`${id}-dl`, 'Date limite', <input id={`${id}-dl`} type="date" className="ep-input" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
-            {field(`${id}-res`, 'Annonce des résultats (facultatif)', <input id={`${id}-res`} type="date" className="ep-input" value={resultsAt} disabled={live} onChange={(e) => setResultsAt(e.target.value)} style={{ ...input, colorScheme: 'light' }} />)}
+            {field(`${id}-start`, 'Début (facultatif)', <input id={`${id}-start`} type="date" className="ep-input" value={startAt} disabled={live} onChange={(e) => setStartAt(e.target.value)} style={input} />)}
+            {field(`${id}-dl`, 'Date limite', <input id={`${id}-dl`} type="date" className="ep-input" value={deadline} onChange={(e) => setDeadline(e.target.value)} style={input} />)}
+            {field(`${id}-res`, 'Annonce des résultats (facultatif)', <input id={`${id}-res`} type="date" className="ep-input" value={resultsAt} disabled={live} onChange={(e) => setResultsAt(e.target.value)} style={input} />)}
           </fieldset>
           <fieldset style={set} disabled={live}>
             {legend('Récompenses')}

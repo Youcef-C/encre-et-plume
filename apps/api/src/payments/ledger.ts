@@ -333,19 +333,26 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent, hints: Eve
 /**
  * MR-7 × F-14: when the scope closed (nobody left to receive money paid to it), or null while it is open: an erased
  * creator's page (its deletion time); a work with no live member (the last credit's retirement or its account's erasure;
- * a work with no credit at all, long closed). Fix round 1: a charge is refunded only if it was MADE after that time (a
+ * a work with no credit at all, long closed); a work whose project was deleted (CS-16, its deletion time). Fix round 1:
+ * a charge is refunded only if it was MADE after that time (a
  * renewal charged before an erasure but applied later is the creator's).
  */
-async function closedAt(tx: Tx, scope: string, scopeId: string): Promise<Date | null> {
+export async function closedAt(tx: Tx, scope: string, scopeId: string): Promise<Date | null> {
   if (scope === 'profile') {
     const owner = await tx.account.findUnique({ where: { id: scopeId }, select: { deletedAt: true } });
     return owner ? owner.deletedAt : new Date(0);
   }
-  const [w] = await tx.$queryRaw<{ open: boolean | null; closedAt: Date | null }[]>`
-    SELECT bool_or(wc."retiredAt" IS NULL AND a."deletedAt" IS NULL) AS open, max(COALESCE(wc."retiredAt", a."deletedAt")) AS "closedAt"
+  // CS-16 (owner, 2026-12-17: « Cancel and notify »): a deleted project's work closes with it, its credits kept. The
+  // delete is read from its durable history row (kept by the 30-day purge, unlike Project.deletedAt), and the earlier of
+  // the delete and the last member leaving wins (LEAST skips a NULL).
+  const [w] = await tx.$queryRaw<{ closedAt: Date | null }[]>`
+    SELECT LEAST(
+      CASE WHEN bool_or(wc."retiredAt" IS NULL AND a."deletedAt" IS NULL) THEN NULL ELSE COALESCE(max(COALESCE(wc."retiredAt", a."deletedAt")), 'epoch') END,
+      (SELECT max(ge."createdAt") FROM "GroupEvent" ge WHERE ge."workId" = ${scopeId}::uuid AND ge.kind = 'project_deleted')
+    ) AS "closedAt"
     FROM "WorkCreator" wc JOIN "Account" a ON a.id = wc."accountId"
     WHERE wc."workId" = ${scopeId}::uuid`;
-  return w?.open ? null : (w?.closedAt ?? new Date(0));
+  return w?.closedAt ?? null;
 }
 
 /** The charge was made after its payer was erased, or after its page or work closed: nobody is there to receive it. */

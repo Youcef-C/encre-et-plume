@@ -82,24 +82,6 @@ export function Timeline({ entries, label = 'Historique' }: { entries: FinanceTi
   );
 }
 
-export function Pager({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  if (pages <= 1) return null;
-  return (
-    <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
-      <button type="button" className="ep-btn-secondary" disabled={page <= 1} onClick={() => onPage(page - 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-        Précédent
-      </button>
-      <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-        Page {page} sur {pages}
-      </span>
-      <button type="button" className="ep-btn-secondary" disabled={page >= pages} onClick={() => onPage(page + 1)} style={{ minHeight: 44, padding: '0 16px' }}>
-        Suivant
-      </button>
-    </nav>
-  );
-}
-
 /** The loading, error and empty states every list shares. */
 export function ListState({ state, empty, retry, label }: { state: 'loading' | 'error' | 'empty'; empty: string; retry: () => void; label: string }) {
   if (state === 'loading') {

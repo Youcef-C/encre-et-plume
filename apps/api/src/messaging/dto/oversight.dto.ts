@@ -1,5 +1,5 @@
 import { IsIn, IsOptional, IsUUID, Matches } from 'class-validator';
-import { CONVERSATION_TYPES, OVERSIGHT_MOTIVES, type ConversationType, type OversightMotive } from '@encre-et-plume/shared';
+import { OVERSIGHT_MOTIVES, type OversightMotive } from '@encre-et-plume/shared';
 
 // The global ValidationPipe does not transform: numbers arrive as strings (same pattern as ActionLogQueryDto).
 const PAGE = /^[1-9]\d{0,5}$/; // page >= 1, bounded: a huge value would overflow Prisma's skip
@@ -15,24 +15,6 @@ class PurposeDto {
   reportId?: string;
 }
 
-export class OversightListQueryDto extends PurposeDto {
-  @IsOptional()
-  @IsUUID()
-  participantId?: string;
-
-  @IsOptional()
-  @IsIn(CONVERSATION_TYPES)
-  type?: ConversationType;
-
-  @IsOptional()
-  @Matches(PAGE)
-  page?: string;
-
-  @IsOptional()
-  @Matches(/^([1-9]|[1-4]\d|50)$/) // 1..50
-  limit?: string;
-}
-
 export class OversightThreadQueryDto extends PurposeDto {
   @IsOptional()
   @Matches(PAGE)
@@ -44,5 +26,4 @@ export class OversightThreadQueryDto extends PurposeDto {
 }
 
 const num = (v?: string) => (v ? Number(v) : undefined);
-export const toListQuery = (q: OversightListQueryDto) => ({ participantId: q.participantId, type: q.type, page: num(q.page), limit: num(q.limit), motive: q.motive, reportId: q.reportId });
 export const toThreadQuery = (q: OversightThreadQueryDto) => ({ page: num(q.page), limit: num(q.limit), motive: q.motive, reportId: q.reportId });

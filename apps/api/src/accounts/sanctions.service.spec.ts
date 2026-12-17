@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { SanctionsService } from './sanctions.service';
+import { SanctionsAdminController } from './sanctions.controller';
+import { APPEALS_LIST_SPEC, SanctionsService } from './sanctions.service';
+import { parseAdminListQuery } from '../admin-list/admin-list';
 import { signAppealToken } from './appeal-token';
 
 const jwt = new JwtService({ secret: 'dev-secret-change-in-prod' });
@@ -70,6 +72,14 @@ describe('lift', () => {
     await svc.lift('u1', 's1', 'Erreur');
     expect(redis.delOrThrow).toHaveBeenCalledWith('suspended:u2');
     expect(email.send).toHaveBeenCalledWith('sanction_lifted', 'a@b.fr', { displayName: 'Aya', level: 'Suspension temporaire', note: 'Erreur' });
+  });
+  it('closes the pending appeal of the lifted sanction in the same transaction (single lift and bulk alike)', async () => {
+    const { svc, prisma, tx } = make('admin');
+    prisma.sanction.findUnique.mockResolvedValue({ type: 'warning', userId: 'u2' });
+    tx.sanction.findUnique.mockResolvedValue(row({ type: 'warning', endsAt: null }));
+    await svc.lift('u1', 's1', 'Erreur');
+    // `lifted` (« Sanction levée »), not `closed` (« Appel classé », kept for a sanction that ended on its own).
+    expect(tx.appeal.updateMany).toHaveBeenCalledWith({ where: { sanctionId: 's1', status: 'pending' }, data: expect.objectContaining({ status: 'lifted', decisionNote: 'Erreur', decidedById: 'u1' }) });
   });
 });
 
@@ -200,13 +210,36 @@ describe('decide', () => {
 });
 
 describe('listAppeals', () => {
+  const q = (o: object = {}) => ({ ...parseAdminListQuery({}, APPEALS_LIST_SPEC), ...o });
   it('a maintainer never sees ban appeals; an admin sees all', async () => {
     const m = make('maintainer');
-    await m.svc.listAppeals('u9');
-    expect(m.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ status: 'pending', OR: [{ userId: null }, { userId: { not: 'u9' } }], sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } });
+    await m.svc.listAppeals('u9', q());
+    expect(m.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ OR: [{ userId: null }, { userId: { not: 'u9' } }], sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } });
     const a = make('admin');
-    await a.svc.listAppeals('u9', 'all');
+    await a.svc.listAppeals('u9', q());
     expect(a.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ OR: [{ userId: null }, { userId: { not: 'u9' } }] }); // never your own appeal; an erased person's (userId null) still listed
+  });
+  it('keeps the pending-first order by default and the visibility rule under filters', async () => {
+    const m = make('maintainer');
+    await m.svc.listAppeals('u9', q({ filters: { status: ['pending'], level: ['ban'] } }));
+    const arg = m.prisma.appeal.findMany.mock.calls[0][0];
+    expect(arg.orderBy).toEqual([{ decidedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'asc' }, { id: 'asc' }]);
+    expect(arg.where.sanction).toEqual({ type: { not: 'ban' } });
+    expect(arg.where.AND).toEqual([{ status: { in: ['pending'] } }, { sanction: { type: { in: ['ban'] } } }]);
+  });
+  it('sorts by person and refuses unknown values', async () => {
+    const m = make('admin');
+    await m.svc.listAppeals('u9', q({ sort: 'userName', dir: 'desc' }));
+    expect(m.prisma.appeal.findMany.mock.calls[0][0].orderBy).toEqual([{ user: { displayName: 'desc' } }, { id: 'asc' }]);
+    await expect(m.svc.listAppeals('u9', q({ filters: { status: ['x'] } }))).rejects.toThrow(BadRequestException);
+    expect(() => parseAdminListQuery({ foo: '1' }, APPEALS_LIST_SPEC)).toThrow(BadRequestException);
+  });
+  it('the export applies the same visibility rule and maps the rows', async () => {
+    const m = make('maintainer');
+    m.prisma.appeal.findMany.mockResolvedValue([{ createdAt: new Date(0), status: 'pending', decidedAt: null, decisionNote: null, decidedBy: null, user: { displayName: 'Aya' }, sanction: { type: 'suspension', reason: 'Spam' } }]);
+    const rows = await m.svc.exportAppeals('u9', q(), 0, 10);
+    expect(m.prisma.appeal.findMany.mock.calls[0][0].where.sanction).toEqual({ type: { not: 'ban' } });
+    expect(rows[0]).toEqual([new Date(0), 'Aya', 'Suspension temporaire', 'Spam', 'En cours d’examen', null, null, null]);
   });
 });
 
@@ -216,5 +249,19 @@ describe('self endpoints', () => {
     prisma.sanction.updateMany.mockResolvedValue({ count: 0 });
     await expect(svc.acknowledge('u2', 's1')).rejects.toThrow(NotFoundException);
     expect(prisma.sanction.updateMany).toHaveBeenCalledWith({ where: { id: 's1', userId: 'u2', type: 'warning', acknowledgedAt: null }, data: { acknowledgedAt: expect.any(Date) } });
+  });
+});
+
+describe('SanctionsAdminController appeals export (AD-1)', () => {
+  it('scopes the count and rows to the caller, logs and writes the header', async () => {
+    const svc = { countAppeals: jest.fn().mockResolvedValue(0), exportAppeals: jest.fn() };
+    const actionLog = { recordOrFail: jest.fn() };
+    const out: string[] = [];
+    const res = { setHeader: jest.fn(), write: jest.fn((x: string) => out.push(x)), end: jest.fn() };
+    const c = new SanctionsAdminController(svc as never, { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } as never, actionLog as never);
+    await c.exportAppeals({ accountId: 'm1', headers: {} } as never, res as never, { status: 'pending' });
+    expect(svc.countAppeals).toHaveBeenCalledWith('m1', expect.objectContaining({ filters: { status: ['pending'] } }));
+    expect(out[0]).toBe('﻿Déposé le;Personne;Sanction;Motif de la sanction;Statut;Décidé par;Décidé le;Réponse\r\n');
+    expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_export', metadata: { list: 'appeals', filters: { status: ['pending'] }, rows: 0 } }));
   });
 });

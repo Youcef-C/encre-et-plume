@@ -28,7 +28,8 @@ import { getProfile, getProfileCollections, updateMyProfile, setAvatar, buildSrc
 import { apiErrorMessage } from '../lib/apiError';
 import { useFetchState, useOverride } from '../lib/useFetchState';
 import { useSession } from '../lib/session';
-import { canBan, useBan } from './moderation/BanDialog';
+import { useBan } from './moderation/BanDialog';
+import { useStaffView } from '../lib/role';
 import { coverStyle } from '../lib/cover';
 import ProfileTags from './ProfileTags';
 import ProfileTabs, { type ProfileTab } from './ProfileTabs';
@@ -42,6 +43,7 @@ import OnBrandCheckbox from './form/OnBrandCheckbox';
 import OnBrandSelect from './form/OnBrandSelect';
 import './profile/profile.css';
 import Parts from './Parts';
+import { useReadOnly } from '../lib/viewAs';
 
 // MC-1 §9 — creator-type labels: the craft, not a gendered job title (owner 2026-12-14).
 const CREATOR_ROLE_LABELS: Record<CreatorRole, string> = {
@@ -185,6 +187,7 @@ function AvatarLightbox({
 export default function ProfilePageClient({ slug, initialProfile = null }: Props) {
   const session = useSession();
   const { account } = session;
+  const can = useStaffView(account); // Task 24: the sanction entry point follows the viewed role
   // DR-14: the shared hook owns the load; a transient failure keeps the skeleton and retries, so
   // only a terminal 4xx reaches the "Profil introuvable" / "Erreur" view below.
   const feed = useFetchState(() => getProfile(slug), [slug], initialProfile);
@@ -225,6 +228,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   const [blockedOverride, setBlockedOverride] = useState<boolean | null>(null);
 
   const isOwner = !!account && account.slug === slug;
+  const { lock } = useReadOnly(); // Task 25
   const ban = useBan('profil');
 
   const hasBlocked = blockedOverride ?? Boolean(feed.data?.viewerHasBlocked);
@@ -930,6 +934,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
                 type="button"
                 onClick={handleStartEdit}
                 aria-label="Modifier le profil"
+                {...lock}
                 className="ep-btn-secondary"
                 style={{ fontSize: 12, padding: '10px 14px' }}
               >
@@ -951,7 +956,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
             />
           )}
           {/* AD-6: the admin entry point (the API re-checks the role). */}
-          {!isOwner && canBan(account) && (
+          {!isOwner && can('admin') && (
             <button type="button" className="ep-btn-danger-outline" aria-label={`Sanctionner ce compte, ${profile.displayName}`} onClick={() => ban.open([{ id: profile.userId, name: profile.displayName }], profile.userId)} style={{ fontSize: 12, padding: '10px 14px' }}>
               Sanctionner ce compte
             </button>

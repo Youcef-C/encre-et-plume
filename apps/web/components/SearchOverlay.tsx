@@ -286,6 +286,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
                       key={item.id}
                       href={item.route}
                       role="option"
+                      className="ep-option"
                       aria-selected={false}
                       tabIndex={0}
                       onClick={onClose}
@@ -298,13 +299,6 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
                         textDecoration: 'none',
                         color: 'var(--ink)',
                         fontSize: 14,
-                        transition: 'background 0.08s',
-                      }}
-                      onMouseEnter={(e) => {
-                        (e.currentTarget as HTMLElement).style.background = 'var(--paper)';
-                      }}
-                      onMouseLeave={(e) => {
-                        (e.currentTarget as HTMLElement).style.background = 'transparent';
                       }}
                     >
                       {item.thumbnail ? (

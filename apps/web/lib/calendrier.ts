@@ -30,3 +30,24 @@ export function shiftAnchor(view: CalendarView, anchor: Date, dir: -1 | 1): Date
 
 /** « dans N j » style countdown label for a release that has not happened yet. */
 export const daysUntil = (releaseAt: string, now: Date = new Date()): number => Math.max(Math.ceil((new Date(releaseAt).getTime() - now.getTime()) / DAY), 0);
+
+export interface ContestBand { id: string; title: string; startAt: string; endsAt: string; col: number; span: number; lane: number; fromPrev: boolean; toNext: boolean }
+
+/** The contests that touch the 7 days from `weekStart`, as bands over the columns (1-based `col`, `span`) stacked in lanes when they overlap. */
+export function weekBands(weekStart: Date, contests: { id: string; title: string; startAt: string; endsAt: string }[]): ContestBand[] {
+  const idx = (iso: string) => Math.round((dayStart(new Date(iso)).getTime() - weekStart.getTime()) / DAY);
+  const laneEnds: number[] = [];
+  const out: ContestBand[] = [];
+  for (const c of [...contests].sort((x, y) => x.startAt.localeCompare(y.startAt))) {
+    const s = idx(c.startAt);
+    const e = idx(c.endsAt);
+    if (e < 0 || s > 6) continue;
+    const a = Math.max(0, s);
+    const b = Math.min(6, e);
+    let lane = laneEnds.findIndex((end) => end < a);
+    if (lane < 0) lane = laneEnds.length;
+    laneEnds[lane] = b;
+    out.push({ ...c, col: a + 1, span: b - a + 1, lane, fromPrev: s < 0, toNext: e > 6 });
+  }
+  return out;
+}

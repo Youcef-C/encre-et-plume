@@ -1,6 +1,8 @@
 // MC-9: floating messaging widget — shared contracts (FE + BE agree here).
 // Types + consts only (shared builds to CJS). WS event names live here so both sides use one source.
 
+import type { AdminListResponse } from './admin-list.js';
+
 export type ConversationType = 'dm' | 'group' | 'salon';
 
 export interface ConversationParticipantDto {
@@ -301,7 +303,6 @@ export const MESSAGE_LIKES_PAGE_MAX = 100;
 // private conversations. Every read is written to the AD-10 action log (no message content there).
 export const CONVERSATION_TYPES = ['dm', 'group', 'salon'] as const satisfies readonly ConversationType[];
 export const OVERSIGHT_TYPE_LABEL: Record<ConversationType, string> = { dm: 'Privé', group: 'Groupe', salon: 'Comptoir' };
-export const OVERSIGHT_CONVERSATIONS_PAGE_SIZE = 20;
 export const OVERSIGHT_MESSAGES_PAGE_SIZE = 50;
 
 /**
@@ -330,19 +331,16 @@ export interface OversightConversationItem {
   participantCount: number;
   /** CS-8: the project a project chat belongs to. */
   project: { id: string; title: string } | null;
+  createdAt: string;
   lastMessageAt: string;
   messageCount: number;
 }
 
-/** GET /admin/conversations?participantId=&type=&page=&limit=&motive=&reportId= (participantId + motive required unless type=salon). */
-export interface OversightConversationsResponse {
-  items: OversightConversationItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-  /** Whose conversations these are (null for the salon listing). */
-  person: { id: string; displayName: string } | null;
-}
+/**
+ * GET /admin/conversations (the AD-1 list contract) with `participantId`, `type`, `motive`, `reportId` as filters
+ * (participantId + motive required unless type=salon). `person`: whose conversations these are (null for the salon).
+ */
+export type OversightConversationsResponse = AdminListResponse<OversightConversationItem> & { person: { id: string; displayName: string } | null };
 
 export interface OversightMessageItem {
   id: string;

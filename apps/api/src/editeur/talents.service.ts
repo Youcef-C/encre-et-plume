@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   AUDIENCE_RATING_18PLUS,
@@ -8,7 +8,10 @@ import {
   TALENTS_PAGE_SIZE,
   catalogGenreLabel,
   expandLocationToken,
+  normalizeGenres,
+  resolveGenre,
   type CreatorRole,
+  type EditorialLineDto,
   type TalentDto,
   type TalentsResponse,
 } from '@encre-et-plume/shared';
@@ -30,18 +33,29 @@ export interface TalentScope { shortlistOnly?: boolean }
 /** A credit that counts: current (not retired), on a published, non-18+ work its group did not withdraw from the
  *  editor space (CS-11). */
 const CREDIT_GATE = Prisma.sql`wc."retiredAt" IS NULL AND ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}`;
+/** A live creator account: not tombstoned, not staff, a declared creator role. No viewer, so aggregates use it alone (Task 34). */
+export const CREATOR_ACCOUNT_GATE = Prisma.sql`a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]`;
 /** A live creator account the viewer may see: not tombstoned, not staff, not the viewer, no block or mute either way. */
 const accountGate = (viewerId: string) => Prisma.sql`
-  a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND a."id" <> ${viewerId}::uuid
-  AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]
+  ${CREATOR_ACCOUNT_GATE} AND a."id" <> ${viewerId}::uuid
   AND NOT EXISTS (
     SELECT 1 FROM "UserBlock" b
     WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
        OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))`;
+/** The account holds at least one credit that counts (Task 36: on a work that also passes `onWork`, a predicate on `k`;
+ *  the admin statistics pass their own `credit` rule, any credit on a public work). */
+export const hasCredit = (onWork: Prisma.Sql = Prisma.empty, credit: Prisma.Sql = CREDIT_GATE) =>
+  Prisma.sql`EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${credit}${onWork})`;
+export const HAS_CREDIT = hasCredit();
+/** Everything the radar asks of a talent shown to this viewer, followers included: the eligibility check and the trends
+ *  page's « Nouveaux talents » (Task 34). The ranked page applies the same gates through its CTE joins. */
+export const talentGate = (viewerId: string) => Prisma.sql`${accountGate(viewerId)}
+          AND ${HAS_CREDIT}
+          AND EXISTS (SELECT 1 FROM "Follow" fo WHERE fo."creatorId" = a."id")`;
 
 const norm = (t: string) => t.trim().toLowerCase();
 
-/** Share (0 to 100) of the editor's declared editorial-line tags that the creator covers; null when none declared. */
+/** Share (0 to 100) of the editor's editorial-line tags that the creator covers; null when the line is empty. */
 export function editorialCompatibility(editorTags: string[], creatorTags: string[]): number | null {
   const line = new Set(editorTags.map(norm).filter(Boolean));
   if (!line.size) return null;
@@ -50,6 +64,8 @@ export function editorialCompatibility(editorTags: string[], creatorTags: string
   for (const t of line) if (mine.has(t)) hit++;
   return Math.round((hit / line.size) * 100);
 }
+
+const LINE_SELECT = { tags: true, editorialTags: true } as const;
 
 // Sort expressions are whitelisted (never interpolated from input); id breaks ties so pages are stable.
 const SORT_SQL = {
@@ -63,7 +79,8 @@ const SORT_SQL = {
  * non-18+ work credit (current, not retired) AND at least one follower (the readers' validation).
  * Excluded: the viewer, soft-deleted accounts, any block or mute between the viewer and the creator,
  * non-creator roles. 18+ works never count (the radar is an aggregate, no age gate applies to it).
- * One SQL statement per page (no N+1); the editorial line is the editor's own profile tags.
+ * One SQL statement per page (no N+1); the editorial line is the editor's own `editorialTags` (Task 33), else
+ * their profile tags while they have not set one.
  * Growth ties break on audience size (near-empty profiles must not outrank real ones).
  *
  * ponytail: every request aggregates all WorkCreator and Follow rows (the CTEs), and the genre / role /
@@ -134,8 +151,9 @@ export class TalentsService {
     const pageSize = Math.min(TALENTS_MAX_PAGE_SIZE, Math.max(1, Math.floor(Number(rawSize)) || TALENTS_PAGE_SIZE));
     const [rows, line] = await Promise.all([
       this.prisma.$queryRaw<Row[]>(this.buildQuery(viewerId, q, page, pageSize, scope)),
-      this.prisma.profile.findUnique({ where: { accountId: viewerId }, select: { tags: true } }),
+      this.prisma.profile.findUnique({ where: { accountId: viewerId }, select: LINE_SELECT }),
     ]);
+    const editorTags = line?.editorialTags.length ? line.editorialTags : (line?.tags ?? []);
     const items: TalentDto[] = rows.map((r) => ({
       creatorId: r.id,
       slug: r.slug,
@@ -146,10 +164,29 @@ export class TalentsService {
       abonnes: r.abonnes,
       growth30d: r.growth,
       completedWorks: r.completed,
-      editorialCompatibility: editorialCompatibility(line?.tags ?? [], [...r.tags, ...r.genres]),
+      editorialCompatibility: editorialCompatibility(editorTags, [...r.tags, ...r.genres]),
       shortlisted: r.shortlisted,
     }));
     return { items, total: rows[0]?.total ?? 0, page, pageSize };
+  }
+
+  /** Task 33: the viewer's own editorial line, with the profile tags the radar falls back to. */
+  async editorialLine(accountId: string): Promise<EditorialLineDto> {
+    const p = await this.prisma.profile.findUnique({ where: { accountId }, select: LINE_SELECT });
+    return { tags: p?.editorialTags ?? [], profileTags: p?.tags ?? [] };
+  }
+
+  /** Task 33: replace the line. Vocabulary only (F-20), stored as canonical fr labels like the profile tags. */
+  async setEditorialLine(accountId: string, tags: string[]): Promise<EditorialLineDto> {
+    if (tags.some((t) => !resolveGenre(t))) throw new BadRequestException('Choisissez les genres et étiquettes dans la liste proposée.');
+    const editorialTags = normalizeGenres(tags);
+    const p = await this.prisma.profile.upsert({
+      where: { accountId },
+      create: { accountId, editorialTags },
+      update: { editorialTags },
+      select: LINE_SELECT,
+    });
+    return { tags: p.editorialTags, profileTags: p.tags };
   }
 
   /** Exposed for tests: would the radar show this talent to this viewer? Same gates, one indexed lookup. */
@@ -157,9 +194,7 @@ export class TalentsService {
     return Prisma.sql`
       SELECT EXISTS (
         SELECT 1 FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-        WHERE a."id" = ${talentId}::uuid AND ${accountGate(viewerId)}
-          AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${CREDIT_GATE})
-          AND EXISTS (SELECT 1 FROM "Follow" fo WHERE fo."creatorId" = a."id")
+        WHERE a."id" = ${talentId}::uuid AND ${talentGate(viewerId)}
       ) AS ok`;
   }
 

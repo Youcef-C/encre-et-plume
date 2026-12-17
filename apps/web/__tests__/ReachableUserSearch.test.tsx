@@ -39,6 +39,7 @@ describe('ReachableUserSearch', () => {
     render(<ReachableUserSearch excludeIds={[]} onPick={vi.fn()} label="Rechercher une personne" />);
 
     expect(await screen.findByRole('option', { name: /Léa B\./ })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /Léa B\./ })).toHaveClass('ep-option');
     expect(screen.getByText('Vos contacts')).toBeInTheDocument();
     expect(api.searchAccounts).toHaveBeenCalledWith('');
 

@@ -47,7 +47,7 @@ export function AvatarFallback({ name, size = 30 }: { name: string; size?: numbe
 
 // ponytail: config array keeps role-gating in one place, no per-link copy/paste
 const ROLE_LINKS: { role: UserRole; href: string; label: string }[] = [
-  { role: 'maintainer', href: '/espace-redaction', label: 'Espace rédaction' },
+  { role: 'maintainer', href: '/espace-redaction', label: 'Espace modération' },
   { role: 'editor',     href: '/espace-editeur',   label: 'Espace édition' },
   { role: 'admin',      href: '/admin',             label: 'Panneau admin' },
 ];
@@ -214,7 +214,11 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
                 background: 'var(--surface)',
                 border: '1px solid var(--ink)',
                 borderRadius: 4,
-                overflow: 'hidden',
+                // Admins pass every gate, so the staff links make the menu taller than a laptop window:
+                // keep it inside the viewport (below the header) and let it scroll.
+                maxHeight: 'calc(100dvh - 72px)',
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
               }}
             >
               <div style={{ padding: '8px 13px 4px', fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700 }}>
@@ -234,7 +238,10 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               <MenuSep />
               <Link href="/notifications" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Notifications
-                {unreadCount > 0 && <span style={countStyle}>{unreadCount}</span>}
+                {/* Owner 2026-12-17: in-menu counts are red squares (the muted text was too easy to miss). */}
+                <span style={{ marginLeft: 'auto' }}>
+                  <CountBadge count={unreadCount} label={`${unreadCount} notifications non lues`} />
+                </span>
               </Link>
               <Link href="/invitations" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Invitations
@@ -259,14 +266,17 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
                   Mes contrats
                 </Link>
               )}
-              <Link href="/candidatures-recues" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
-                Mes appels à projets
-                {counts.demandes > 0 && (
-                  <span style={countStyle} role="img" aria-label={`${counts.demandes} demandes en attente`}>
-                    {counts.demandes} reçue{counts.demandes > 1 ? 's' : ''}
-                  </span>
-                )}
-              </Link>
+              {/* Owner rule 2026-12-16: a publisher account does not start calls for projects. */}
+              {account.role !== 'editor' && (
+                <Link href="/candidatures-recues" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
+                  Mes appels à projets
+                  {counts.demandes > 0 && (
+                    <span style={{ marginLeft: 'auto' }}>
+                      <CountBadge count={counts.demandes} label={`${counts.demandes} demandes en attente`} />
+                    </span>
+                  )}
+                </Link>
+              )}
               <Link href="/contacts" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Contacts
               </Link>
@@ -308,7 +318,7 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               {/* Induced: the demo role switcher (F-2) is not drawn in the redesign; kept as the
                   menu's footer note so demos and the role suites can still switch roles. Never in a
                   deployed build unless it opts in (demoRolesEnabled). */}
-              {demoRolesEnabled() && (
+              {demoRolesEnabled() && !account?.viewAs && (
                 <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)' }}>
                   <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', marginBottom: 7 }}>
                     <Parts

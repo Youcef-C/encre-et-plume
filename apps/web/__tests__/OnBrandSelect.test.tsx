@@ -6,6 +6,24 @@ import OnBrandSelect from '../components/form/OnBrandSelect';
 afterEach(() => vi.restoreAllMocks());
 
 describe('OnBrandSelect', () => {
+  it('the pointer moves the active option, which carries the shared row highlight', async () => {
+    const user = userEvent.setup();
+    render(
+      <OnBrandSelect aria-label="Trier" value="a" onChange={() => {}}>
+        <option value="a">A</option>
+        <option value="b">B</option>
+      </OnBrandSelect>,
+    );
+    const trigger = screen.getByRole('combobox', { name: 'Trier' });
+    await user.click(trigger);
+    const b = screen.getByRole('option', { name: 'B' });
+    expect(b).toHaveClass('ep-option');
+    expect(b).not.toHaveAttribute('data-active');
+    await user.hover(b);
+    expect(b).toHaveAttribute('data-active', 'true');
+    expect(trigger.getAttribute('aria-activedescendant')).toBe(b.id);
+  });
+
   it('renders a combobox trigger with the on-brand ink-border styling', () => {
     render(
       <OnBrandSelect aria-label="Trier" value="a" onChange={() => {}}>

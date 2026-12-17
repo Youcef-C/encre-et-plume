@@ -1,4 +1,6 @@
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { parseAdminListQuery } from '../admin-list/admin-list';
+import { CONTESTS_LIST_SPEC } from './contest-judging.service';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
 import { AdminContestsController } from './admin-contests.controller';
 import { ContestJudgingService } from './contest-judging.service';
@@ -130,15 +132,22 @@ describe('ContestJudgingService (AD-9)', () => {
     await expect(svc.setStatus('a1', 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('the staff list filters the contests waiting for approval, and counts them', async () => {
+  it('the staff list filters by state, owner and dates, sorts by an allowed key and returns totals', async () => {
     const { svc, prisma } = setup(pub, null);
     prisma.contest.findMany = jest.fn().mockResolvedValue([]);
     prisma.contest.count = jest.fn().mockResolvedValue(2);
     prisma.contestEntry.groupBy = jest.fn().mockResolvedValue([]);
-    await svc.adminList(undefined, 'pending');
-    expect(prisma.contest.findMany.mock.calls[0][0].where).toEqual({ publishedAt: null, submittedAt: { not: null } });
+    const q = (raw: Record<string, unknown> = {}) => parseAdminListQuery(raw, CONTESTS_LIST_SPEC);
+    const r = await svc.adminList(q({ state: 'pending', owner: 'editor', sort: 'entries', dir: 'asc', page: '2', size: '50', createdFrom: '2026-12-01' }));
+    const args = prisma.contest.findMany.mock.calls[0][0];
+    expect(args).toMatchObject({ skip: 50, take: 50, orderBy: [{ entries: { _count: 'asc' } }, { id: 'desc' }] });
+    expect(args.where.AND).toEqual(expect.arrayContaining([{ OR: [{ publishedAt: null, submittedAt: { not: null } }] }, { organizerId: { not: null } }]));
+    expect(args.where.AND.some((c: any) => c.createdAt?.gte instanceof Date)).toBe(true);
+    expect(r).toMatchObject({ total: 2, page: 2, size: 50 });
+    await expect(svc.adminList(q({ state: 'nope' }))).rejects.toBeInstanceOf(BadRequestException);
+    expect(() => q({ sort: 'rank' })).toThrow(BadRequestException);
     expect(await svc.adminCounts()).toEqual({ pending: 2 });
-    expect(prisma.contest.count).toHaveBeenCalledWith({ where: { publishedAt: null, submittedAt: { not: null } } });
+    expect(prisma.contest.count).toHaveBeenLastCalledWith({ where: { publishedAt: null, submittedAt: { not: null } } });
   });
 
   it('publish is for platform contests only; an editor contest is published by its organization', async () => {
@@ -149,5 +158,19 @@ describe('ContestJudgingService (AD-9)', () => {
     expect(organizer.publish).not.toHaveBeenCalled();
     await svc.setStatus('a1', 'c1', 'close');
     expect(organizer.close).toHaveBeenCalledWith({ accountId: 'a1', organizerId: 'ed1' }, 'c1');
+  });
+});
+
+describe('AdminContestsController export (AD-1)', () => {
+  it('logs the export, writes the header and refuses unknown keys', async () => {
+    const svc = { adminCount: jest.fn().mockResolvedValue(0), adminExportRows: jest.fn() };
+    const actionLog = { recordOrFail: jest.fn() };
+    const out: string[] = [];
+    const res = { setHeader: jest.fn(), write: jest.fn((x: string) => out.push(x)), end: jest.fn() };
+    const c = new AdminContestsController(svc as never, { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } as never, actionLog as never);
+    await c.export({ accountId: 'a', headers: {} } as never, res as never, { state: 'live' });
+    expect(out[0]).toBe('﻿Titre;Organisation;État;Date limite;Participations;Créé le;Publié le\r\n');
+    expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_export', metadata: { list: 'contests', filters: { state: ['live'] }, rows: 0 } }));
+    await expect(c.export({ accountId: 'a', headers: {} } as never, res as never, { bogus: '1' })).rejects.toThrow('Paramètre inconnu');
   });
 });

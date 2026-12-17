@@ -1,5 +1,5 @@
 // Thin fetch wrapper — all requests use credentials:'include' for the ep_session cookie (D3).
-import { NEWS_CATEGORY_QUERY } from '@encre-et-plume/shared';
+import { NEWS_CATEGORY_QUERY, VIEW_AS_READ_ONLY } from '@encre-et-plume/shared';
 import type {
   CreateProjectExportRequest,
   ImportProjectRequest,
@@ -60,14 +60,20 @@ import type {
   EnterContestRequest,
   ShareMeta,
   ShareTargetType,
+  StartViewAsRequest,
 } from '@encre-et-plume/shared';
 
-const BASE =
-  (process.env.NEXT_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3001';
+import { API_ORIGIN } from './api-origin';
+import { showNotice } from './toastBus';
+
+const BASE = API_ORIGIN;
 
 // F-9/F-21: the last API response's correlation id, read from the x-request-id header
 // (needs CORS `exposedHeaders: ['x-request-id']`). Enriches the bug-report context.
 let lastRequestId: string | null = null;
+
+/** Task 25: asks SessionProvider to read /auth/me again (the « Voir en tant que » mode may have started or ended). */
+export const SESSION_CHECK_EVENT = 'ep:session-check';
 export const getLastRequestId = (): string | null => lastRequestId;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -82,6 +88,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const err: ApiError = await res
       .json()
       .catch(() => ({ statusCode: res.status, message: 'Erreur réseau', error: 'NETWORK_ERROR' }));
+    // Task 25: a write control the « Voir en tant que » lock missed still fails safely, and says why; the session is
+    // read again (a mode started in another tab turns the banner on).
+    if (err.error === VIEW_AS_READ_ONLY) {
+      showNotice(err.message);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_CHECK_EVENT));
+    }
     throw err;
   }
   // 204 No Content (logout) has no body
@@ -100,6 +112,13 @@ export const logout = (): Promise<void> =>
 
 export const getMe = (): Promise<AccountSummary> =>
   request<AccountSummary>('/auth/me');
+
+/** Task 25 « Voir en tant que » (admin only): start viewing the site as an account, read-only; stop. */
+export const startViewAs = (accountId: string): Promise<void> =>
+  request<void>('/admin/view-as', { method: 'POST', body: JSON.stringify({ accountId } satisfies StartViewAsRequest) });
+
+export const stopViewAs = (): Promise<void> =>
+  request<void>('/admin/view-as/stop', { method: 'POST' });
 
 // ─── Age verification & 18+ gating (DR-10) ───────────────────────────────────
 import type { UpdateBirthdateRequest } from '@encre-et-plume/shared';
@@ -197,22 +216,43 @@ export const getQueueHealth = (): Promise<QueueHealthResponse> =>
   request<QueueHealthResponse>('/admin/queues/health');
 
 // ─── Platform stats (AD-7, admin only) ───────────────────────────────────────
-import type { AdminStats } from '@encre-et-plume/shared';
+import type { AdminStats, TrendExportList } from '@encre-et-plume/shared';
 
-export const getAdminStats = (): Promise<AdminStats> => request<AdminStats>('/admin/stats');
+/** Task 36: the statistics query: a period preset (`window`) or `from`/`to`, the « Genre » ids and « Format » filters, and
+ *  the ranked lists' rows. GET /editeur/trends takes all of it, GET /admin/stats and the exports all but `limit`. */
+export interface TrendsParams {
+  window?: number;
+  from?: string;
+  to?: string;
+  genre?: string[];
+  format?: string;
+  limit?: number;
+}
+export function trendsQuery(p: TrendsParams): string {
+  const qs = new URLSearchParams();
+  if (p.from && p.to) {
+    qs.set('from', p.from);
+    qs.set('to', p.to);
+  } else if (p.window) qs.set('window', String(p.window));
+  if (p.genre?.length) qs.set('genre', p.genre.join(','));
+  if (p.format) qs.set('format', p.format);
+  if (p.limit) qs.set('limit', String(p.limit));
+  return qs.toString();
+}
+
+export const getAdminStats = (p: TrendsParams = {}): Promise<AdminStats> => {
+  const qs = trendsQuery({ ...p, limit: undefined });
+  return request<AdminStats>(`/admin/stats${qs ? `?${qs}` : ''}`);
+};
+/** Task 36 fix 2: the admin page's Tendances part, the same response in the `admin` scope (every public work, 18+ and
+ *  withdrawn ones included), which the server picks from the caller's role, never from the query. */
+export const getAdminTrends = (p: TrendsParams): Promise<TrendsResponse> => request<TrendsResponse>(`/admin/stats/trends?${trendsQuery(p)}`);
+/** Task 36: the CSV of one Tendances list over the page's period and filters (admin only; a plain download link). */
+export const trendsExportUrl = (list: TrendExportList, p: TrendsParams): string =>
+  `${API_ORIGIN}/admin/stats/trends/export?list=${list}&${trendsQuery({ ...p, limit: undefined })}`;
 
 // ─── Admin users (AD-1) ───────────────────────────────────────────────────────
-import type { AccountSummary as AdminAccountSummary, AdminUsersResponse, AdminUserStatus, BanRequest, UnbanRequest, UserRole as AdminUserRole } from '@encre-et-plume/shared';
-
-export const getAdminUsers = (q: { role?: AdminUserRole; status?: AdminUserStatus; search?: string; page?: number }): Promise<AdminUsersResponse> => {
-  const params = new URLSearchParams();
-  if (q.role) params.set('role', q.role);
-  if (q.status) params.set('status', q.status);
-  if (q.search) params.set('search', q.search);
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  const qs = params.toString();
-  return request<AdminUsersResponse>(`/admin/users${qs ? `?${qs}` : ''}`);
-};
+import type { AccountSummary as AdminAccountSummary, BanRequest, UnbanRequest, UserRole as AdminUserRole } from '@encre-et-plume/shared';
 
 export const changeUserRole = (userId: string, role: AdminUserRole): Promise<AdminAccountSummary> =>
   request<AdminAccountSummary>(`/admin/users/${encodeURIComponent(userId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
@@ -224,13 +264,21 @@ export const banUser = (userId: string, body: BanRequest): Promise<void> =>
 export const unbanUser = (userId: string, body: UnbanRequest = {}): Promise<void> =>
   request<void>(`/admin/users/${encodeURIComponent(userId)}/unban`, { method: 'POST', body: JSON.stringify(body) });
 
+// AD-6: bulk role and sanction actions (at most ADMIN_BULK_MAX ids, one shared reason; admins and self are skipped and reported).
+import type { BulkUsersRequest } from '@encre-et-plume/shared';
+
+export const bulkUsers = (body: BulkUsersRequest): Promise<AdminBulkResult> =>
+  request<AdminBulkResult>('/admin/users/bulk', { method: 'POST', body: JSON.stringify(body) });
+
+/** 204; 409 « Cette adresse est déjà vérifiée. » */
+export const resendUserVerificationEmail = (userId: string): Promise<void> =>
+  request<void>(`/admin/users/${encodeURIComponent(userId)}/verification-email`, { method: 'POST' });
+
 // ─── Sanctions and appeals (AD-13) ───────────────────────────────────────────
 import type {
-  AdminAppealsResponse,
   AdminSanctionsResponse,
   AppealByTokenResponse,
   AppealDto,
-  AppealStatus,
   DecideAppealRequest,
   IssueSanctionRequest,
   MySanctionsResponse,
@@ -245,14 +293,6 @@ export const getUserSanctions = (userId: string, cursor?: string): Promise<Admin
 
 export const liftSanction = (id: string, reason: string): Promise<void> =>
   request<void>(`/admin/sanctions/${encodeURIComponent(id)}/lift`, { method: 'POST', body: JSON.stringify({ reason }) });
-
-export const getAdminAppeals = (q: { status?: AppealStatus | 'all'; page?: number } = {}): Promise<AdminAppealsResponse> => {
-  const params = new URLSearchParams();
-  if (q.status) params.set('status', q.status);
-  if (q.page) params.set('page', String(q.page));
-  const qs = params.toString();
-  return request<AdminAppealsResponse>(`/admin/appeals${qs ? `?${qs}` : ''}`);
-};
 
 export const decideAppeal = (id: string, body: DecideAppealRequest): Promise<void> =>
   request<void>(`/admin/appeals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -287,17 +327,13 @@ const queryOf = (q: object) => {
 /** The caller's own log (the actor is the session). */
 export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${queryOf(q)}`);
 
-/** Staff (admin + maintainer): one person's log. */
-export const getUserActionLog = (userId: string, q: ActionLogQuery = {}): Promise<ActionLogPage> =>
-  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${queryOf(q)}`);
-
 export const getActionLogPeople = (search: string): Promise<ActionLogPeopleResponse> =>
   request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
 
 // AD-11 « Surveillance des messages » (admin + maintainer; the API logs every read before serving it).
-import type { ConversationType, OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
-export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number } & Partial<OversightPurpose>): Promise<OversightConversationsResponse> =>
-  request<OversightConversationsResponse>(`/admin/conversations${queryOf(q)}`);
+import type { OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
+/** The public salon (no person, no motive). A person's conversations are an AdminTable on `/admin/conversations`. */
+export const getOversightSalon = (): Promise<OversightConversationsResponse> => request<OversightConversationsResponse>('/admin/conversations?type=salon');
 export const getOversightThread = (id: string, page: number, purpose: OversightPurpose): Promise<OversightThreadResponse> =>
   request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages${queryOf({ page, ...purpose })}`);
 
@@ -482,6 +518,13 @@ export const getCatalogEditorPick = (): Promise<EditorPickItem[]> =>
 export const getMyVitrine = (): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> => request('/editeur/vitrine');
 export const setMyVitrine = (workIds: string[]): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> =>
   request('/editeur/vitrine', { method: 'PUT', body: JSON.stringify({ workIds }) });
+
+/** Task 24 « À repérer »: the publisher's own picks (newest first, catalogue cards), the work page toggle, add, remove. */
+export const getScoutedWorks = (page = 1): Promise<CatalogResponse> => request<CatalogResponse>(`/editeur/reperees${page > 1 ? `?page=${page}` : ''}`);
+export const getScoutState = (workId: string): Promise<{ scouted: boolean }> => request(`/editeur/reperees/${workId}`);
+export const scoutWork = (workId: string): Promise<{ scouted: true }> =>
+  request('/editeur/reperees', { method: 'POST', body: JSON.stringify({ workId }) });
+export const unscoutWork = (workId: string): Promise<void> => request<void>(`/editeur/reperees/${workId}`, { method: 'DELETE' });
 
 // ─── Work page "Œuvre" (DR-3) ─────────────────────────────────────────────────
 import type { WorkDetail, WorkChaptersResponse, PlancheDto } from '@encre-et-plume/shared';
@@ -708,7 +751,9 @@ import type {
   MyProjectsResponse,
   MyProjectsQuery,
   ArchiveProjectResponse,
+  DeleteProjectRequest,
   DeleteProjectResponse,
+  ProjectDeletionPreview,
   CreateInvitationRequest,
   CreateInvitationsResponse,
   InvitationDto,
@@ -748,8 +793,11 @@ export const updateProjectInfo = (
 export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
 // CS-16 « Supprimer le projet » (soft delete, purged after 30 days, no restore) — leader-only, gated server-side.
-export const deleteProject = (slug: string): Promise<DeleteProjectResponse> =>
-  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+// The body (typed title, readers acknowledgement) is re-checked by the server; the preview feeds the confirm dialog.
+export const deleteProject = (slug: string, body: DeleteProjectRequest): Promise<DeleteProjectResponse> =>
+  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE', body: JSON.stringify(body) });
+export const getProjectDeletionPreview = (slug: string): Promise<ProjectDeletionPreview> =>
+  request<ProjectDeletionPreview>(`/projects/${encodeURIComponent(slug)}/deletion`);
 export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
 
@@ -1862,21 +1910,15 @@ export const getFollowers = (creatorId: string, opts: { cursor?: string; limit?:
 import type {
   AdminReportCounts,
   AdminReportDetail,
-  AdminReportFilter,
-  AdminReportsResponse,
   ReportActionRequest,
   AdminEditorAccountCounts,
   AdminEditorAccountItem,
-  AdminEditorAccountsResponse,
+  AddEditorAccountRequest,
   EditorDecisionRequest,
-  EditorVerificationStatus,
 } from '@encre-et-plume/shared';
 
-export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
-  const params = new URLSearchParams({ status: q.status });
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  return request<AdminReportsResponse>(`/admin/reports?${params}`);
-};
+export const getAdminReportPerson = (id: string): Promise<{ displayName: string }> =>
+  request<{ displayName: string }>(`/admin/reports/person/${encodeURIComponent(id)}`);
 
 export const getAdminReportCounts = (): Promise<AdminReportCounts> => request<AdminReportCounts>('/admin/reports/counts');
 
@@ -1887,26 +1929,21 @@ export const actOnReport = (id: string, body: ReportActionRequest): Promise<Admi
   request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
 // AD-3: admin editor-account verification queue (`id` = the verification request id).
-export const getAdminEditorAccounts = (q: { status: EditorVerificationStatus; page?: number }): Promise<AdminEditorAccountsResponse> => {
-  const params = new URLSearchParams({ status: q.status });
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  return request<AdminEditorAccountsResponse>(`/admin/editor-accounts?${params}`);
-};
-
 export const getAdminEditorAccountCounts = (): Promise<AdminEditorAccountCounts> =>
   request<AdminEditorAccountCounts>('/admin/editor-accounts/counts');
 
 export const decideEditorAccount = (id: string, body: EditorDecisionRequest): Promise<AdminEditorAccountItem> =>
   request<AdminEditorAccountItem>(`/admin/editor-accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
+/** Task 26 « Ajouter un compte »: an existing member (or unverified editor) becomes a verified publisher. */
+export const addEditorAccount = (body: AddEditorAccountRequest): Promise<AdminEditorAccountItem> =>
+  request<AdminEditorAccountItem>('/admin/editor-accounts', { method: 'POST', body: JSON.stringify(body) });
+
 // AD-4: revoke / restore a work or an illustration (staff; RolesGuard on the API) and the « Contenus » console.
-import type { AdminContentResponse, ContentStatusRequest, ContentStatusResponse, ContentType, ContentVisibilityFilter } from '@encre-et-plume/shared';
+import type { ContentStatusRequest, ContentStatusResponse, ContentType } from '@encre-et-plume/shared';
 
 export const setContentStatus = (type: ContentType, id: string, body: ContentStatusRequest): Promise<ContentStatusResponse> =>
   request<ContentStatusResponse>(`/admin/content/${type}/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify(body) });
-
-export const getAdminContent = (q: { type: ContentType; visibility: ContentVisibilityFilter; page: number }): Promise<AdminContentResponse> =>
-  request<AdminContentResponse>(`/admin/content?${new URLSearchParams({ type: q.type, visibility: q.visibility, page: String(q.page) })}`);
 
 // PUB-5: public share url + OpenGraph metadata (no auth needed).
 export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
@@ -1979,15 +2016,20 @@ export const heartComment = (id: string, on: boolean): Promise<CommentHeartRespo
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
 
 // ─── PE-1 editor space access ─────────────────────────────────────────────────
-import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto, TalentsResponse, TrendWindow, TrendsResponse } from '@encre-et-plume/shared';
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorialLineDto, EditorVerificationRequestDto, TalentsResponse, TrendsResponse } from '@encre-et-plume/shared';
 
 /** PE-2: the talent radar (verified editors only). */
 export const getTalents = (query: URLSearchParams): Promise<TalentsResponse> =>
   request<TalentsResponse>(`/editeur/talents${query.toString() ? `?${query.toString()}` : ''}`);
 
-/** PE-5: rising genres and accelerating titles over a 7 or 30 day window (verified editors only). */
-export const getTrends = (window: TrendWindow): Promise<TrendsResponse> =>
-  request<TrendsResponse>(`/editeur/trends?window=${window}`);
+/** Task 33: the publisher's own editorial line (the radar's « ligne éditoriale » score), and the complete new set. */
+export const getEditorialLine = (): Promise<EditorialLineDto> => request<EditorialLineDto>('/editeur/editorial-line');
+export const setEditorialLine = (tags: string[]): Promise<EditorialLineDto> =>
+  request<EditorialLineDto>('/editeur/editorial-line', { method: 'PUT', body: JSON.stringify({ tags }) });
+
+/** PE-5: rising genres, accelerating titles and the statistics around them (verified editors and admins). Task 36: any
+ *  period, the filters and the ranked lists' rows (TrendsParams). */
+export const getTrends = (p: TrendsParams): Promise<TrendsResponse> => request<TrendsResponse>(`/editeur/trends?${trendsQuery(p)}`);
 
 /** PE-3: the editor's private shortlist (same row shape and query as the radar). */
 export const getShortlist = (query: URLSearchParams): Promise<TalentsResponse> =>
@@ -2019,6 +2061,20 @@ export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAcc
 export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
   request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });
 
+// Task 35 « Ma maison »: the publisher's own house; a name change waits for an admin.
+import type { HouseNameDecisionRequest, PublisherHouseResponse, UpdatePublisherHouseRequest } from '@encre-et-plume/shared';
+
+export const getPublisherHouse = (): Promise<PublisherHouseResponse> => request<PublisherHouseResponse>('/editeur/house');
+export const updatePublisherHouse = (body: UpdatePublisherHouseRequest): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>('/editeur/house', { method: 'PUT', body: JSON.stringify(body) });
+export const requestHouseNameChange = (name: string): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>('/editeur/house/name-change', { method: 'POST', body: JSON.stringify({ name }) });
+export const cancelHouseNameChange = (): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>('/editeur/house/name-change', { method: 'DELETE' });
+/** The admin's « Valider » / « Refuser » on a waiting house name (`name` = the requested name shown; a changed one is a 409). */
+export const decideHouseName = (accountId: string, body: HouseNameDecisionRequest): Promise<PublisherHouseResponse> =>
+  request<PublisherHouseResponse>(`/admin/editor-accounts/${encodeURIComponent(accountId)}/house-name/decision`, { method: 'POST', body: JSON.stringify(body) });
+
 // ─── Release calendar (DR-15) ─────────────────────────────────────────────────
 import type { ReleaseFollowState, ReleasesResponse } from '@encre-et-plume/shared';
 
@@ -2045,7 +2101,6 @@ import type {
   OrganizerEntriesResponse,
   RankingRequest,
   AdminContestDto,
-  AdminContestsResponse,
   ContestRankingResponse,
   ContestReviewersResponse,
   ContestStatusAction,
@@ -2070,10 +2125,9 @@ export const rankContestEntries = (id: string, b: RankingRequest) =>
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
 
 // AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
-export const getAdminContests = (cursor?: string, status?: 'pending') => {
-  const p = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(status ? { status } : {}) }).toString();
-  return request<AdminContestsResponse>(`/admin/contests${p ? `?${p}` : ''}`);
-};
+/** The pickers' « Voir plus » feed over the paged list: the cursor is the next page number. */
+const asFeed = <T>(r: AdminListResponse<T>) => ({ items: r.items, nextCursor: r.page * r.size < r.total ? String(r.page + 1) : null });
+export const getAdminContests = (cursor?: string) => adminList<AdminContestDto>('/admin/contests', { page: Number(cursor ?? 1), size: 100, filters: {} }).then(asFeed);
 /** AD-9: the approval queue's size (the console's « Concours » badge). */
 export const getAdminContestCounts = () => request<import('@encre-et-plume/shared').AdminContestCounts>('/admin/contests/counts');
 export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
@@ -2102,14 +2156,11 @@ export const removeContestReviewer = (id: string, accountId: string) => request<
 export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/contests/${id}/judging`);
 
 // AD-8: article authoring (staff and verified editors).
-import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
+import type { AdminArticle, AdminArticleItem, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
 
-export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string; mine?: 'true' } = {}): Promise<AdminArticlesResponse> => {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
-  const qs = params.toString();
-  return request<AdminArticlesResponse>(`/admin/articles${qs ? `?${qs}` : ''}`);
-};
+/** « Lier un article existant »: the caller's own articles, as a « Voir plus » feed over the paged list. */
+export const getAdminArticles = (q: { mine?: 'true'; cursor?: string } = {}) =>
+  adminList<AdminArticleItem>('/admin/articles', { page: Number(q.cursor ?? 1), size: 100, filters: q.mine ? { mine: ['true'] } : {} }).then(asFeed);
 export const getAdminArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`);
 export const previewArticle = (body: string): Promise<ArticlePreview> => request<ArticlePreview>('/admin/articles/preview', { method: 'POST', body: JSON.stringify({ body }) });
 export const createArticle = (b: ArticleWriteRequest): Promise<AdminArticle> => request<AdminArticle>('/admin/articles', { method: 'POST', body: JSON.stringify(b) });
@@ -2129,14 +2180,8 @@ import type { RedactionOverview } from '@encre-et-plume/shared';
 export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
 
 // AD-14: support ticket triage (maintainer + admin).
-import type { AdminSupportTicketDetail, AdminSupportTicketsResponse, SupportCategory, SupportTicketFilter, UpdateSupportTicketRequest } from '@encre-et-plume/shared';
+import type { AdminSupportTicketDetail, UpdateSupportTicketRequest } from '@encre-et-plume/shared';
 
-export const getAdminSupportTickets = (q: { status: SupportTicketFilter; category?: SupportCategory | ''; page?: number }): Promise<AdminSupportTicketsResponse> => {
-  const params = new URLSearchParams({ status: q.status });
-  if (q.category) params.set('category', q.category);
-  if (q.page && q.page > 1) params.set('page', String(q.page));
-  return request<AdminSupportTicketsResponse>(`/admin/support/tickets?${params}`);
-};
 export const getAdminSupportTicket = (id: string): Promise<AdminSupportTicketDetail> => request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`);
 export const updateAdminSupportTicket = (id: string, b: UpdateSupportTicketRequest): Promise<AdminSupportTicketDetail> =>
   request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
@@ -2150,37 +2195,21 @@ export const addSupportTicketNote = (id: string, body: string): Promise<AdminSup
 // ─── AD-12 « Finances » (admin only; the API re-checks the role) ─────────────────────────────────────
 import type {
   AdminRefundBody,
-  AdminRefundRequestsResponse,
   ApproveRefundRequestBody,
   BalanceAdjustmentBody,
-  BalanceAdjustmentsResponse,
   DenyRefundRequestBody,
-  DisputeStatus,
   FinanceActionResult,
   FinanceCounts,
-  FinanceDisputesResponse,
   FinancePaymentDetail,
   FinancePayoutDetail,
   FinanceReasonBody,
-  FinanceTransactionsQuery,
-  FinanceTransactionsResponse,
   FinanceUserSummary,
-  PayoutFreezesResponse,
   PayoutProjection,
-  RefundRequestStatus,
   UpdateDisputeBody,
 } from '@encre-et-plume/shared';
 
-const query = (q: Record<string, string | number | undefined>) => {
-  const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '' && !(k === 'page' && v === 1)) params.set(k, String(v));
-  const s = params.toString();
-  return s ? `?${s}` : '';
-};
 const post = <T>(path: string, body: unknown, method = 'POST') => request<T>(path, { method, body: JSON.stringify(body) });
 
-export const getFinanceTransactions = (q: FinanceTransactionsQuery): Promise<FinanceTransactionsResponse> =>
-  request(`/admin/finance/transactions${query({ ...q })}`);
 export const getFinanceCounts = (): Promise<FinanceCounts> => request('/admin/finance/counts');
 export const getFinancePayment = (id: string): Promise<FinancePaymentDetail> => request(`/admin/finance/payments/${encodeURIComponent(id)}`);
 export const getFinancePayout = (id: string): Promise<FinancePayoutDetail> => request(`/admin/finance/payouts/${encodeURIComponent(id)}`);
@@ -2188,24 +2217,60 @@ export const downloadAdminReceipt = (id: string, receiptNumber: string): Promise
   downloadPdf(`/admin/finance/payments/${encodeURIComponent(id)}/receipt`, `recu-${receiptNumber}.pdf`);
 export const refundPaymentAsAdmin = (id: string, b: AdminRefundBody): Promise<FinanceActionResult> => post(`/admin/finance/payments/${encodeURIComponent(id)}/refund`, b);
 export const getFinanceUserSummary = (id: string): Promise<FinanceUserSummary> => request(`/admin/finance/users/${encodeURIComponent(id)}/summary`);
-export const getFinanceRefundRequests = (q: { status?: RefundRequestStatus; page?: number }): Promise<AdminRefundRequestsResponse> =>
-  request(`/admin/finance/refund-requests${query(q)}`);
 export const approveRefundRequest = (id: string, b: ApproveRefundRequestBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/refund-requests/${encodeURIComponent(id)}/approve`, b);
 export const denyRefundRequest = (id: string, b: DenyRefundRequestBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/refund-requests/${encodeURIComponent(id)}/deny`, b);
-export const getFinanceDisputes = (q: { status?: DisputeStatus | 'open'; page?: number }): Promise<FinanceDisputesResponse> =>
-  request(`/admin/finance/disputes${query(q)}`);
 export const updateFinanceDispute = (id: string, b: UpdateDisputeBody): Promise<FinanceActionResult> => post(`/admin/finance/disputes/${encodeURIComponent(id)}`, b, 'PATCH');
 export const getPayoutProjection = (): Promise<PayoutProjection> => request('/admin/finance/payout-projection');
-export const getPayoutFreezes = (page?: number): Promise<PayoutFreezesResponse> => request(`/admin/finance/payout-freezes${query({ page })}`);
 export const freezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-freeze`, b);
 export const unfreezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-unfreeze`, b);
-export const getBalanceAdjustments = (q: { creatorId?: string; page?: number }): Promise<BalanceAdjustmentsResponse> =>
-  request(`/admin/finance/adjustments${query(q)}`);
 export const adjustBalance = (creatorId: string, b: BalanceAdjustmentBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/adjustments`, b);
 export const cancelSubscriptionAsAdmin = (id: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/subscriptions/${encodeURIComponent(id)}/cancel`, b);
+
+// AD-1: the shared admin management table. Query keys: q, sort, dir, page, size, ids, plus one key
+// per filter with comma-separated values; the export lives at `<path>/export` with the same query.
+import type { AdminBulkResult, AdminListResponse, AdminListSize, SortDir } from '@encre-et-plume/shared';
+
+export interface AdminListParams {
+  q?: string;
+  sort?: string;
+  dir?: SortDir;
+  page: number;
+  size: AdminListSize;
+  filters: Record<string, string[]>;
+}
+
+function adminListQuery(p: AdminListParams, ids?: string[]): string {
+  const qs = new URLSearchParams();
+  if (p.q) qs.set('q', p.q);
+  if (p.sort) qs.set('sort', p.sort);
+  if (p.sort && p.dir) qs.set('dir', p.dir);
+  qs.set('page', String(p.page));
+  qs.set('size', String(p.size));
+  for (const [k, v] of Object.entries(p.filters)) if (v.length > 0) qs.set(k, v.join(','));
+  if (ids && ids.length > 0) qs.set('ids', ids.join(','));
+  return qs.toString();
+}
+
+export const adminList = <T>(path: string, p: AdminListParams): Promise<AdminListResponse<T>> =>
+  request<AdminListResponse<T>>(`${path}?${adminListQuery(p)}`);
+
+export const adminExportUrl = (path: string, p: AdminListParams, ids?: string[]): string =>
+  `${API_ORIGIN}${path}/export?${adminListQuery(p, ids)}`;
+
+/** `POST <path>/bulk`: the server loops over the single-item path and reports each failure. */
+export const adminBulk = (path: string, body: object): Promise<AdminBulkResult> =>
+  request<AdminBulkResult>(`${path}/bulk`, { method: 'POST', body: JSON.stringify(body) });
+
+/** AD-1: the user page. */
+import type { AdminUserDetail } from '@encre-et-plume/shared';
+
+export const getAdminUserDetail = (id: string): Promise<AdminUserDetail> => request<AdminUserDetail>(`/admin/users/${encodeURIComponent(id)}`);
+
+import type { AdminOverview } from '@encre-et-plume/shared';
+export const getAdminOverview = (): Promise<AdminOverview> => request<AdminOverview>('/admin/overview');

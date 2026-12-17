@@ -168,7 +168,7 @@ function NovelChemin({ table }: { table: boolean }) {
                 const m = stateOf(c);
                 const { holder } = whoLine(m);
                 return (
-                  <tr key={c.id} onContextMenu={(e) => openMenu(e, c)}>
+                  <tr key={c.id} className="ep-row-hover" onContextMenu={(e) => openMenu(e, c)}>
                     <td className="ep-romans-table-num">{pad(c.number)}</td>
                     <td>
                       <Link href={editorHref(c)}>{c.title ?? 'Sans titre'}</Link>

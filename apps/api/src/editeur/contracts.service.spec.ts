@@ -53,6 +53,7 @@ function build(found: ReturnType<typeof row> | null = row()) {
       findMany: jest.fn().mockResolvedValue([row()]),
       count: jest.fn().mockResolvedValue(1),
     },
+    publisherHouse: { findUnique: jest.fn().mockResolvedValue(null) }, // Task 35: no house row, the approved request's name
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
     work: { findFirst: jest.fn().mockResolvedValue(null) },
     userBlock: { findFirst: jest.fn().mockResolvedValue(null) },
@@ -120,6 +121,13 @@ describe('ContractsService.propose (PE-4)', () => {
     prisma.editorVerificationRequest.findFirst.mockResolvedValue(null);
     await service.propose(ED, { talentId: TA, terms: terms() });
     expect(prisma.contractProposal.create.mock.calls[0][0].data.houseName).toBe('Kana');
+  });
+
+  it('Task 35: a proposal is sent under the house\'s current name (a validated rename included)', async () => {
+    const { service, prisma } = build();
+    prisma.publisherHouse.findUnique.mockResolvedValue({ name: 'Kodama Manga' });
+    await service.propose(ED, { talentId: TA, terms: terms() });
+    expect(prisma.contractProposal.create.mock.calls[0][0].data.houseName).toBe('Kodama Manga');
   });
 
   it('a second open proposal to the same talent is a 409 (the partial unique index)', async () => {
@@ -200,6 +208,18 @@ describe('ContractsService.transition (PE-4)', () => {
 
   it('a proposal from an editor who lost verification can no longer be signed', async () => {
     const { service, tx } = build(row({ status: 'negotiation', editor: { ...party(ED, 'Kana'), role: 'editor', verified: false } }));
+    await expect(service.transition('c1', TA, 'talent', 'signed')).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('Task 22: a proposal an admin made from the publisher space can be signed (admins hold the publisher power)', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', editor: { ...party(ED, 'Kana'), role: 'admin', verified: false } }));
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany).toHaveBeenCalled();
+  });
+
+  it('Task 22: a proposal from a demoted account (no longer editor or admin) can no longer be signed', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', editor: { ...party(ED, 'Kana'), role: 'utilisateur', verified: true } }));
     await expect(service.transition('c1', TA, 'talent', 'signed')).rejects.toBeInstanceOf(ConflictException);
     expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
   });

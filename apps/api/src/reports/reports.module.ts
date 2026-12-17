@@ -23,6 +23,6 @@ import { EmailModule } from '../email/email.module';
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), ModerationModule, AccountsModule, NotificationsModule, MessagingModule, EmailModule],
   controllers: [ReportsController, ReportsAdminController],
   providers: [ReportsService, AgeGateService, ReportsAdminService, RolesGuard, PrismaService, RedisService, SessionGuard],
-  exports: [ReportsService],
+  exports: [ReportsAdminService, ReportsService],
 })
 export class ReportsModule {}

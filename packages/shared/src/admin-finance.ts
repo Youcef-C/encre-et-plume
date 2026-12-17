@@ -1,6 +1,7 @@
 // AD-12 « Finances »: the admin's financial administration (admin only, never the rédaction staff). Reads across
 // payments (MR-7), payouts (MR-6), refunds and chargebacks; actions on them, each one money write in ONE transaction
 // with the client's idempotency key, logged (AD-10) with the admin as the actor.
+import type { AdminListResponse } from './admin-list.js';
 import type { PaymentKind, RefundReason, RefundRequestStatus } from './payments.js';
 import type { PayoutBalance, PayoutRow } from './payouts.js';
 
@@ -59,15 +60,6 @@ export interface FinanceTransaction {
 /** Without a start date, the « Transactions » list reads the last 90 days. */
 export const FINANCE_DEFAULT_WINDOW_DAYS = 90;
 
-export interface FinanceTransactionsQuery {
-  type?: FinanceTxType;
-  status?: FinanceTxStatus;
-  userId?: string;
-  from?: string;
-  to?: string;
-  page?: number;
-}
-
 /** The last daily reconciliation (MR-6): what the ledger and the provider disagree on, for a human. */
 export interface ReconciliationReport {
   at: string;
@@ -90,13 +82,8 @@ export const RECONCILIATION_DRIFT_LABEL: Record<string, string> = {
   dispute_missing: 'Litige sans retenue enregistrée',
 };
 
-export interface FinanceTransactionsResponse {
-  items: FinanceTransaction[];
-  page: number;
-  pageSize: number;
-  total: number;
-  reconciliation: ReconciliationReport | null;
-}
+/** GET /admin/finance/transactions (the AD-1 list contract) with the last reconciliation above it. */
+export type FinanceTransactionsResponse = AdminListResponse<FinanceTransaction> & { reconciliation: ReconciliationReport | null };
 
 /** The admin actions, each one FinanceAudit row and one AD-10 log entry. */
 export const ADMIN_FINANCE_ACTIONS = [
@@ -188,12 +175,7 @@ export interface FinanceDispute {
   timeline: FinanceTimelineEntry[];
 }
 
-export interface FinanceDisputesResponse {
-  items: FinanceDispute[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
+export type FinanceDisputesResponse = AdminListResponse<FinanceDispute>;
 
 export type AdminRefundStatus = 'pending' | 'succeeded' | 'failed';
 /** request (an approved request) | admin (AD-12) | closed (F-14) | provider (its dashboard) | dispute_lost */
@@ -252,26 +234,18 @@ export interface AdminRefundRequest {
   ownMoney: boolean;
 }
 
-export interface AdminRefundRequestsResponse {
-  items: AdminRefundRequest[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
+export type AdminRefundRequestsResponse = AdminListResponse<AdminRefundRequest>;
 
 export interface PayoutFreezeDto {
+  /** The frozen creator's account id (one freeze per creator): the table's row key. */
+  id: string;
   creator: FinancePerson;
   reason: string;
   frozenBy: string | null;
   frozenAt: string;
 }
 
-export interface PayoutFreezesResponse {
-  items: PayoutFreezeDto[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
+export type PayoutFreezesResponse = AdminListResponse<PayoutFreezeDto>;
 
 export interface BalanceAdjustmentDto {
   id: string;
@@ -282,12 +256,7 @@ export interface BalanceAdjustmentDto {
   createdAt: string;
 }
 
-export interface BalanceAdjustmentsResponse {
-  items: BalanceAdjustmentDto[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
+export type BalanceAdjustmentsResponse = AdminListResponse<BalanceAdjustmentDto>;
 
 export interface FinanceSubscription {
   id: string;

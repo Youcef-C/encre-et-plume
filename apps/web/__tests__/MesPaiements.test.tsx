@@ -70,6 +70,7 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     const table = await screen.findByRole('table', { name: 'Paiements' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Description', 'Montant', 'Statut', 'Actions']);
     const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveClass('ep-row-hover');
     expect(rows).toHaveLength(5);
     expect(rows[0]).toHaveTextContent('13 décembre 2026');
     expect(rows[0]).toHaveTextContent('Don Lames de Brume');
@@ -87,6 +88,16 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     expect(pill(rows[3], 'Remboursé')).toContain('ep-pay-status--refunded');
     expect(pill(rows[2], 'Échoué')).toContain('ep-pay-status--failed');
     expect(pill(rows[3], 'Remboursé')).not.toContain('ep-pay-status--failed');
+  });
+
+  it('Task 25: in « Voir en tant que » the payments show, the receipts (private documents) cannot be downloaded', async () => {
+    session.account = { id: 'acc-fan', displayName: 'Théo Lambert', slug: 'theo', viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as AccountSummary;
+    render(<MesPaiementsClient />);
+    const table = await screen.findByRole('table', { name: 'Paiements' });
+    const receipt = within(within(table).getAllByRole('row')[1]).getByRole('button', { name: /Reçu \(PDF\)/ });
+    expect(receipt).toBeDisabled();
+    await userEvent.click(receipt);
+    expect(api.downloadReceipt).not.toHaveBeenCalled();
   });
 
   it('« Reçu (PDF) » per paid payment, named after it, downloads the receipt; a failed payment has none', async () => {

@@ -310,9 +310,12 @@ export class CallsService {
     }
 
     const [account, viewerRoles] = await Promise.all([
-      this.prisma.account.findUnique({ where: { id: viewerId }, select: { displayName: true } }) as Promise<{ displayName: string } | null>,
+      this.prisma.account.findUnique({ where: { id: viewerId }, select: { displayName: true, role: true } }) as Promise<{ displayName: string; role: string } | null>,
       this.getViewerRoles(viewerId),
     ]);
+
+    // Owner rule 2026-12-16: a publisher account never starts a call for projects.
+    if (account?.role === 'editor') throw new ForbiddenException(CALL_FORBIDDEN_FOR_EDITOR);
 
     // MC-4X §8: author position is derived from the profile (a creator can be both) — never sent.
     const authorRoles = [...new Set(viewerRoles)].filter((r) => (CREATOR_ROLES as readonly string[]).includes(r));
@@ -387,9 +390,10 @@ export class CallsService {
     const seats = normalizeSeats(input.seats); // 400 only if truly empty — caller guards for that
     const seekingRoles = (Object.keys(seats) as CreatorRole[]).filter((r) => (seats[r] ?? 0) > 0);
     const [account, viewerRoles] = await Promise.all([
-      this.prisma.account.findUnique({ where: { id: ownerId }, select: { displayName: true } }) as Promise<{ displayName: string } | null>,
+      this.prisma.account.findUnique({ where: { id: ownerId }, select: { displayName: true, role: true } }) as Promise<{ displayName: string; role: string } | null>,
       this.getViewerRoles(ownerId),
     ]);
+    if (account?.role === 'editor') return; // owner rule 2026-12-16: no call from a publisher's project
     const authorRoles = [...new Set(viewerRoles)].filter((r) => (CREATOR_ROLES as readonly string[]).includes(r));
     await this.prisma.projectCall.create({
       data: {
@@ -1057,6 +1061,8 @@ export function toApplicationSamples(
 
 // MC-4X req6: shared account→ref select/shape/mapper (applicant refs AND team members).
 // Exported for MC-7 ReceivedApplicationsService (same applicant ref shape).
+export const CALL_FORBIDDEN_FOR_EDITOR = 'Les comptes éditeurs ne peuvent pas lancer d’appel à projets.';
+
 export const ACCOUNT_REF_SELECT = {
   id: true,
   displayName: true,

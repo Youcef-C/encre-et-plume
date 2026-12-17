@@ -1,3 +1,5 @@
+import type { TrendPeriod } from './trends.js';
+
 // F-23 — cookieless audience measurement. No cookie, no storage, no third-party SDK.
 
 /** What an `Event` row records. The browser may only ever emit `visit` (see TrackEventRequest). */
@@ -40,7 +42,8 @@ export const EVENT_RETENTION_DAYS = 90;
 /** `DailyStat` rows are kept this long — the privacy policy's 25-month cap. */
 export const DAILY_STAT_RETENTION_MONTHS = 25;
 
-/** AD-7: GET /admin/stats. Counts are current totals, public ones follow the moderation visibility rule. */
+/** AD-7: GET /admin/stats. Counts are current totals, public ones follow the moderation visibility rule. Task 36: the query
+ *  takes the Tendances period (`window` preset or `from`/`to`); the dated parts below follow it. */
 export interface AdminStatsDay {
   day: string; // yyyy-mm-dd (UTC)
   visits: number;
@@ -55,26 +58,34 @@ export interface AdminStatsPublications {
   illustrations: number;
 }
 export interface AdminStats {
+  /** Task 36: the period the series, publications, genres, works and funnel cover. */
+  period: TrendPeriod;
   users: number;
   works: number;
+  /** Lifetime `Work.readCount` of public works (« Lectures depuis le lancement »), not a period figure. */
   reads: number;
   contestsActive: number;
   reports: { open: number; resolved: number };
   /**
    * « Quelle part des comptes publie »: three figures, never one percentage (the funnel). `creators` counts
    * credits on a public work (chapters sit under works) or a public illustration; `publishedAuthors` only the former.
+   * Task 36: over the cohort of accounts opened in the period (`registered`), whatever they did since.
    */
   funnel: { registered: number; contributors: number; creators: number; publishedAuthors: number };
   /**
    * AD-7 addendum (2026-08-05): `comments` = visible comments on the work and its chapters; `interactionRate` =
    * (likes + favoris + avis + commentaires) ÷ lectures, in percent with one decimal, null without a read.
+   * Task 36 fix: over the period and the filters: ranked by the period's reads (the trends series), and every count is
+   * what was made inside the period (likes = Favorite, favoris = WatchlistItem, counted reviews, visible comments).
    */
   topWorks: { id: string; slug: string; title: string; readCount: number; likeCount: number; favoriteCount: number; reviewCount: number; comments: number; interactionRate: number | null }[];
-  /** Reads of the last 30 days (F-23 rollup) on public works, by genre, most read first (8 at most); `works` = works read. */
+  /** Reads of the period by genre, most read first (8 at most), from the trends series (its gates and filters); `works` =
+   *  works read. */
   topGenres: { genre: string; works: number; reads: number }[];
-  /** Last 30 days, one entry per day: new public works, chapters put online, public illustrations. */
+  /** The period, one entry per day: new public works, chapters put online, public illustrations. */
   publications: AdminStatsPublications[];
-  /** Last 30 days from the nightly DailyStat rollup, one entry per day (zeros where nothing was rolled up). */
+  /** The period from the nightly DailyStat rollup, one entry per day (zeros where nothing was rolled up). `reads` is the
+   *  trends series (per-work rows, its gates and filters), so it matches every other « lectures » figure on the page. */
   series: AdminStatsDay[];
   /** Σ signups ÷ Σ uniques over the series, in percent with one decimal; null without any visitor. */
   signupConversion: number | null;

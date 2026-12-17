@@ -20,6 +20,7 @@ import Paywall from './Paywall';
 import ImmersiveBar from './ImmersiveBar';
 import { type ReadingDirection, defaultDirectionForFormat, readStoredDirection, writeStoredDirection } from './readingDirection';
 import './lecteur.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 const SHELL_MIN_HEIGHT = 'calc(100vh - 60px)';
 
@@ -41,6 +42,8 @@ export default function Reader({ slug }: { slug: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { account, loading: sessionLoading } = useSession();
+  // Task 25: in « Voir en tant que » the reader reads, it never saves (no progress, no remembered direction).
+  const { readOnly } = useReadOnly();
   const cleared = useAgeCleared(account);
   const isNarrow = useMatchMedia('(max-width: 768px)');
   const forceSingleSpread = useMatchMedia('(max-width: 900px)');
@@ -223,12 +226,12 @@ export default function Reader({ slug }: { slug: string }) {
   }, [account, slug]);
 
   useEffect(() => {
-    if (!account || pagesState !== 'ready') return;
+    if (!account || readOnly || pagesState !== 'ready') return;
     const t = setTimeout(() => {
       api.putReadingProgress({ workSlug: slug, chapterNumber, page }).catch(() => {});
     }, 1000);
     return () => clearTimeout(t);
-  }, [account, slug, chapterNumber, page, pagesState]);
+  }, [account, readOnly, slug, chapterNumber, page, pagesState]);
 
   useEffect(() => {
     function onFsChange() {
@@ -286,8 +289,9 @@ export default function Reader({ slug }: { slug: string }) {
   function changeDirection(direction: ReadingDirection) {
     setDirectionOverride(direction);
     // ponytail: a failed save only means the choice is not remembered; the reader keeps it for this visit.
-    if (account) api.setReadingDirection(slug, direction).catch(() => {});
-    else writeStoredDirection(slug, direction);
+    if (account) {
+      if (!readOnly) api.setReadingDirection(slug, direction).catch(() => {});
+    } else writeStoredDirection(slug, direction);
   }
 
   if (workState === 'loading' || (workState === 'ready' && !directionReady)) {

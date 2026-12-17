@@ -56,6 +56,9 @@ export const PUBLIC_LABELS: Record<CatalogPublic, string> = {
   '18plus': '18+',
 };
 
+/** Task 24: the publisher's own « À repérer » picks (`reperees=1`). */
+export const REPEREES_LABEL = 'Repérées';
+
 /** Display label for the "nothing selected" PUBLIC row — not a wire value (round 2b). Redesign copy. */
 export const PUBLIC_ALL_LABEL = 'Tout public';
 
@@ -89,6 +92,7 @@ export function parseFilters(params: URLSearchParams): CatalogQuery {
     langue: keepKnown(params.getAll('langue'), CATALOG_LANGUAGES),
     tri,
     page,
+    reperees: params.get('reperees') === '1' || undefined,
   };
 }
 
@@ -102,6 +106,7 @@ export function filtersToQuery(filters: CatalogQuery): URLSearchParams {
   for (const p of filters.public) params.append('public', p);
   if (filters.longueur) params.set('longueur', filters.longueur);
   for (const l of filters.langue) params.append('langue', l);
+  if (filters.reperees) params.set('reperees', '1');
   if (filters.tri !== 'populaires') params.set('tri', filters.tri);
   if (filters.page !== 1) params.set('page', String(filters.page));
   return params;
@@ -156,6 +161,11 @@ export function activeFilterChips(filters: CatalogQuery): ActiveChip[] {
       ariaLabel: `Retirer le filtre ${label}`,
       remove: (f) => ({ ...f, longueur: undefined }),
     });
+  }
+
+  // Task 24: present only for a publisher or an admin (DecouvrirClient drops the flag for anyone else).
+  if (filters.reperees) {
+    chips.push({ key: 'reperees', label: REPEREES_LABEL, ariaLabel: `Retirer le filtre ${REPEREES_LABEL}`, remove: (f) => ({ ...f, reperees: undefined }) });
   }
 
   return chips;

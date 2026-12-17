@@ -120,3 +120,26 @@ describe('shortlist (PE-3)', () => {
     expect(await prisma.shortlistEntry.count({ where: { editorId: viewerId } })).toBe(0);
   });
 });
+
+describe('editorial line (Task 33)', () => {
+  it('stores the line in Profile.editorialTags, and the radar reads it before the profile tags', async () => {
+    if (!dbAvailable) return;
+    const svc = new TalentsService(prisma as never);
+    const normal = (await prisma.account.findFirstOrThrow({ where: { profileSlug: slug('normal') } })).id;
+    // The shortlist scope pins the page to this one creator (the dev DB holds others); its only work is a Seinen.
+    await svc.addToShortlist(otherEditorId, normal);
+    const score = async () => (await svc.list(otherEditorId, {}, 1, 50, { shortlistOnly: true })).items[0]?.editorialCompatibility;
+
+    expect(await svc.setEditorialLine(otherEditorId, ['josei', 'Seinen'])).toEqual({ tags: ['Josei', 'Seinen'], profileTags: [] });
+    expect((await prisma.profile.findUniqueOrThrow({ where: { accountId: otherEditorId } })).editorialTags).toEqual(['Josei', 'Seinen']);
+    expect(await score()).toBe(50);
+
+    await prisma.profile.update({ where: { accountId: otherEditorId }, data: { tags: ['Seinen'] } });
+    await svc.setEditorialLine(otherEditorId, ['Josei']);
+    expect(await score()).toBe(0); // the editorial line wins over the profile tags
+    await svc.setEditorialLine(otherEditorId, []);
+    expect(await svc.editorialLine(otherEditorId)).toEqual({ tags: [], profileTags: ['Seinen'] });
+    expect(await score()).toBe(100); // empty line: the profile tags again
+    await svc.removeFromShortlist(otherEditorId, normal);
+  });
+});

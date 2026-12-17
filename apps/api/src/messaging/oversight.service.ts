@@ -1,8 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
-  OVERSIGHT_CONVERSATIONS_PAGE_SIZE,
+  CONVERSATION_TYPES,
   OVERSIGHT_MESSAGES_PAGE_SIZE,
+  OVERSIGHT_MOTIVES,
+  OVERSIGHT_TYPE_LABEL,
   type ConversationType,
   type MessageAttachment,
   type OversightConversationItem,
@@ -12,6 +14,7 @@ import {
   type OversightThreadResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 import { ActionLogService, type ActionLogEntry } from '../action-log/action-log.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { SIGNED_URL_TTL } from '../media/media.service';
@@ -24,12 +27,17 @@ interface Purpose {
 }
 /** What a read is about: one conversation, or one person's list of conversations. */
 type Read = { conversationId: string } | { personId: string };
-interface ListQuery extends Purpose {
-  participantId?: string;
-  type?: ConversationType;
-  page?: number;
-  limit?: number;
-}
+
+/** AD-1: the conversations of one person (or the public salon). Never a browse-all list: see `scope`. */
+export const OVERSIGHT_LIST_SPEC = {
+  // No sort on the message or member counts: Prisma would count across the whole child table on every click.
+  sorts: ['lastMessageAt', 'createdAt', 'type'],
+  defaultSort: 'lastMessageAt',
+  defaultDir: 'desc',
+  filters: ['participantId', 'type', 'motive', 'reportId', 'createdFrom', 'createdTo'],
+} as const satisfies AdminListSpec<string, string>;
+export type OversightListQuery = AdminListQuery<(typeof OVERSIGHT_LIST_SPEC.sorts)[number], (typeof OVERSIGHT_LIST_SPEC.filters)[number]>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Members are loaded for a DM or a group only: the salon's membership is public and unbounded (counted instead).
 const CONVERSATION_SELECT = {
@@ -38,6 +46,7 @@ const CONVERSATION_SELECT = {
   name: true,
   projectId: true,
   lastMessageAt: true,
+  createdAt: true,
   participants: {
     where: { conversation: { type: { not: 'salon' } } },
     orderBy: { createdAt: 'asc' },
@@ -62,28 +71,79 @@ export class OversightService {
     private readonly s3: S3StorageService,
   ) {}
 
-  async list(staffId: string, q: ListQuery): Promise<OversightConversationsResponse> {
-    if (!q.participantId && q.type !== 'salon') throw new BadRequestException('Choisissez une personne.');
+  /**
+   * The checks and the audit line of a conversations list, shared by the list and its export: the purpose, the
+   * person, one `message_oversight_view` written BEFORE anything is read (fail-closed). The export goes through here
+   * too, so it is logged as a read of the person's conversations as well as an `admin_export`.
+   */
+  private async scope(staffId: string, q: OversightListQuery) {
+    const types = oneOf(q.filters.type, CONVERSATION_TYPES, 'type');
+    const single = (key: 'participantId' | 'reportId'): string | undefined => {
+      const v = q.filters[key];
+      if (!v) return undefined;
+      if (v.length !== 1 || !UUID.test(v[0]!)) throw new BadRequestException(`Filtre invalide : ${key}`);
+      return v[0];
+    };
+    const participantId = single('participantId');
+    const reportId = single('reportId');
+    const motive = oneOf(q.filters.motive, OVERSIGHT_MOTIVES, 'motive');
+    if (motive && motive.length !== 1) throw new BadRequestException('Filtre invalide : motive');
+    if (!participantId && !(types?.length === 1 && types[0] === 'salon')) throw new BadRequestException('Choisissez une personne.');
     let person: OversightConversationsResponse['person'] = null;
-    if (q.participantId) {
-      const purpose = await this.purpose(q, { personId: q.participantId });
-      const p = await this.prisma.account.findUnique({ where: { id: q.participantId }, select: { id: true, displayName: true, deletedAt: true } });
+    if (participantId) {
+      const purpose = await this.purpose({ motive: motive?.[0], reportId }, { personId: participantId });
+      const p = await this.prisma.account.findUnique({ where: { id: participantId }, select: { id: true, displayName: true, deletedAt: true } });
       if (!p || p.deletedAt) throw new NotFoundException('Compte introuvable.');
       person = { id: p.id, displayName: p.displayName };
       // Who someone talks to is personal data too: listing it is logged like a thread read.
       await this.logged({ actorId: staffId, action: 'message_oversight_view', targetType: 'account', targetId: p.id, metadata: purpose });
     }
-    const page = q.page ?? 1;
-    const pageSize = q.limit ?? OVERSIGHT_CONVERSATIONS_PAGE_SIZE;
+    const created = dateRange(q.filters, 'created');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
     const where: Prisma.ConversationWhereInput = {
-      ...(q.type ? { type: q.type } : {}),
-      ...(q.participantId ? { participants: { some: { accountId: q.participantId } } } : {}),
+      ...(types ? { type: { in: types } } : {}),
+      ...(participantId ? { participants: { some: { accountId: participantId } } } : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ name: contains(q.q) }, { participants: { some: { account: { displayName: contains(q.q) } } } }] } : {}),
     };
+    return { where, person };
+  }
+
+  private order(q: OversightListQuery): Prisma.ConversationOrderByWithRelationInput[] {
+    return [{ [q.sort]: q.dir }, { id: 'desc' }];
+  }
+
+  async list(staffId: string, q: OversightListQuery): Promise<OversightConversationsResponse> {
+    const { where, person } = await this.scope(staffId, q);
     const [rows, total] = await Promise.all([
-      this.prisma.conversation.findMany({ where, orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize, select: CONVERSATION_SELECT }),
+      this.prisma.conversation.findMany({ where, orderBy: this.order(q), ...pageArgs(q), select: CONVERSATION_SELECT }),
       this.prisma.conversation.count({ where }),
     ]);
-    return { items: await this.items(rows), page, pageSize, total, person };
+    return { items: await this.items(rows), page: q.page, size: q.size, total, person };
+  }
+
+  /**
+   * The CSV of the conversations list ONLY: who, how many, when. Never a message (the thread reader is not
+   * involved; message bodies are not exported anywhere).
+   */
+  async exportList(staffId: string, q: OversightListQuery) {
+    const { where } = await this.scope(staffId, q);
+    return {
+      total: await this.prisma.conversation.count({ where }),
+      fetchChunk: async (skip: number, take: number): Promise<(string | number | Date | null)[][]> => {
+        const rows = await this.prisma.conversation.findMany({ where, orderBy: this.order(q), skip, take, select: CONVERSATION_SELECT });
+        return (await this.items(rows)).map((c) => [
+          OVERSIGHT_TYPE_LABEL[c.type],
+          c.name,
+          c.participants.map((p) => p.displayName).join(', '),
+          c.project?.title ?? null,
+          c.messageCount,
+          c.participantCount,
+          new Date(c.lastMessageAt),
+        ]);
+      },
+    };
   }
 
   async thread(staffId: string, id: string, q: Purpose & { page?: number; limit?: number }): Promise<OversightThreadResponse> {
@@ -200,6 +260,7 @@ export class OversightService {
       participants: r.participants.map((p) => ({ id: p.accountId, displayName: p.account.displayName })),
       participantCount: r._count.participants,
       project: r.projectId && title.has(r.projectId) ? { id: r.projectId, title: title.get(r.projectId)! } : null,
+      createdAt: r.createdAt.toISOString(),
       lastMessageAt: r.lastMessageAt.toISOString(),
       messageCount: r._count.messages,
     }));

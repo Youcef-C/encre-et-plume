@@ -41,6 +41,9 @@ vi.mock('../components/settings/ConfidentialiteSettings', () => ({
 vi.mock('../components/SupprimerCompteModal', () => ({
   default: () => <div>SupprimerCompteModal stub</div>,
 }));
+vi.mock('../components/settings/MaisonEditionSettings', () => ({
+  default: () => <div>MaisonEditionSettings stub</div>,
+}));
 
 import ParametresPage from '../app/parametres/page';
 
@@ -67,6 +70,14 @@ describe('ParametresPage', () => {
     sessionState.loading = false;
   });
 
+  it('Task 25 fix round 2: in « Voir en tant que » the security data is replaced by one line (no sessions, IPs, pending e-mail)', () => {
+    sessionState.account = { ...mockAccount, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } };
+    render(<ParametresPage />);
+    const section = document.getElementById('securite')!;
+    expect(within(section).getByText('Données de sécurité : non visibles en lecture seule.')).toBeInTheDocument();
+    for (const stub of ['SecurityIdentifiants stub', 'SecurityTwoFactor stub', 'SecuritySessions stub']) expect(within(section).queryByText(stub)).not.toBeInTheDocument();
+  });
+
   it('renders exactly one h1 "Paramètres"', () => {
     render(<ParametresPage />);
     const h1s = screen.getAllByRole('heading', { level: 1 });
@@ -84,8 +95,16 @@ describe('ParametresPage', () => {
       'Sécurité',
       'Contenu 18+',
       'Comptes bloqués',
+      "Maison d'édition",
       'Mes données',
     ]);
+  });
+
+  it('Task 26: « Maison d\'édition » is for members only (publishers and staff never ask)', () => {
+    sessionState.account = { ...mockAccount, role: 'editor' };
+    render(<ParametresPage />);
+    expect(screen.queryByRole('heading', { level: 2, name: "Maison d'édition" })).not.toBeInTheDocument();
+    expect(screen.queryByText('MaisonEditionSettings stub')).not.toBeInTheDocument();
   });
 
   it('renders the section nav with its label', () => {
@@ -103,6 +122,7 @@ describe('ParametresPage', () => {
       'securite',
       'contenu-adulte',
       'comptes-bloques',
+      'maison-edition',
       'mes-donnees',
     ]);
     sections.forEach((d) => {

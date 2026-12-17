@@ -51,6 +51,7 @@ export interface ProjectMemberRef {
  *  page calls with `scope='all'` — the FE dashboard can rely on them there. */
 export interface MyProjectItem extends ProjectSummary {
   slug?: string | null; // Project.slug (nullable legacy) | Work.slug (collection → Voir /oeuvre/{slug})
+  workSlug?: string | null; // project: the published œuvre's slug (→ /oeuvre/{workSlug}); null while unpublished
   type?: string; // badge verbatim: "Manga" | "Histoire" | "Illustration(s)"
   status?: string | null; // series only: "en cours" | "en révision" | "en pause" | "publié"; null for illustration/collection rows
   isOwner?: boolean; // caller owns the project (vs. member/collaborator) → FE gates owner-only actions
@@ -59,6 +60,8 @@ export interface MyProjectItem extends ProjectSummary {
   nextReleaseAt?: string | null; // ISO — CS-9 writes it later
   kind?: 'project' | 'collection' | 'illustration'; // collection → /collection/:id/gerer; illustration → /illustration/:id
   illustrationCount?: number | null; // collections only
+  /** The Work's interaction counters (projects and collections; none on a lone illustration). `rating` is the public page's average out of 5, null until a first review. */
+  stats?: { views: number; likes: number; favorites: number | null; rating: number | null; reviews: number };
   // ── Studio 3A « Ce que tu produis » (scope='all') ──
   pageCount?: number; // board cards across every chapter; collection = illustrationCount; illustration = 1
   validatedCount?: number; // cards at the terminal stage `valide` (collections/illustrations: = pageCount)
@@ -82,6 +85,29 @@ export const PROJECT_DELETION_GRACE_DAYS = 30;
 export interface DeleteProjectResponse {
   deletedAt: string | null;
   purgeAt: string | null;
+}
+
+/** DELETE /projects/:slug body (CS-16): the server re-checks what the dialog asked, so a forged or replayed DELETE fails. */
+export interface DeleteProjectRequest {
+  /** The project title, typed exactly. */
+  title: string;
+  /** « Je comprends que le lectorat n’aura plus accès à ces chapitres. »: required while a chapter is published or scheduled. */
+  acknowledge?: boolean;
+}
+
+/** GET /projects/:slug/deletion (CS-16): what deleting now does, for the leader's confirm dialog. */
+export interface ProjectDeletionPreview {
+  /** Chapters published and scheduled: deleting takes them offline. */
+  published: number;
+  scheduled: number;
+  /** Open calls: deleting closes them. */
+  openCalls: number;
+  /** The other people of the group: notified, they lose access. */
+  members: number;
+  /** Live supports to the work: they stop renewing (cancelled at the provider), the supporters are told. */
+  supports: number;
+  /** ISO: the purge date if deleted now. */
+  purgeAt: string;
 }
 
 /** POST / DELETE /projects/:slug/archive (Studio 3A Archiver / Restaurer). */

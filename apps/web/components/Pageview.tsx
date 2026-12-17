@@ -4,8 +4,7 @@ import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import type { TrackEventRequest } from '@encre-et-plume/shared';
 
-const API =
-  (process.env.NEXT_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3001';
+import { API_ORIGIN as API } from '../lib/api-origin';
 
 /** The referrer is an acquisition source, so it only means anything on the document's FIRST view. */
 function externalReferrer(): string | undefined {

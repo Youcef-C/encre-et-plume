@@ -25,3 +25,16 @@ describe('calendrier date maths', () => {
     expect(dayKey(addDays(new Date(2026, 11, 31), 1))).toBe('2027-01-01');
   });
 });
+
+import { weekBands } from '../lib/calendrier';
+describe('weekBands', () => {
+  const ws = new Date(2026, 11, 14);
+  const c = (id: string, a: [number, number], b: [number, number]) => ({ id, title: id, startAt: new Date(2026, a[0], a[1], 9).toISOString(), endsAt: new Date(2026, b[0], b[1], 23, 59).toISOString() });
+  it('spans the columns of the week, continues across rows, stacks overlaps in lanes, skips other weeks', () => {
+    const r = weekBands(ws, [c('a', [11, 16], [11, 18]), c('b', [11, 10], [11, 15]), c('c', [11, 17], [11, 30]), c('z', [11, 1], [11, 5])]);
+    expect(r.find((x) => x.id === 'a')).toMatchObject({ col: 3, span: 3, lane: 0 });
+    expect(r.find((x) => x.id === 'b')).toMatchObject({ col: 1, span: 2, fromPrev: true, toNext: false });
+    expect(r.find((x) => x.id === 'c')).toMatchObject({ col: 4, span: 4, lane: 1, toNext: true });
+    expect(r.find((x) => x.id === 'z')).toBeUndefined();
+  });
+});

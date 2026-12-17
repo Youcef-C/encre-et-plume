@@ -31,6 +31,7 @@ import MessageLikeToggle from '../messaging/MessageLikeToggle';
 import MessageQuote from '../messaging/MessageQuote';
 import SalonRoster from './SalonRoster';
 import '../messaging/messaging.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 // Optimistic / failed local send state layered on the DTO (same shape idea as MC-9).
 type FeedMessage = SalonMessageDto & { pending?: boolean; failed?: boolean; error?: string };
@@ -57,8 +58,10 @@ function merge(list: FeedMessage[], m: FeedMessage): FeedMessage[] {
 
 export default function SalonDock() {
   const { account } = useSession();
+  const { lock } = useReadOnly(); // Task 25
   const { socket, connectionState } = useMessaging();
-  const myId = account?.id ?? null;
+  // Task 25: no Comptoir in « Voir en tant que » (its messages are never served there): no request, nothing rendered.
+  const myId = account?.viewAs ? null : (account?.id ?? null);
 
   const [expanded, setExpanded] = useState(false);
   const [isMember, setIsMember] = useState(false);
@@ -897,6 +900,9 @@ export default function SalonDock() {
                       <li
                         key={u.userId}
                         role="option"
+                        className="ep-option"
+                        data-active={i === activeIdx || undefined}
+                        onMouseMove={() => setActiveIdx(i)}
                         id={`salon-mention-${u.userId}`}
                         aria-selected={i === activeIdx}
                         onMouseDown={(e) => {
@@ -908,7 +914,6 @@ export default function SalonDock() {
                           padding: '8px 13px',
                           cursor: 'pointer',
                           color: 'var(--ink)',
-                          background: i === activeIdx ? 'var(--surface2)' : 'transparent',
                           fontWeight: i === activeIdx ? 700 : 400,
                         }}
                       >
@@ -939,6 +944,7 @@ export default function SalonDock() {
               <button
                 type="button"
                 onClick={send}
+                {...lock}
                 className="ep-btn-compact ep-btn-compact--secondary msg-tap"
                 style={{ borderColor: 'var(--ink)', fontSize: 12, padding: '7px 13px', whiteSpace: 'nowrap' }}
               >

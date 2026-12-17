@@ -38,7 +38,7 @@ const article = (over: Partial<NewsArticle> = {}): NewsArticle => ({
   body: '',
   bodyHtml: '<p><strong>Chapeau</strong></p><blockquote>Une citation</blockquote>',
   readMinutes: 4,
-  author: { id: 'u1', displayName: 'Rédaction Encre & Plume', avatar: null, profileSlug: 'redaction' },
+  author: { id: 'u1', displayName: 'Modération Encre & Plume', avatar: null, profileSlug: 'redaction' },
   contest: null,
   ...over,
 });
@@ -46,6 +46,20 @@ const article = (over: Partial<NewsArticle> = {}): NewsArticle => ({
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('') as unknown as ReturnType<typeof useSearchParams>);
+});
+
+describe('news page spacing', () => {
+  it('the feed and the article keep the public page padding, so the display title clears the header', async () => {
+    vi.mocked(api.getNews).mockResolvedValue({ items: [], nextCursor: null });
+    vi.mocked(api.getNewsArticle).mockResolvedValue(article());
+    const feed = render(<NewsFeedClient />);
+    await screen.findByText('Aucune actualité');
+    expect((feed.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+    feed.unmount();
+    const page = render(<ArticleClient id="a1" />);
+    await screen.findByRole('heading', { level: 1, name: 'Live de sortie' });
+    expect((page.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+  });
 });
 
 describe('NewsFeedClient', () => {
@@ -103,13 +117,30 @@ describe('ArticleClient', () => {
     vi.mocked(api.getNewsArticle).mockResolvedValue(article());
     const { container } = render(<ArticleClient id="a1" />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Live de sortie' })).toBeInTheDocument();
-    expect(screen.getByText('Rédaction Encre & Plume')).toBeInTheDocument();
+    expect(screen.getByText('Modération Encre & Plume')).toBeInTheDocument();
     expect(screen.getByText(/4 min de lecture/)).toBeInTheDocument();
     expect(screen.getByText('Événement')).toBeInTheDocument();
     expect(container.querySelector('.ep-news-body blockquote')?.textContent).toBe('Une citation');
     expect(screen.getByRole('link', { name: /Actualités/ })).toHaveAttribute('href', '/actualites');
     expect(container.querySelector('img')).toBeNull(); // no hero when the article has none
     expect(screen.queryByText('Concours lié')).not.toBeInTheDocument();
+  });
+
+  it('AD-8: renders the rich body through RichTextView: headings, lists, a video placeholder and a file, no raw tags', async () => {
+    vi.mocked(api.getNewsArticle).mockResolvedValue(
+      article({
+        bodyHtml:
+          '<h2>Le programme</h2><ul><li>Trames</li><li>Encrage</li></ul><div data-video-provider="youtube" data-video-id="dQw4w9WgXcQ"></div>' +
+          '<a data-attachment="" data-name="programme.pdf" data-size="2048" href="https://cdn.test/programme.pdf" rel="noopener noreferrer">programme.pdf</a>',
+      }),
+    );
+    const { container } = render(<ArticleClient id="a1" />);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Le programme' })).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Trames', 'Encrage']);
+    expect(await screen.findByRole('button', { name: 'Lire la vidéo sur YouTube' })).toBeInTheDocument(); // mounted after the HTML
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(screen.getByRole('link', { name: /programme\.pdf/ })).toHaveTextContent('Télécharger');
+    expect(container.querySelector('article')?.textContent).not.toContain('<');
   });
 
   it('shows the hero image when there is one', async () => {

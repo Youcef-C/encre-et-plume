@@ -18,6 +18,8 @@ import { ConnectionsModule } from '../connections/connections.module';
 import { BlocksModule } from '../blocks/blocks.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { emailDenylistSecret } from './email-denylist';
+import { AdminUsersBulkService } from './admin-users-bulk.service';
+import { EmailVerificationService } from '../auth/email-verification.service';
 
 @Module({
   imports: [
@@ -34,7 +36,7 @@ import { emailDenylistSecret } from './email-denylist';
     }),
   ],
   controllers: [AccountsController, AdminUsersController, SanctionsAdminController, MySanctionsController, AppealsLinkController],
-  providers: [AccountsService, BansService, SanctionsService, SessionGuard, RolesGuard, PrismaService, RedisService],
+  providers: [AccountsService, BansService, SanctionsService, AdminUsersBulkService, EmailVerificationService, SessionGuard, RolesGuard, PrismaService, RedisService], // EmailVerificationService: AD-6 resend (stateless, re-provided like PrismaService)
   exports: [BansService, SanctionsService], // AD-2: the report « Bannir / Avertir / Suspendre » actions
 })
 export class AccountsModule implements OnModuleInit {

@@ -189,7 +189,7 @@ function ProjectRow({ row: r }: { row: RevenueProjectRow }) {
   const role = r.role ? capitalize(creditLabel(r.role)) : 'Profil';
   const ended = r.state === 'left' ? 'ancien membre' : r.state === 'deleted' ? 'projet supprimé' : null;
   return (
-    <tr role="row">
+    <tr role="row" className="ep-row-hover">
       <td role="cell" data-label="Projet" className="ep-rev-td-name">
         {name}
       </td>

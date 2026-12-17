@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { EditeurService, houseNameOf } from './editeur.service';
+import { EditeurService } from './editeur.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 function build(account: unknown, over: { create?: jest.Mock } = {}) {
@@ -15,10 +15,26 @@ function build(account: unknown, over: { create?: jest.Mock } = {}) {
 const unverified = { role: 'editor', verified: false, deletedAt: null };
 
 describe('EditeurService', () => {
-  it('refuses non-editor accounts, on both calls', async () => {
-    const { service } = build({ role: 'utilisateur', verified: false, deletedAt: null });
-    await expect(service.access('a')).rejects.toThrow(ForbiddenException);
-    await expect(service.request('a', { houseName: 'X' })).rejects.toThrow(ForbiddenException);
+  it('refuses staff and deleted accounts, on both calls (staff do not need the publisher space)', async () => {
+    for (const account of [{ role: 'maintainer', verified: false, deletedAt: null }, { role: 'admin', verified: false, deletedAt: null }, { ...unverified, deletedAt: new Date() }, null]) {
+      const { service } = build(account);
+      await expect(service.access('a')).rejects.toThrow(ForbiddenException);
+      await expect(service.request('a', { houseName: 'X' })).rejects.toThrow(ForbiddenException);
+    }
+  });
+
+  it('Task 26: a member reads their status and files a request like an unverified editor', async () => {
+    const member = { role: 'utilisateur', verified: false, deletedAt: null };
+    const { service, prisma } = build(member);
+    expect(await service.access('a')).toEqual({ verified: false, request: null });
+    await service.request('a', { houseName: 'Maison Kodama' });
+    expect(prisma.editorVerificationRequest.create).toHaveBeenCalledWith({ data: { accountId: 'a', houseName: 'Maison Kodama', website: null, message: null } });
+  });
+
+  it('Task 26: a stale verified flag on a member is not a verified publisher', async () => {
+    const { service } = build({ role: 'utilisateur', verified: true, deletedAt: null });
+    expect(await service.access('a')).toEqual({ verified: false, request: null });
+    await expect(service.request('a', { houseName: 'X' })).resolves.toMatchObject({ status: 'pending' });
   });
 
   it('access reports the DB flag and the latest request', async () => {
@@ -46,6 +62,7 @@ describe('EditeurService vitrine (PE-1 / P22 « Modifier la vitrine »)', () => 
     const tx = { editorPick: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }), createMany: jest.fn().mockResolvedValue({ count: 2 }) } };
     const prisma = {
       account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+      publisherHouse: { findUnique: jest.fn().mockResolvedValue(null) },
       editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
       work: { findMany: jest.fn().mockResolvedValue([W('w2', 'Le Fil de sel'), W('w1', 'Quai nord')]) },
       editorPick: { findMany: jest.fn().mockResolvedValue([{ order: 0, work: W('w1', 'Quai nord') }]) },
@@ -83,11 +100,4 @@ describe('EditeurService vitrine (PE-1 / P22 « Modifier la vitrine »)', () => 
   });
 });
 
-describe('houseNameOf', () => {
-  it('is the approved verification\'s house, else the account name', async () => {
-    const prisma = { editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue(null) }, account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) } };
-    await expect(houseNameOf(prisma as never, 'ed')).resolves.toBe('Kana');
-    prisma.editorVerificationRequest.findFirst.mockResolvedValue({ houseName: 'Maison Kodama' });
-    await expect(houseNameOf(prisma as never, 'ed')).resolves.toBe('Maison Kodama');
-  });
-});
+// houseNameOf moved to publisher-house.service (Task 35); its spec lives there.

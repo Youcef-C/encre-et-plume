@@ -9,23 +9,28 @@
 // where it exists, and `position:fixed` coordinates measured from the trigger everywhere else.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-export type AnchorPlacement = 'below' | 'left' | 'right';
+/** 'above': a tooltip, centred over the trigger (or the point), above it unless there is no room (Task 36 charts). */
+export type AnchorPlacement = 'below' | 'left' | 'right' | 'above';
 
 export function useAnchoredPopover(
   open: boolean,
   /** Called on Escape (restoreFocus: true) and on an outside click (false — never steal focus). */
   dismiss: (restoreFocus: boolean) => void,
-  { width, placement = 'below' }: { width: number; placement?: AnchorPlacement },
+  { width, placement = 'below', point, align = 'end' }: { width: number; placement?: AnchorPlacement; /** A viewport point instead of the trigger; `bottom` (Task 36 tooltips) is where the anchored thing ends, so a fallback below never covers it. */ point?: { x: number; y: number; bottom?: number } | null; /** 'start' hangs the panel from the trigger's left edge instead of its right. */ align?: 'start' | 'end' },
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
-      const t = triggerRef.current?.getBoundingClientRect();
+      const t = point
+        ? { top: point.y, bottom: point.bottom ?? point.y, left: point.x, right: point.x }
+        : triggerRef.current?.getBoundingClientRect();
       if (!t) return;
       const h = panelRef.current?.offsetHeight ?? 0;
       /**
@@ -41,7 +46,9 @@ export function useAnchoredPopover(
       const fits =
         placement === 'left' ? t.left - width - 6 >= 8 : t.right + width + 6 <= window.innerWidth - 8;
       const raw =
-        placement !== 'below' && fits
+        placement === 'above'
+          ? { top: t.top - h - 6 >= 8 ? t.top - h - 6 : t.bottom + 6, left: (t.left + t.right) / 2 - width / 2 }
+          : placement !== 'below' && fits
           ? { top: t.top, left: placement === 'left' ? t.left - width - 6 : t.right + 6 }
           : {
               // Not enough room below for the WHOLE panel, but room above? Hang it above the trigger
@@ -50,7 +57,7 @@ export function useAnchoredPopover(
                 t.bottom + 6 + h > window.innerHeight - 8 && t.top - h - 6 >= 8
                   ? t.top - h - 6
                   : t.bottom + 6,
-              left: t.right - width,
+              left: point || align === 'start' ? t.left : t.right - width,
             };
       setPos({
         top: clamp(raw.top, h, window.innerHeight),
@@ -66,18 +73,24 @@ export function useAnchoredPopover(
       panel.showPopover();
     }
     // The trigger moves under the panel when anything scrolls (capture: inner scrollers too).
-    window.addEventListener('scroll', place, true);
-    window.addEventListener('resize', place);
+    // A pointer-anchored menu has nothing to follow: it closes instead (the pointer spot is stale).
+    const onMove = point ? () => dismissRef.current(false) : place;
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
     return () => {
-      window.removeEventListener('scroll', place, true);
-      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
     };
-  }, [open, width, placement]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, width, placement, point?.x, point?.y, point?.bottom]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) dismiss(false);
+      const t = e.target as Element;
+      // A listbox opened from inside the panel is portalled to <body>: not an outside click.
+      if (t.closest?.('[role="listbox"]')) return;
+      if (rootRef.current && !rootRef.current.contains(t)) dismiss(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') dismiss(true);

@@ -117,6 +117,16 @@ beforeEach(() => {
   vi.mocked(api.markSalonRead).mockResolvedValue({ unreadCount: 0 });
 });
 
+describe('Task 25: SalonDock in « Voir en tant que »', () => {
+  it('is not there (its messages are never served in the mode) and asks nothing of the API', () => {
+    const { container } = renderDock({ ...account, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } });
+    expect(container).toBeEmptyDOMElement();
+    expect(api.getSalon).not.toHaveBeenCalled();
+    expect(api.getSalonMessages).not.toHaveBeenCalled();
+    expect(api.markSalonRead).not.toHaveBeenCalled();
+  });
+});
+
 describe('SalonDock', () => {
   it('renders nothing when logged out', () => {
     const { container } = renderDock(null);
@@ -358,6 +368,7 @@ describe('SalonDock', () => {
     await waitFor(() => expect(api.getSalonOnline).toHaveBeenCalled());
     const listbox = await screen.findByRole('listbox');
     expect(within(listbox).getByText('Yuki Moreau')).toBeInTheDocument();
+    expect(within(listbox).getAllByRole('option')[0]).toHaveClass('ep-option');
     // First row is pre-highlighted; ArrowDown advances to the second, Enter inserts it.
     await userEvent.keyboard('{ArrowDown}{Enter}');
     expect((input as HTMLInputElement).value).toContain('@Léa B.');

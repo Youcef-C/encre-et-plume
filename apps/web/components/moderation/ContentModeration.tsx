@@ -2,10 +2,10 @@
 
 // AD-4: the revoke flow (motif dialog), the restore confirm and the revoked banner, shared by the work page
 // (WorkHero), the illustration viewer and the « Contenus » console. The API is the authority (RolesGuard:
-// admin + maintainer); the account role here only decides what to show.
+// admin + maintainer); who sees the bar is `useStaffView(account)('maintainer')` (lib/role, Task 24).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CONTENT_MOTIF_MAX, type AccountSummary, type ContentModeration, type ContentType } from '@encre-et-plume/shared';
+import { CONTENT_MOTIF_MAX, type ContentModeration, type ContentType } from '@encre-et-plume/shared';
 import { setContentStatus } from '../../lib/api';
 import { useModalDialog } from '../../lib/useModalDialog';
 import ConfirmDialog from '../projet/ConfirmDialog';
@@ -39,9 +39,6 @@ const COPY: Record<ContentType, { revoke: string; hide: string; restore: string;
 
 const fmt = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const errorText = (err: unknown) => (err as { message?: string } | null)?.message ?? "L'action a échoué.";
-
-/** The editorial staff (admin, maintainer): who sees the moderation bar. */
-export const isModerationStaff = (account: AccountSummary | null) => account?.role === 'admin' || account?.role === 'maintainer';
 
 /**
  * Revoke (motif dialog) and restore (confirm) of works or illustrations. `onChange` gets the new notice

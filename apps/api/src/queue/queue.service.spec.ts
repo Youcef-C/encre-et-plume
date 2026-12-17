@@ -5,6 +5,7 @@ jest.mock('ioredis');
 import { Queue } from 'bullmq';
 import Redis from 'ioredis';
 import { QueueService } from './queue.service';
+import { requestContext } from '../observability/request-context';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -51,6 +52,23 @@ describe('QueueService', () => {
 
   beforeEach(() => {
     service = new QueueService();
+  });
+
+  // ── Task 25: no background job is ever queued from a « Voir en tant que » request ──────────
+  describe('in the « Voir en tant que » mode', () => {
+    const viewing = <T>(fn: () => Promise<T>) => requestContext.run({ requestId: 'r', viewAs: { adminId: 'a', targetId: 't' } }, fn);
+
+    it('refuses enqueue and enqueueBulk (a job triggered by a read must never act as the viewed account)', async () => {
+      await expect(viewing(() => service.enqueue('email', 'x', {}))).rejects.toMatchObject({ status: 403 });
+      await expect(viewing(() => service.enqueueBulk('email', [{ name: 'x', data: {} }]))).rejects.toMatchObject({ status: 403 });
+      expect(mockQueueInstance.add).not.toHaveBeenCalled();
+      expect(mockQueueInstance.addBulk).not.toHaveBeenCalled();
+    });
+
+    it('queues as usual outside it', async () => {
+      await service.enqueue('email', 'x', {});
+      expect(mockQueueInstance.add).toHaveBeenCalledTimes(1);
+    });
   });
 
   // ── enqueueBulk (MR-7 fix round 1) ──────────────────────────────────────────

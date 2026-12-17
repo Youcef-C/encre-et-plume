@@ -32,6 +32,8 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { downloadFile, runProjectJob } from '../../lib/projectJobs';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import ImportProjectDialog from './ImportProjectDialog';
+import { ratingLabel } from '../../lib/work';
+import { EyeIcon, HeartIcon, StarIcon } from '../icons';
 import { coverStyle } from '../../lib/cover';
 import OverflowMenu from '../OverflowMenu';
 import Parts from '../Parts';
@@ -73,6 +75,35 @@ function metaLine(item: MyProjectItem, archived: boolean): ReactNode {
   if (archived) return ch ? `Abandonné en Ch. ${ch.number}` : 'Abandonné';
   const members = plural(item.memberCount ?? 1, 'membre');
   return ch ? <Parts lead items={[`Ch. ${ch.number}`, ch.title, members]} /> : members;
+}
+
+const nf = (n: number) => n.toLocaleString('fr-FR');
+
+/** Induced deviation: the redesign draws no counters on « mes projets ». Views / likes / favorites, then « N avis » and
+ *  « R / 5 » exactly as the work page shows them (0 included). Only once the
+ *  row has been public (online, or counters earned before an archive). Icons come with their own accessible name. */
+function Counters({ item }: { item: MyProjectItem }) {
+  const st = item.stats;
+  if (!st || !(item.online || st.views + st.likes + (st.favorites ?? 0) + st.reviews > 0)) return null;
+  const one = (n: number, singular: string, plural: string) => `${nf(n)} ${n > 1 ? plural : singular}`;
+  const counter = (icon: ReactNode, n: number, label: string) => (
+    <span key={label} role="img" aria-label={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+      {icon}
+      <span aria-hidden="true">{nf(n)}</span>
+    </span>
+  );
+  return (
+    <span className="ep-projets-counters" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', fontSize: 11, color: 'var(--muted2)' }}>
+      {counter(<EyeIcon size={12} aria-hidden="true" />, st.views, one(st.views, 'vue', 'vues'))}
+      {counter(<HeartIcon size={12} aria-hidden="true" />, st.likes, `${nf(st.likes)} j\u2019aime`)}
+      {st.favorites !== null && counter(<StarIcon size={12} aria-hidden="true" />, st.favorites, one(st.favorites, 'favori', 'favoris'))}
+      <span role="img" aria-label={one(st.reviews, 'avis', 'avis')}><b aria-hidden="true">{nf(st.reviews)}</b><span aria-hidden="true"> avis</span></span>
+      <span role="img" aria-label={`Note moyenne ${ratingLabel(st.rating ?? 0)} sur 5`}>
+        <b aria-hidden="true">{ratingLabel(st.rating ?? 0)}</b>
+        <span aria-hidden="true"> / 5</span>
+      </span>
+    </span>
+  );
 }
 
 function publication(item: MyProjectItem): { label: string; strong: boolean } {
@@ -191,6 +222,15 @@ function RowMenu({
             <MenuLink key="open" href={openHref(item)}>
               <b>Ouvrir le projet</b>
             </MenuLink>,
+            item.workSlug ? (
+              <MenuLink key="public" href={`/oeuvre/${item.workSlug}`}>
+                Voir la page publique
+              </MenuLink>
+            ) : (
+              <button key="public" type="button" role="menuitem" disabled className="ep-menu-item ep-projets-menu-item">
+                Voir la page publique<span className="ep-projets-menu-count">Pas encore publiée</span>
+              </button>
+            ),
             <MenuLink key="tome" href={`/projet/${slug}/arrangement`} label={`Tout le tome, ${plural(item.pageCount ?? 0, 'planche')}`}>
               Tout le tome<span className="ep-projets-menu-count">{plural(item.pageCount ?? 0, 'planche')}</span>
             </MenuLink>,
@@ -287,6 +327,7 @@ function RowMenu({
 }
 
 function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived: boolean; actions: RowActions }) {
+  const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(item.title);
   const [saving, setSaving] = useState(false);
@@ -323,8 +364,19 @@ function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived
     setRenaming(true);
   }
 
+  // A click on the row's own space opens the project; controls inside (menu, buttons, links, inputs) keep their job.
+  // Archived rows offer « Restaurer » instead, so they do not open.
+  function openFromRow(e: React.MouseEvent<HTMLElement>) {
+    if ((e.target as HTMLElement).closest('a, button, input, [role="menu"]')) return;
+    if (window.getSelection()?.toString()) return; // a double-click or drag-select of the row's text is not an open
+    router.push(openHref(item));
+  }
+
   return (
-    <li className={`ep-projets-row${archived ? ' ep-projets-row--archived' : ''}`}>
+    <li
+      className={`ep-projets-row ep-row-hover${archived ? ' ep-projets-row--archived' : ' ep-row-hover--click'}`}
+      onClick={archived ? undefined : openFromRow}
+    >
       <div className="ep-projets-proj">
         <span aria-hidden="true" style={{ ...thumb, flex: '0 0 auto', border: '1px solid var(--line)', ...coverStyle(item.id, item.cover) }} />
         <span style={{ minWidth: 0, flex: 1 }}>
@@ -356,9 +408,12 @@ function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived
               )}
             </span>
           ) : (
-            <b style={{ fontSize: archived ? 14 : 15, display: 'block', overflowWrap: 'anywhere' }}>{item.title}</b>
+            <b style={{ fontSize: archived ? 14 : 15, display: 'block', overflowWrap: 'anywhere' }}>
+              {archived ? item.title : <Link href={openHref(item)} style={{ color: 'inherit', textDecoration: 'none' }}>{item.title}</Link>}
+            </b>
           )}
           <span style={{ fontSize: 12, color: 'var(--muted2)' }}>{metaLine(item, archived)}</span>
+          <Counters item={item} />
         </span>
       </div>
 

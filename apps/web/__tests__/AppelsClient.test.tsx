@@ -171,6 +171,17 @@ describe('AppelsClient (MC-4 board)', () => {
     });
   });
 
+  it('offers « Poster un appel » to a regular account but never to an editor account', async () => {
+    getBoard().mockResolvedValue(board([call()]));
+    const first = renderClient();
+    await screen.findByText('« Lames de Brume »');
+    expect(screen.getByRole('button', { name: '＋ Poster un appel' })).toBeInTheDocument();
+    first.unmount();
+    renderClient({ ...account, role: 'editor', verified: true });
+    await screen.findByText('« Lames de Brume »');
+    expect(screen.queryByRole('button', { name: '＋ Poster un appel' })).not.toBeInTheDocument();
+  });
+
   it('prepends the new card after a successful post', async () => {
     getBoard().mockResolvedValue(board([call({ id: 'existing', title: '« Existant »' })]));
     (api.createCall as ReturnType<typeof vi.fn>).mockResolvedValue(

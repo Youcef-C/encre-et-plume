@@ -127,6 +127,11 @@ const SPECS = [
   // payment, to MR7_OWNER's page. Swept by the teardown with their payments, requests, donations and test earnings.
   { key: 'MR7_FAN', email: 'qa_e2e_mr7_fan@test.com', slug: 'e2e-mr7-fan' },
   { key: 'MR7_OWNER', email: 'qa_e2e_mr7_owner@test.com', slug: 'e2e-mr7-owner' },
+  // Task 26 « Maison d'édition » — a member who asks for the publisher space (an admin approves it) and a member an
+  // admin adds as a publisher account. Both become editors during the run: dedicated, reset below to members without
+  // any request on every seed.
+  { key: 'EAR_MEMBER', email: 'qa_e2e_ear_member@test.com', slug: 'e2e-ear-member' },
+  { key: 'EAR_ADDED', email: 'qa_e2e_ear_added@test.com', slug: 'e2e-ear-added' },
 ];
 
 async function main() {
@@ -193,6 +198,10 @@ async function main() {
       }
     }
   }
+
+  // Task 26: the upsert above made them members again; drop any request a previous run left (a pending one would hide the form).
+  await prisma.editorVerificationRequest.deleteMany({ where: { accountId: { in: [accounts.EAR_MEMBER.id, accounts.EAR_ADDED.id] } } });
+  await prisma.publisherHouse.deleteMany({ where: { accountId: { in: [accounts.EAR_MEMBER.id, accounts.EAR_ADDED.id] } } }); // Task 35: and the house it founded
 
   // ── MC-9: seed messaging fixtures for the dedicated MSG_A/MSG_B/MSG_C accounts ───────────────
   // Deterministic timestamps (ordering-stable). Reset first so each run is hermetic: delete every

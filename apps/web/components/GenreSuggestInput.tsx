@@ -176,6 +176,8 @@ export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placehol
               key={g.id}
               id={`${listboxId}-${i}`}
               role="option"
+              className="ep-option"
+              data-active={i === highlight || undefined}
               aria-selected={i === highlight}
               // mousedown (not click) + preventDefault: keeps the input focused so
               // the blur-commit handler never fires and rejects this selection.
@@ -188,7 +190,6 @@ export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placehol
                 padding: '8px 13px',
                 fontSize: 13,
                 cursor: 'pointer',
-                background: i === highlight ? 'var(--paper)' : 'transparent',
                 fontWeight: i === highlight ? 700 : 400,
                 color: 'var(--ink)',
               }}

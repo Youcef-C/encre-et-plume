@@ -16,7 +16,7 @@ const as = (page: Page, role: string) => page.route('**/auth/me', (route) => rou
 const conv = (over: Record<string, unknown> = {}) => ({
   id: 'c-dm', type: 'dm', name: null,
   participants: [{ id: 'u9', displayName: 'Yuki Moreau' }, { id: 'u7', displayName: 'Léa Martin' }],
-  participantCount: 2, project: null, lastMessageAt: '2026-12-14T10:00:00.000Z', messageCount: 2, ...over,
+  participantCount: 2, project: null, createdAt: '2026-12-01T10:00:00.000Z', lastMessageAt: '2026-12-14T10:00:00.000Z', messageCount: 2, ...over,
 });
 const SALON = conv({ id: 'c-salon', type: 'salon', name: 'Le Comptoir', participants: [], participantCount: 312, messageCount: 900 });
 const THREAD = {
@@ -38,8 +38,8 @@ async function mockOversight(page: Page, seen: URL[] = []) {
     const url = new URL(route.request().url());
     return route.fulfill({
       json: url.searchParams.get('type') === 'salon'
-        ? { items: [SALON], page: 1, pageSize: 20, total: 1, person: null }
-        : { items: [conv(), conv({ id: 'c-proj', type: 'group', project: { id: 'p1', title: 'Lames de Brume' }, messageCount: 40 })], page: 1, pageSize: 20, total: 2, person: { id: 'u9', displayName: 'Yuki Moreau' } },
+        ? { items: [SALON], page: 1, size: 25, total: 1, person: null }
+        : { items: [conv(), conv({ id: 'c-proj', type: 'group', project: { id: 'p1', title: 'Lames de Brume' }, messageCount: 40 })], page: 1, size: 25, total: 2, person: { id: 'u9', displayName: 'Yuki Moreau' } },
     });
   });
   await page.route(`${API}/admin/conversations/c-dm/messages**`, (route) => (seen.push(new URL(route.request().url())), route.fulfill({ json: THREAD })));
@@ -64,9 +64,9 @@ test('a maintainer finds a person, states the motive, opens one of their convers
   await page.getByRole('option', { name: 'Sécurité des personnes' }).click();
   await expect(page.getByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeVisible();
   expect(seen.at(-1)?.searchParams.get('motive')).toBe('securite');
-  await expect(page.getByRole('list', { name: 'Conversations' })).toContainText('Projet : Lames de Brume');
+  await expect(page.getByRole('region', { name: 'Conversations', exact: true })).toContainText('Projet : Lames de Brume');
 
-  await page.getByRole('link', { name: /Yuki Moreau, Léa Martin.*Privé/ }).click();
+  await page.getByRole('link', { name: /Yuki Moreau, Léa Martin/ }).first().click();
   await expect(page).toHaveURL(/\/admin\/messages\/c-dm\?motif=securite$/);
   await expect(page.getByRole('note')).toContainText('Lecture seule');
   await expect(page.getByRole('note')).toContainText('Motif : Sécurité des personnes');
@@ -84,7 +84,7 @@ test('a profile report jumps to the reported person’s conversations, the repor
   await mockOversight(page, seen);
   const report = { id: 'r2', targetType: 'profile', targetTitle: 'Yuki Moreau', targetOwnerName: null, reason: 'autre', status: 'queued', createdAt: '2026-12-14T08:00:00.000Z' };
   await page.route(`${API}/admin/reports/counts**`, (route) => route.fulfill({ json: { a_traiter: 1, en_cours: 0, resolu: 0 } }));
-  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, pageSize: 20 } }));
+  await page.route(`${API}/admin/reports?**`, (route) => route.fulfill({ json: { items: [report], total: 1, page: 1, size: 25 } }));
   await page.route(`${API}/admin/reports/r2`, (route) =>
     route.fulfill({
       json: { ...report, targetId: 'u9', targetPath: '/yuki', details: 'Messages insistants', reporterName: 'Léa Martin', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, targetBanned: false, history: [] },
@@ -96,7 +96,7 @@ test('a profile report jumps to the reported person’s conversations, the repor
   await expect(page).toHaveURL(/\/admin\/messages\/personne\/u9\?motif=signalement&signalement=r2$/);
   await expect(page.getByRole('heading', { name: 'Conversations de Yuki Moreau' })).toBeVisible();
   expect(seen.at(-1)?.searchParams.get('reportId')).toBe('r2');
-  await expect(page.getByRole('link', { name: /Yuki Moreau, Léa Martin.*Privé/ })).toHaveAttribute('href', '/admin/messages/c-dm?motif=signalement&signalement=r2');
+  await expect(page.getByRole('link', { name: /Yuki Moreau, Léa Martin/ }).first()).toHaveAttribute('href', '/admin/messages/c-dm?motif=signalement&signalement=r2');
 });
 
 test('a member never reaches the section (the console gate; the API answers 403 anyway)', async ({ page }) => {

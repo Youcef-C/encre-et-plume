@@ -19,6 +19,7 @@ import ContestAddEntry from './ContestAddEntry';
 import ContestFormModal from './ContestFormModal';
 import ContestJury from './ContestJury';
 import ContestRanking from './ContestRanking';
+import { useReadOnly } from '../../lib/viewAs';
 import './espace-editeur.css';
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -32,6 +33,7 @@ function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged }: { co
   const [busy, setBusy] = useState<'scores' | 'comment' | 'decision' | null>(null); // which save is running
   const [reason, setReason] = useState<string | null>(null); // non-null = the disqualification reason field is open
   const title = e.submission.title;
+  const { lock } = useReadOnly(); // « Voir en tant que »
 
   async function run(kind: 'scores' | 'comment' | 'decision', fn: () => Promise<unknown>) {
     setError(null);
@@ -67,7 +69,7 @@ function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged }: { co
         </span>
         {!frozen && (
           <button type="button" className={`${e.accepted ? 'ep-btn-danger-outline' : 'ep-btn-success'} ed-tap`} style={small} disabled={busy === 'decision'} aria-busy={busy === 'decision'}
-            onClick={() => (e.accepted ? setReason('') : run('decision', () => backend.decide(contest.id, e.id, { accepted: true })))}>
+            {...lock} onClick={() => (e.accepted ? setReason('') : run('decision', () => backend.decide(contest.id, e.id, { accepted: true })))}>
             {busy === 'decision' && reason === null ? 'Enregistrement...' : e.accepted ? 'Disqualifier' : 'Accepter'}
           </button>
         )}
@@ -79,7 +81,7 @@ function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged }: { co
             <input className="ep-input" value={reason} maxLength={500} onChange={(ev) => setReason(ev.target.value)} style={{ padding: '8px 10px' }} />
           </label>
           <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setReason(null)}>Annuler</button>
-          <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!reason.trim() || busy === 'decision'} aria-busy={busy === 'decision'} onClick={() => run('decision', () => backend.decide(contest.id, e.id, { accepted: false, reason: reason.trim() }))}>
+          <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!reason.trim() || busy === 'decision'} aria-busy={busy === 'decision'} {...lock} onClick={() => run('decision', () => backend.decide(contest.id, e.id, { accepted: false, reason: reason.trim() }))}>
             {saving('decision', 'Confirmer la disqualification')}
           </button>
         </div>
@@ -98,7 +100,7 @@ function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged }: { co
             </label>
           ))}
           {!frozen && contest.judgingCriteria.length > 0 && (
-            <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={busy === 'scores'} aria-busy={busy === 'scores'} onClick={saveScores}>{saving('scores', 'Enregistrer les notes')}</button>
+            <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={busy === 'scores'} aria-busy={busy === 'scores'} {...lock} onClick={saveScores}>{saving('scores', 'Enregistrer les notes')}</button>
           )}
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
             Rang
@@ -117,7 +119,7 @@ function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged }: { co
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <input aria-label={`Commentaire, ${title}`} className="ep-input" value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={2000} style={{ flex: '1 1 220px', padding: '8px 10px' }} />
           <OnBrandCheckbox label="Visible par la personne" checked={visible} onChange={(ev) => setVisible(ev.target.checked)} />
-          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!note.trim() || busy === 'comment'} aria-busy={busy === 'comment'} onClick={() => run('comment', async () => { await backend.comment(contest.id, e.id, { body: note, visibleToApplicant: visible }); setNote(''); })}>
+          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!note.trim() || busy === 'comment'} aria-busy={busy === 'comment'} {...lock} onClick={() => run('comment', async () => { await backend.comment(contest.id, e.id, { body: note, visibleToApplicant: visible }); setNote(''); })}>
             {saving('comment', 'Commenter')}
           </button>
         </div>
@@ -131,6 +133,7 @@ function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged }: { co
 export default function ContestDetailClient({ id, scope = 'editeur' }: { id: string; scope?: ContestScope }) {
   const backend = contestBackend(scope);
   const staff = scope === 'admin';
+  const { lock } = useReadOnly(); // « Voir en tant que »: every lifecycle, ranking and entry action
   const contest = useFetchState<OrganizerContestDto & { owner?: string | null }>(() => backend.get(id), [id, scope]);
   const [ladder, setLadder] = useState(0); // bumps when entries or winners change, so the leaderboard re-reads
   const [type, setType] = useState('');
@@ -230,6 +233,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
   const platform = !c.owner; // staff create, edit and publish only the platform's own contests
   const back = scope === 'admin' ? '/admin/concours' : scope === 'jury' ? `/concours/${id}` : '/espace-editeur/concours';
   const owner = scope === 'admin' ? (c.owner ?? 'Plateforme') : null;
+  const Title = scope === 'jury' ? 'h1' : 'h2'; // the staff spaces' side panel carries the page's h1
   const filters: [string, string][] = [['', 'Toutes'], ...c.contentTypes.map((t): [string, string] => [t, CONTENT_TYPE_LABEL[t]])];
 
   return (
@@ -237,7 +241,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
           <Link href={back} style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Concours</Link>
-          <h1 className="ed-title">{c.title}</h1>
+          <Title className="ed-title">{c.title}</Title>
           <span style={{ fontSize: 12, color: 'var(--muted)' }}>
             <Parts items={[STATE_LABEL[c.state], ...(owner ? [owner] : []), `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', '), ...(c.lengthTypes.length ? [c.lengthTypes.map((t) => LENGTH_LABEL[t]).join(', ')] : [])]} />
           </span>
@@ -250,25 +254,25 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
             </Link>
           )}
           {/* AD-9: a pending contest is frozen while the staff review it (the API refuses the edit too). */}
-          {scope !== 'jury' && c.state !== 'results' && c.state !== 'pending' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
+          {scope !== 'jury' && c.state !== 'results' && c.state !== 'pending' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} {...lock} onClick={() => setEditing(true)}>Modifier</button>}
           {staff && platform && c.state === 'draft' && (
-            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'publish')), refresh)}>{label('Publier le concours')}</button>
+            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} {...lock} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'publish')), refresh)}>{label('Publier le concours')}</button>
           )}
           {scope === 'editeur' && c.state === 'draft' && (
             // AD-9: an editor's contest goes live once the staff approve it (the route submits it).
-            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.publishContest(id)), refresh)}>{label("Soumettre à l'approbation")}</button>
+            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} {...lock} onClick={() => run(async () => setOverride(await api.publishContest(id)), refresh)}>{label("Soumettre à l'approbation")}</button>
           )}
           {staff && c.state === 'pending' && refusal === null && (
             <>
-              <button type="button" className="ep-btn-danger-outline ed-tap" style={small} disabled={saving} onClick={() => setRefusal('')}>Refuser</button>
-              <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'approve', { submittedAt: c.submittedAt ?? undefined })), refresh)}>{label('Approuver')}</button>
+              <button type="button" className="ep-btn-danger-outline ed-tap" style={small} disabled={saving} {...lock} onClick={() => setRefusal('')}>Refuser</button>
+              <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} {...lock} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'approve', { submittedAt: c.submittedAt ?? undefined })), refresh)}>{label('Approuver')}</button>
             </>
           )}
-          {staff && c.state === 'live' && <button type="button" className="ep-btn-dark ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(() => api.setAdminContestStatus(id, 'close'), () => { setOverride(null); refresh(); })}>{label('Clôturer')}</button>}
-          {scope !== 'jury' && c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} onClick={() => setConfirming(true)}>Publier les résultats</button>}
+          {staff && c.state === 'live' && <button type="button" className="ep-btn-dark ed-tap" style={small} disabled={saving} aria-busy={saving} {...lock} onClick={() => run(() => api.setAdminContestStatus(id, 'close'), () => { setOverride(null); refresh(); })}>{label('Clôturer')}</button>}
+          {scope !== 'jury' && c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} {...lock} onClick={() => setConfirming(true)}>Publier les résultats</button>}
         </div>
       </div>
-      <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
+      <div className="ed-body" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 16 }}>
         {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>{error}</p>}
         {c.state === 'pending' && (
           <p role="status" className="ep-card" style={{ margin: 0, padding: '12px 16px', fontSize: 13 }}>
@@ -288,7 +292,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
               <input className="ep-input" value={refusal} maxLength={500} onChange={(ev) => setRefusal(ev.target.value)} style={{ padding: '8px 10px' }} />
             </label>
             <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setRefusal(null)}>Annuler</button>
-            <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!refusal.trim() || saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'reject', { reason: refusal.trim() })), () => { setRefusal(null); refresh(); })}>
+            <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!refusal.trim() || saving} aria-busy={saving} {...lock} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'reject', { reason: refusal.trim() })), () => { setRefusal(null); refresh(); })}>
               {label('Confirmer le refus')}
             </button>
           </div>
@@ -297,7 +301,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
           <div role="alertdialog" aria-label="Publier les résultats" className="ep-card" style={{ padding: 16, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             <p style={{ margin: 0, fontSize: 13, flex: '1 1 260px' }}>Le classement et les notes deviennent publics et les participations ne pourront plus changer. Cette action est définitive.</p>
             <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setConfirming(false)}>Annuler</button>
-            <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(() => (staff ? api.setAdminContestStatus(id, 'publish_results') : api.publishContestResults(id)), () => { setConfirming(false); setOverride(null); refresh(); })}>{label('Confirmer la publication')}</button>
+            <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} {...lock} onClick={() => run(() => (staff ? api.setAdminContestStatus(id, 'publish_results') : api.publishContestResults(id)), () => { setConfirming(false); setOverride(null); refresh(); })}>{label('Confirmer la publication')}</button>
           </div>
         )}
         <section className="ep-card ed-main" aria-labelledby="ce-entries" style={{ overflow: 'hidden', gap: 0 }}>
@@ -310,7 +314,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
                 <button key={v} type="button" aria-pressed={type === v} className={`${type === v ? 'ep-btn-dark' : 'ep-btn-secondary'} ed-tap`} style={small} onClick={() => setType(v)}>{l}</button>
               ))}
             </div>
-            {!frozen && <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!changed.length || saving} aria-busy={saving} onClick={saveRanking}>{label('Enregistrer le classement')}</button>}
+            {!frozen && <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!changed.length || saving} aria-busy={saving} {...lock} onClick={saveRanking}>{label('Enregistrer le classement')}</button>}
           </div>
           {loadState === 'ready' && items.length === 0 && <p style={{ padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' }}>Aucune participation pour l&apos;instant.</p>}
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>

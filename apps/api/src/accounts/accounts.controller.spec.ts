@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { AccountsController, AdminUsersController } from './accounts.controller';
@@ -8,6 +8,9 @@ import { BansService } from './bans.service';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { ActionLogService } from '../action-log/action-log.service';
+import { RedisService } from '../redis/redis.service';
+import { AdminUsersBulkService } from './admin-users-bulk.service';
+import { EmailVerificationService } from '../auth/email-verification.service';
 
 const SUMMARY = {
   id: 'cuid-1',
@@ -35,9 +38,13 @@ describe('AccountsController', () => {
     getBirthdate: jest.Mock;
     search: jest.Mock;
     listUsers: jest.Mock;
+    countUsers: jest.Mock;
+    usersRange: jest.Mock;
   };
 
   let bans: { ban: jest.Mock; unban: jest.Mock };
+  const bulk = { run: jest.fn().mockResolvedValue({ done: 1, failed: [] }) };
+  const verification = { resendForAccount: jest.fn().mockResolvedValue(undefined) };
 
   beforeEach(async () => {
     bans = { ban: jest.fn().mockResolvedValue(undefined), unban: jest.fn().mockResolvedValue(undefined) };
@@ -50,6 +57,8 @@ describe('AccountsController', () => {
       getBirthdate: jest.fn(),
       search: jest.fn(),
       listUsers: jest.fn(),
+      countUsers: jest.fn(),
+      usersRange: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -57,7 +66,10 @@ describe('AccountsController', () => {
       providers: [
         { provide: AccountsService, useValue: service },
         { provide: BansService, useValue: bans },
+        { provide: AdminUsersBulkService, useValue: bulk },
+        { provide: EmailVerificationService, useValue: verification },
         { provide: ActionLogService, useValue: actionLog },
+        { provide: RedisService, useValue: { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } },
         // Guards are unit-tested separately; override so they pass here
         { provide: SessionGuard, useValue: { canActivate: () => true } },
         { provide: RolesGuard, useValue: { canActivate: () => true } },
@@ -104,16 +116,49 @@ describe('AccountsController', () => {
       expect(roles).toEqual(['admin']);
     });
 
-    it('GET lists with the parsed page number', async () => {
-      service.listUsers.mockResolvedValue({ items: [], page: 2, pageSize: 20, total: 0 });
-      await adminUsers.list({ role: 'editor', search: 'yu', page: '2' });
-      expect(service.listUsers).toHaveBeenCalledWith({ role: 'editor', search: 'yu', page: 2 });
+    it('GET lists with the parsed list query', async () => {
+      service.listUsers.mockResolvedValue({ items: [], page: 2, size: 50, total: 0 });
+      await adminUsers.list({ q: 'yu', page: '2', size: '50', sort: 'name', dir: 'asc', role: 'admin,editor' });
+      expect(service.listUsers).toHaveBeenCalledWith({ q: 'yu', page: 2, size: 50, sort: 'name', dir: 'asc', filters: { role: ['admin', 'editor'] } });
+    });
+
+    it('GET rejects an unknown query key', () => {
+      expect(() => adminUsers.list({ search: 'yu' })).toThrow(BadRequestException);
+    });
+
+    it('GET export streams the header and one row, audited', async () => {
+      process.env['DISABLE_RATE_LIMIT'] = 'true';
+      service.countUsers.mockResolvedValue(2);
+      service.usersRange.mockResolvedValue([
+        { displayName: 'Yuki', email: 'y@test.com', role: 'editor', status: 'active', emailVerified: true, publisherVerified: false, createdAt: '2026-01-01T12:00:00.000Z', worksPublished: 2, reportsOpen: 1, slug: 'yuki' },
+        { displayName: 'Sam', email: 's@test.com', role: 'maintainer', status: 'active', emailVerified: true, publisherVerified: false, createdAt: '2026-01-01T12:00:00.000Z', worksPublished: 0, reportsOpen: 0, slug: 'sam' },
+      ]);
+      const out: string[] = [];
+      const res = { setHeader: jest.fn(), write: (c: string) => out.push(c), end: jest.fn() };
+      const recordOrFail = jest.fn().mockResolvedValue(undefined);
+      (adminUsers as unknown as { actionLog: unknown }).actionLog = { recordOrFail };
+      await adminUsers.export({ accountId: 'admin-1', headers: {} } as unknown as AuthRequest, res as never, { role: 'editor' });
+      expect(out[0]).toBe('\uFEFFNom;E-mail;Rôle;Statut;E-mail vérifié;Maison vérifiée;Inscription;Œuvres publiées;Signalements reçus;Profil\r\n');
+      expect(out[1]).toBe('Yuki;y@test.com;Édition;Actif;Oui;Non;01/01/2026 13:00;2;1;/yuki\r\n');
+      expect(out[2]).toBe('Sam;s@test.com;Modération;Actif;Oui;Non;01/01/2026 13:00;0;0;/sam\r\n'); // Task 22: the maintainer label
+      expect(recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_export', metadata: expect.objectContaining({ list: 'users', rows: 2 }) }));
+      expect(res.end).toHaveBeenCalled();
     });
 
     it('PATCH changes the role as the session account, with the reason', async () => {
       service.updateRole.mockResolvedValue(SUMMARY);
       await adminUsers.changeRole({ accountId: 'admin-1' } as AuthRequest, 'cuid-1', { role: 'maintainer', reason: 'Équipe' });
       expect(service.updateRole).toHaveBeenCalledWith('cuid-1', 'maintainer', 'admin-1', 'Équipe');
+    });
+    it('AD-6: POST bulk runs as the session account, never a body field', async () => {
+      const dto = { ids: ['u2'], action: 'ban' as const, reason: 'Spam' };
+      expect(await adminUsers.bulk({ accountId: 'admin-1' } as AuthRequest, dto)).toEqual({ done: 1, failed: [] });
+      expect(bulk.run).toHaveBeenCalledWith('admin-1', dto);
+    });
+
+    it('AD-6: POST :id/verification-email resends through the verification service', async () => {
+      await adminUsers.resendVerification('u2');
+      expect(verification.resendForAccount).toHaveBeenCalledWith('u2');
     });
   });
 

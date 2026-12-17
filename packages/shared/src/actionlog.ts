@@ -1,4 +1,5 @@
 import type { UserRole } from './auth.js';
+import type { AdminListResponse } from './admin-list.js';
 
 // AD-10: the user action log. One row per action, actor-based (an admin's role change on someone lands in the
 // admin's log, the person as the target). Append-only: no edit or delete endpoint exists.
@@ -44,7 +45,11 @@ export const ACTION_TYPES = [
   'balance_adjusted',
   'dispute_updated',
   'subscription_cancelled_by_staff',
+  'admin_export', // AD-1: CSV export from a back-office list, recorded before streaming (fail-closed)
   'finance_view', // AD-12: an admin read of one person's financial data, recorded by the endpoint (fail-closed)
+  'house_name_decided', // Task 35: an admin validated or refused a house name change, in the decision's transaction
+  'admin_view_as_start', // Task 25: an admin starts viewing the site as an account (read-only), recorded before the mode exists (fail-closed)
+  'admin_view_as_end', // Task 25: that mode ends (« Quitter », logout, 60-minute expiry, or the admin lost the role); metadata.reason says which
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -85,7 +90,11 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   balance_adjusted: 'Solde ajusté',
   dispute_updated: 'Litige mis à jour',
   subscription_cancelled_by_staff: "Abonnement résilié par l'équipe",
+  admin_export: 'Export de données',
   finance_view: 'Données financières consultées',
+  house_name_decided: 'Décision sur un nom de maison',
+  admin_view_as_start: 'Début de consultation en tant que',
+  admin_view_as_end: 'Fin de consultation en tant que',
 };
 
 export const ACTION_TARGET_LABEL: Record<string, string> = {
@@ -167,6 +176,7 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     unpublish: 'Article dépublié',
     delete: 'Article supprimé',
   },
+  house_name_decided: { approve: 'Nouveau nom validé', refuse: 'Nouveau nom refusé' },
   support_ticket_action: { status: 'Statut modifié', assign: 'Responsable modifié', reply: 'Réponse envoyée', note: 'Note interne ajoutée' },
   // AD-11: by the conversation's type (`metadata.type`); a person's list (target `account`) carries none.
   message_oversight_view: { dm: 'Conversation privée', group: 'Groupe', salon: 'Le Comptoir', list: 'Liste des conversations' },
@@ -198,6 +208,9 @@ export interface ActionLogPage {
   /** Staff view only: whose log this is. */
   person?: { id: string; displayName: string };
 }
+
+/** GET /admin/users/:id/action-log (the AD-1 list contract): one person's log, with whose it is. */
+export type ActionLogStaffPage = AdminListResponse<UserActionLogItem> & { person: { id: string; displayName: string } };
 
 export interface ActionLogQuery {
   page?: number;

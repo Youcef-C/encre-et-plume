@@ -1,11 +1,11 @@
 'use client';
 
-// AD-8: the article editor (new or existing). Markdown body with a toolbar, the cover through the media pipeline
-// (F-10 presigned upload), and a live « Aperçu » that comes from the SERVER renderer: the same sanitizer and the same
-// `.ep-news-body` styles as the public article page, so what is previewed is what publishes.
+// AD-8: the article editor (new or existing). The body is rich text (RichTextEditor), the cover goes through the media
+// pipeline (F-10 presigned upload), and a live « Aperçu » comes from the SERVER sanitizer, read through the public
+// page's own RichTextView, so what is previewed is what publishes.
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import { ARTICLE_BODY_MAX, ARTICLE_TITLE_MAX, NEWS_CATEGORIES, type AdminArticle, type MediaVariants, type NewsCategory } from '@encre-et-plume/shared';
 import {
   createArticle, deleteArticle, getAdminArticle, getAdminContests, getMyContests, previewArticle, publishArticle, rejectArticle, unpublishArticle, updateArticle,
@@ -21,21 +21,11 @@ import Parts from '../Parts';
 import Spinner from '../Spinner';
 import Toast from '../Toast';
 import UploadControl from '../UploadControl';
+import RichTextEditor from '../richtext/RichTextEditor';
+import RichTextView from '../richtext/RichTextView';
 import { ContestSidebar } from '../news/ArticleClient';
 import '../news/news.css';
-
-const TOOLS: { label: string; run: (sel: string) => { text: string; select?: [number, number] } }[] = [
-  { label: 'Gras', run: (s) => ({ text: `**${s || 'texte'}**` }) },
-  { label: 'Italique', run: (s) => ({ text: `*${s || 'texte'}*` }) },
-  { label: 'Titre H2', run: (s) => ({ text: `\n## ${s || 'Titre'}\n` }) },
-  { label: 'Titre H3', run: (s) => ({ text: `\n### ${s || 'Titre'}\n` }) },
-  { label: 'Liste à puces', run: (s) => ({ text: `\n- ${s || 'élément'}\n- ` }) },
-  { label: 'Liste numérotée', run: (s) => ({ text: `\n1. ${s || 'élément'}\n2. ` }) },
-  { label: 'Lien', run: (s) => ({ text: `[${s || 'texte du lien'}](https://)` }) },
-  { label: 'Citation en exergue', run: (s) => ({ text: `\n> ${s || 'Citation'}\n` }) },
-  { label: 'Séparateur', run: () => ({ text: '\n\n---\n\n' }) },
-  { label: 'Code', run: (s) => ({ text: `\`${s || 'code'}\`` }) },
-];
+import { useReadOnly } from '../../lib/viewAs';
 
 const NEW_CONTEST = '';
 
@@ -52,6 +42,9 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
   const { account } = useSession();
   const base = mode === 'editor' ? '/espace-editeur/actualites' : '/admin/articles';
   const { effectiveRole } = useEffectiveRole();
+  // Only a publisher's save waits for approval; an admin writing from the publisher space keeps a staff draft (the API
+  // decides by role), so they get the console's own wording.
+  const forApproval = mode === 'editor' && effectiveRole === 'editor';
   const { state, data: loaded, retry } = useFetchState<AdminArticle | null>(() => (id ? getAdminArticle(id) : Promise.resolve(null)), [id]);
   const [article, setArticle] = useState<AdminArticle | null>(null);
   const cur = article ?? loaded;
@@ -66,6 +59,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
   const [contests, setContests] = useState<ContestOption[]>([]);
   const [contestCursor, setContestCursor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { lock } = useReadOnly(); // Task 25
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -73,7 +67,6 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
   const [needReason, setNeedReason] = useState(false);
   const [html, setHtml] = useState('');
   const [minutes, setMinutes] = useState(1);
-  const area = useRef<HTMLTextAreaElement>(null);
 
   // Seed the form once per loaded article (a save returns the fresh article and re-seeds nothing the person is typing).
   useEffect(() => {
@@ -111,14 +104,6 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
     return () => clearTimeout(t);
   }, [body]);
 
-  const insert = useCallback((run: (s: string) => { text: string }) => {
-    const el = area.current;
-    const [a, b] = el ? [el.selectionStart, el.selectionEnd] : [body.length, body.length];
-    const out = run(body.slice(a, b)).text;
-    setBody(body.slice(0, a) + out + body.slice(b));
-    requestAnimationFrame(() => el?.focus());
-  }, [body]);
-
   const fail = (e: unknown) => setError((e as { message?: string }).message ?? "L'opération a échoué.");
   const act = async (fn: () => Promise<AdminArticle | void>, done: string) => {
     if (busy) return;
@@ -144,7 +129,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
         return created;
       }
       return updateArticle(id, { ...fields(), ...(cur?.status === 'draft' || cur?.status === 'scheduled' ? { scheduledAt: when ? new Date(when).toISOString() : null } : {}) });
-    }, mode === 'editor' ? 'Article envoyé pour approbation.' : 'Brouillon enregistré.');
+    }, forApproval ? 'Article envoyé pour approbation.' : 'Brouillon enregistré.');
   const saveThen = (next: (aid: string) => Promise<AdminArticle>, done: string) =>
     act(async () => {
       let aid = id;
@@ -192,7 +177,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
       )}
 
       <div style={{ display: 'grid', gap: 14, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', alignItems: 'start' }}>
-        <div className="ep-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="ep-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12, '--ep-rte-sticky-top': '60px' } as CSSProperties}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 700 }}>
             Titre
             <input className="ep-input" value={title} maxLength={ARTICLE_TITLE_MAX} onChange={(e) => setTitle(e.target.value)} style={{ minHeight: 44 }} />
@@ -232,25 +217,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
 
           <UploadControl kind="article" label="Image de couverture" currentUrl={cover} onUploaded={(m) => setCover((m.variants as MediaVariants).web ?? cover)} />
 
-          <div role="toolbar" aria-label="Mise en forme" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {TOOLS.map((t) => (
-              <button key={t.label} type="button" className="ep-btn-secondary ep-btn-compact--secondary" title={t.label} aria-label={t.label} onClick={() => insert(t.run)} style={{ minHeight: 44, minWidth: 44, padding: '0 10px', fontSize: 13 }}>
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <details>
-            <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, minHeight: 44, display: 'flex', alignItems: 'center' }}>Image dans le texte</summary>
-            <UploadControl
-              kind="article"
-              label="Ajouter une image"
-              onUploaded={(m) => insert(() => ({ text: `\n![Description de l'image](${(m.variants as MediaVariants).web} "Légende")\n` }))}
-            />
-          </details>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 700 }}>
-            Corps de l&apos;article
-            <textarea ref={area} className="ep-input" value={body} maxLength={ARTICLE_BODY_MAX} onChange={(e) => setBody(e.target.value)} rows={16} style={{ fontFamily: 'ui-monospace, monospace', fontSize: 14, resize: 'vertical' }} />
-          </label>
+          <RichTextEditor label="Corps de l'article" value={body} onChange={setBody} maxTextLength={ARTICLE_BODY_MAX} imageKind="article" documentKind="article_document" />
           {staff && (status === undefined || status === 'draft' || status === 'scheduled') && (
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 700 }}>
               Publication programmée
@@ -271,10 +238,10 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
               </p>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {cover && <img src={cover} alt="" className="ep-news-hero" />}
-              {/* Rendered and sanitized by the API (the public page's own renderer). */}
-              <div className="ep-news-body" dangerouslySetInnerHTML={{ __html: html }} />
+              {/* Sanitized by the API, read by the public page's own renderer. */}
+              <RichTextView html={html} />
             </div>
-            {linked && <ContestSidebar contest={{ id: linked.id, title: linked.title, theme: linked.theme, prizes: linked.prizes, href: `/concours/${linked.id}`, endsAt: linked.deadline }} />}
+            {linked && <ContestSidebar contest={{ id: linked.id, title: linked.title, theme: linked.theme, prizes: linked.prizes, href: `${mode === 'editor' ? '/espace-editeur/concours' : '/admin/concours'}/${linked.id}`, endsAt: linked.deadline }} />}
           </div>
         </div>
       </div>
@@ -286,8 +253,8 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
       )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16, alignItems: 'center' }}>
-        <button type="button" className="ep-btn-secondary" disabled={busy || !valid} onClick={save} style={btn}>
-          {mode === 'editor' ? 'Envoyer pour approbation' : 'Brouillon'}
+        <button type="button" className="ep-btn-secondary" disabled={busy || !valid} {...lock} onClick={save} style={btn}>
+          {forApproval ? 'Envoyer pour approbation' : 'Brouillon'}
         </button>
         <Link href={base} className="ep-btn-secondary" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
           Annuler
@@ -296,7 +263,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
           <button
             type="button"
             className={canApprove ? 'ep-btn-success' : 'ep-btn-primary'}
-            disabled={busy || !valid}
+            disabled={busy || !valid} {...lock}
             onClick={() => saveThen((aid) => publishArticle(aid, when && !canApprove ? new Date(when).toISOString() : undefined), when && !canApprove ? 'Publication programmée.' : canApprove ? 'Article approuvé et publié.' : 'Article publié.')}
             style={btn}
           >
@@ -304,14 +271,14 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
           </button>
         )}
         {staff && status === 'published' && (
-          <button type="button" className="ep-btn-dark" disabled={busy} onClick={() => act(() => unpublishArticle(id!), 'Article dépublié.')} style={btn}>
+          <button type="button" className="ep-btn-dark" disabled={busy} {...lock} onClick={() => act(() => unpublishArticle(id!), 'Article dépublié.')} style={btn}>
             Dépublier
           </button>
         )}
         {id && (
           confirmDelete ? (
             <>
-              <button type="button" className="ep-btn-danger" disabled={busy} onClick={() => act(async () => { await deleteArticle(id); router.replace(base); }, 'Article supprimé.')} style={btn}>
+              <button type="button" className="ep-btn-danger" disabled={busy} {...lock} onClick={() => act(async () => { await deleteArticle(id); router.replace(base); }, 'Article supprimé.')} style={btn}>
                 Confirmer la suppression
               </button>
               <button type="button" className="ep-btn-secondary" onClick={() => setConfirmDelete(false)} style={btn}>
@@ -319,7 +286,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
               </button>
             </>
           ) : (
-            <button type="button" className="ep-btn-danger-outline" disabled={busy} onClick={() => setConfirmDelete(true)} style={btn}>
+            <button type="button" className="ep-btn-danger-outline" disabled={busy} {...lock} onClick={() => setConfirmDelete(true)} style={btn}>
               Supprimer
             </button>
           )
@@ -334,7 +301,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
             <textarea className="ep-input" rows={3} value={reason} maxLength={500} aria-invalid={needReason} onChange={(e) => { setReason(e.target.value); setNeedReason(false); }} />
           </label>
           {needReason && <p role="alert" style={{ color: 'var(--red-text)', fontSize: 13, margin: '6px 0 0' }}>Indiquez le motif du refus.</p>}
-          <button type="button" className="ep-btn-danger-outline" disabled={busy} onClick={() => (reason.trim() ? act(() => rejectArticle(id!, reason), 'Article refusé.') : setNeedReason(true))} style={{ ...btn, marginTop: 10 }}>
+          <button type="button" className="ep-btn-danger-outline" disabled={busy} {...lock} onClick={() => (reason.trim() ? act(() => rejectArticle(id!, reason), 'Article refusé.') : setNeedReason(true))} style={{ ...btn, marginTop: 10 }}>
             Refuser
           </button>
         </div>

@@ -11,8 +11,9 @@ import { actionDetail } from '../components/actionlog/ActionLogTable';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const api = vi.hoisted(() => ({ getMyActionLog: vi.fn(), getUserActionLog: vi.fn(), getActionLogPeople: vi.fn() }));
+const api = vi.hoisted(() => ({ getMyActionLog: vi.fn(), adminList: vi.fn(), adminExportUrl: vi.fn((path: string) => `${path}/export`), getActionLogPeople: vi.fn() }));
 vi.mock('../lib/api', () => api);
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/admin/journal/u9', useSearchParams: () => new URLSearchParams() }));
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
 const item = (over: Partial<UserActionLogItem> = {}): UserActionLogItem => ({
@@ -36,6 +37,7 @@ describe('Mon activité (AD-10, self view)', () => {
     const table = await screen.findByRole('table', { name: 'Mon activité' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Action', 'Cible', 'Détails']);
     const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveClass('ep-row-hover');
     expect(rows[0]).toHaveTextContent('Changement dans un groupe');
     expect(within(rows[0]).getByRole('link', { name: 'Œuvre' })).toHaveAttribute('href', '/oeuvre/lames-de-brume');
     expect(rows[1]).toHaveTextContent('Connexion');
@@ -85,6 +87,9 @@ describe('Mon activité (AD-10, self view)', () => {
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reject' } }))).toBe('Participation refusée');
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reviewer-add', accountId: 'p1' } }))).toBe('Membre du jury ajouté');
     expect(actionDetail(item({ action: 'moderation', metadata: { action: 'delete' } }))).toBe('Contenu supprimé');
+    // Task 35: a house name decision says which way, from what to what.
+    expect(actionDetail(item({ action: 'house_name_decided', metadata: { action: 'approve', from: 'Maison Kodama', to: 'Kodama Manga' } }))).toBe('Nouveau nom validé : Maison Kodama → Kodama Manga');
+    expect(actionDetail(item({ action: 'house_name_decided', metadata: { action: 'refuse', from: 'A', to: 'B', reason: 'Doublon' } }))).toBe('Nouveau nom refusé : A → B');
     // CS-11: a rights change or consent names its agreement version; a contract co-signature carries nothing more.
     expect(actionDetail(item({ action: 'rights_agreement_updated', metadata: { version: 3 } }))).toBe('Version 3');
     expect(actionDetail(item({ action: 'rights_consented', metadata: { version: 3 } }))).toBe('Version 3');
@@ -128,20 +133,44 @@ describe('Journal d’activité (AD-10, staff view)', () => {
     expect(api.getActionLogPeople).toHaveBeenCalledWith('Hu');
   });
 
-  it('an unknown or erased person is said so, not « impossible de charger »', async () => {
-    api.getUserActionLog.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
-    as(<PersonActionLog id="u404" />, 'admin');
-    expect(await screen.findByText("Ce compte n'existe pas ou a été supprimé.")).toBeInTheDocument();
-    expect(screen.queryByText('Impossible de charger le journal.')).not.toBeInTheDocument();
+  it('embedded drops the heading and the change-person link; the default keeps them', async () => {
+    api.adminList.mockResolvedValue({ items: [], total: 0, page: 1, size: 25, person: { id: 'u9', displayName: 'Hugo Meyer' } });
+    const { unmount } = as(<PersonActionLog id="u9" />, 'admin');
+    expect(await screen.findByRole('heading', { name: "Journal d'activité" })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Changer de personne' })).toBeInTheDocument();
+    unmount();
+    as(<PersonActionLog id="u9" embedded />, 'admin');
+    await screen.findByRole('region', { name: "Journal d'activité de Hugo Meyer" });
+    expect(screen.queryByRole('link', { name: 'Changer de personne' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: "Journal d'activité" })).not.toBeInTheDocument();
   });
 
-  it("a person's log names them and reads their id", async () => {
-    api.getUserActionLog.mockResolvedValue(page([item({ action: 'role_change', targetType: 'account', targetId: 'p1', targetHref: '/lea-martin', metadata: { oldRole: 'utilisateur', newRole: 'maintainer' } })], { person: { id: 'u9', displayName: 'Hugo Meyer' } }));
+  it('an unknown or erased person is said so, not « impossible de charger »', async () => {
+    api.adminList.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
+    as(<PersonActionLog id="u404" />, 'admin');
+    expect(await screen.findByText("Ce compte n'existe pas ou a été supprimé.")).toBeInTheDocument();
+    expect(screen.queryByText('Impossible de charger la liste.')).not.toBeInTheDocument();
+  });
+
+  it("a person's log is an AD-1 table: named, sortable by date and action, filtered, exportable, details on demand", async () => {
+    api.adminList.mockResolvedValue({
+      items: [item({ action: 'role_change', targetType: 'account', targetId: 'p1', targetHref: '/lea-martin', metadata: { oldRole: 'utilisateur', newRole: 'maintainer' }, ip: null, userAgent: null }), item({ id: 'l2' })],
+      total: 2, page: 1, size: 25, person: { id: 'u9', displayName: 'Hugo Meyer' },
+    });
+    const user = userEvent.setup();
     as(<PersonActionLog id="u9" />, 'admin');
-    const table = await screen.findByRole('table', { name: "Journal d'activité de Hugo Meyer" });
-    expect(table).toHaveTextContent('Rôle modifié');
-    expect(within(table).getByText('Membre → Rédaction', { exact: false })).toBeInTheDocument();
-    expect(api.getUserActionLog).toHaveBeenCalledWith('u9', { page: 1 });
+    const section = await screen.findByRole('region', { name: "Journal d'activité de Hugo Meyer" });
+    expect(section).toHaveTextContent('Rôle modifié');
+    expect(api.adminList).toHaveBeenCalledWith('/admin/users/u9/action-log', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
+    for (const h of ['Date', 'Action', 'Cible', 'Détails']) expect(within(section).getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Date' })).toBeInTheDocument();
+    expect(within(section).getByRole('button', { name: 'Action' })).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: 'Compte' })).toHaveAttribute('href', '/lea-martin');
+    expect(within(section).getByText('Membre → Modération', { exact: false })).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: 'Exporter' })).toHaveAttribute('href', '/admin/users/u9/action-log/export');
+    const rows = within(section).getAllByRole('row').slice(1);
+    await user.click(within(rows[1]!).getByText('Détails'));
+    expect(rows[1]).toHaveTextContent('Adresse IP : 203.0.113.9');
     expect(screen.getByRole('link', { name: 'Changer de personne' })).toHaveAttribute('href', '/admin/journal');
   });
 });

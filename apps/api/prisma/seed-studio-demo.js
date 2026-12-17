@@ -1,12 +1,14 @@
 /* eslint-disable */
 // Studio demo (owner, 2026-12-13): « Lame de fond », a manga owned by the demo login (Camille Roux) that
-// fills every Studio screen the redesign draws — a finished chapter, a chapter in production with planches
+// fills every Studio screen the redesign draws — a finished chapter ready to publish, a chapter in production with planches
 // at every stage (a double page, holders, due dates, one late, open corrections), an empty planned chapter,
 // real planche images in MinIO for the Atelier, and a relay journal.
 //
 // Idempotent: the project is found by slug and its board, files, corrections and journal are rebuilt from
 // scratch each run. Out of the public catalogue (Work.publishedAt stays null), so catalogue/home e2e fixtures
-// are untouched. Storage is best-effort: without S3 the planches simply have no image.
+// are untouched. Nothing is published, then: a `published` chapter on a work outside the catalogue is a state no
+// product flow writes (a publish puts the work in the catalogue), and it read as « online » to the CS-16 delete
+// while the Studio said « not online » (owner, 2026-12-17: « a project that is not yet published » refused). Storage is best-effort: without S3 the planches simply have no image.
 const { S3Client, PutObjectCommand, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 
 const SLUG = 'lame-de-fond';
@@ -183,7 +185,7 @@ async function seedStudioDemo(prisma) {
 
   // ── Chapters ────────────────────────────────────────────────────────────────
   const ch1 = await prisma.chapter.create({
-    data: { workId: work.id, number: 1, title: 'Le port', status: 'published', publishAt: at(-40), targetPages: 8, resume: "Aya revient au port nord pour la première fois depuis dix ans. Le quai n'a pas changé ; elle, si. Elle attend un homme qui lui doit une explication et une somme qu'elle n'a jamais réclamée." },
+    data: { workId: work.id, number: 1, title: 'Le port', status: 'draft', targetPages: 8, resume: "Aya revient au port nord pour la première fois depuis dix ans. Le quai n'a pas changé ; elle, si. Elle attend un homme qui lui doit une explication et une somme qu'elle n'a jamais réclamée." },
   });
   const ch2 = await prisma.chapter.create({
     data: { workId: work.id, number: 2, title: 'La rencontre', status: 'draft', publishAt: at(17), targetPages: 18, resume: 'Kenji arrive avec trois heures de retard.' },

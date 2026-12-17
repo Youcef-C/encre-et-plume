@@ -1,9 +1,12 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CookieConsentProvider } from '../lib/cookie-consent';
 import LegalFooter from '../components/LegalFooter';
 import CookieBanner from '../components/CookieBanner';
+import { SessionContext } from '../lib/session';
+import { RoleSimulationProvider } from '../lib/role';
+import type { AccountSummary } from '@encre-et-plume/shared';
 
 const STORAGE_KEY = 'ep_cookie_consent';
 
@@ -51,6 +54,11 @@ describe('LegalFooter', () => {
     expect(link).toHaveAttribute('href', '/contact');
   });
 
+  it('Task 26: « Maisons d\'édition » links to the publisher space (members ask for it there)', () => {
+    renderFooter();
+    expect(screen.getByRole('link', { name: "Maisons d'édition" })).toHaveAttribute('href', '/espace-editeur');
+  });
+
   it('renders the redesign brand + tagline', () => {
     renderFooter();
     expect(screen.getByText(/^encre & plume$/i)).toBeInTheDocument();
@@ -72,5 +80,35 @@ describe('LegalFooter', () => {
     await user.click(screen.getByRole('button', { name: /gérer les cookies/i }));
     // Banner now shows
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+});
+
+// E2 (panel-links e2e, the moderation account): the footer's /espace-editeur door must lead somewhere, exactly as
+// EditorGate decides: a visitor (login), a member or an unverified publisher (the request form), a verified publisher
+// or an admin (the space). The moderation would land on « Page introuvable », so it gets no link.
+describe('LegalFooter « Maisons d\'édition »', () => {
+  const as = (account: Partial<AccountSummary> | null) =>
+    render(
+      <SessionContext.Provider value={{ account: account as AccountSummary | null, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <RoleSimulationProvider>
+          <CookieConsentProvider>
+            <LegalFooter />
+          </CookieConsentProvider>
+        </RoleSimulationProvider>
+      </SessionContext.Provider>,
+    );
+  const door = () => screen.queryByRole('link', { name: "Maisons d'édition" });
+
+  it('shows for a visitor, a member, a publisher (verified or not) and an admin', () => {
+    for (const account of [null, { role: 'utilisateur' }, { role: 'editor', verified: false }, { role: 'editor', verified: true }, { role: 'admin' }] as const) {
+      const { unmount } = as(account);
+      expect(door()).toHaveAttribute('href', '/espace-editeur');
+      unmount();
+    }
+  });
+
+  it('is hidden for the moderation, whom the space answers with a 404', () => {
+    as({ role: 'maintainer' });
+    expect(door()).toBeNull();
   });
 });

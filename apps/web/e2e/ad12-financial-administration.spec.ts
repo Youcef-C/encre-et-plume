@@ -26,7 +26,7 @@ const TRANSACTIONS = {
     { id: 'po-1', type: 'payout', status: 'pending', at: '2026-12-01T06:00:00.000Z', amountCents: 9120, currency: 'eur', from: null, to: { kind: 'account', id: 'u-cam', name: 'Camille Roux', payoutsFrozen: false }, paymentId: null },
   ],
   page: 1,
-  pageSize: 20,
+  size: 25,
   total: 2,
   reconciliation: null,
 };
@@ -52,7 +52,7 @@ const REQUESTS = {
     },
   ],
   page: 1,
-  pageSize: 20,
+  size: 25,
   total: 1,
 };
 const RESULT = { id: 'audit-1', action: 'refund_issued', amountCents: 500, reason: 'Geste commercial', createdAt: new Date().toISOString(), replayed: false };
@@ -75,7 +75,7 @@ function noHorizontalOverflow(page: Page) {
 test('AD12-E1 the « Finances » tab is the admin\'s: a maintainer sees neither the tab nor the section', async ({ page }) => {
   await as(page, 'maintainer');
   await page.goto('/admin/signalements');
-  await expect(page.getByRole('navigation', { name: "Sections de l'administration" })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Sections de la modération' })).toBeVisible(); // Task 23: a maintainer's /admin is the moderation panel
   await expect(page.getByRole('link', { name: 'Finances' })).toHaveCount(0);
   await page.goto('/admin/finances');
   await expect(page.getByRole('heading', { name: 'Finances' })).toHaveCount(0);
@@ -90,7 +90,7 @@ test('AD12-E2 an admin opens « Finances »: the transactions, the sub-views wit
   const sub = page.getByRole('navigation', { name: 'Finances' });
   await expect(sub.getByRole('link', { name: 'Transactions' })).toHaveAttribute('aria-current', 'page');
   await expect(sub.getByRole('link', { name: 'Remboursements 1 en attente' })).toBeVisible();
-  const rows = page.getByRole('table', { name: 'Transactions' }).getByRole('row');
+  const rows = page.getByRole('region', { name: 'Transactions' }).getByRole('row');
   await expect(rows.nth(1)).toContainText('Léa Bernard');
   await expect(rows.nth(1)).toContainText('20,00 €');
   await expect(rows.nth(1)).toContainText('Réussi');
@@ -106,7 +106,8 @@ test('AD12-E3 the drawer, then « Rembourser »: the motif is required, the amou
     await route.fulfill({ json: RESULT });
   });
   await page.goto('/admin/finances');
-  await page.getByRole('button', { name: /^Détails : Don du/ }).click();
+  await page.getByRole('region', { name: 'Transactions' }).getByRole('row').nth(1).getByRole('button', { name: /Actions/ }).click();
+  await page.getByRole('menuitem', { name: /^Détails : Don du/ }).click();
   const drawer = page.getByRole('dialog', { name: /Don du/ });
   await expect(drawer.getByText('pi_seed_1')).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'Télécharger le reçu EP-000042' })).toBeVisible();
@@ -132,9 +133,10 @@ test('AD12-E4 « Remboursements »: a pending request approved for part of its a
     await route.fulfill({ json: { ...RESULT, action: 'refund_request_approved', amountCents: 1000 } });
   });
   await page.goto('/admin/finances/remboursements');
-  const row = page.getByRole('table', { name: 'Demandes de remboursement' }).getByRole('row').nth(1);
+  const row = page.getByRole('region', { name: 'Demandes de remboursement' }).getByRole('row').nth(1);
   await expect(row).toContainText('Montant incorrect');
-  await row.getByRole('button', { name: 'Approuver la demande de Léa Bernard' }).click();
+  await row.getByRole('button', { name: /Actions/ }).click();
+  await page.getByRole('menuitem', { name: 'Approuver la demande de Léa Bernard' }).click();
   const dialog = page.getByRole('dialog', { name: 'Approuver le remboursement' });
   await dialog.getByLabel(/Montant à rembourser/).fill('10');
   await dialog.getByRole('button', { name: 'Approuver' }).click();
@@ -142,14 +144,14 @@ test('AD12-E4 « Remboursements »: a pending request approved for part of its a
 });
 
 for (const width of [375, 768, 1280]) {
-  test(`AD12-E5 no horizontal overflow at ${width}px; tap targets at least 44px`, async ({ page }) => {
+  test(`AD12-E5 no horizontal overflow at ${width}px; tap targets at least 44px below 1024px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await as(page, 'admin');
     await page.goto('/admin/finances');
-    await expect(page.getByRole('table', { name: 'Transactions' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Transactions' })).toBeVisible();
     expect(await noHorizontalOverflow(page)).toBe(true);
-    const box = await page.getByRole('button', { name: /^Détails : Don du/ }).boundingBox();
-    expect(box!.height).toBeGreaterThanOrEqual(44);
+    const box = await page.getByRole('region', { name: 'Transactions' }).getByRole('row').nth(1).getByRole('button', { name: /Actions/ }).boundingBox();
+    if (width < 1024) expect(box!.height).toBeGreaterThanOrEqual(44); // 1280px keeps the dense rows
   });
 }
 

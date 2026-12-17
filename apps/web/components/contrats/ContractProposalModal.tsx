@@ -20,6 +20,7 @@ import {
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useScrollLock } from '../../lib/useScrollLock';
+import { useReadOnly } from '../../lib/viewAs';
 import OnBrandSelect from '../form/OnBrandSelect';
 import { XIcon } from '../icons';
 import { bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle, sectionLabel } from '../appels/modalShell';
@@ -44,6 +45,7 @@ export default function ContractProposalModal({
   onClose: () => void;
 }) {
   useScrollLock();
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const id = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const firstRef = useRef<HTMLInputElement>(null);
@@ -109,7 +111,7 @@ export default function ContractProposalModal({
   }
 
   const field = (fid: string, label: string, err: string | null, input: ReactNode) => (
-    <div style={{ flex: '1 1 140px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
       <label htmlFor={fid} style={sectionLabel}>
         {label}
       </label>
@@ -232,7 +234,7 @@ export default function ContractProposalModal({
                   ))}
                 </OnBrandSelect>,
               )}
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }}>
                 {field(
                   `${id}-amount`,
                   'Montant garanti (€)',
@@ -291,7 +293,7 @@ export default function ContractProposalModal({
               <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
                 Annuler
               </button>
-              <button type="button" onClick={() => void send()} disabled={!ready || pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
+              <button type="button" onClick={() => void send()} disabled={!ready || pending} {...lock} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
                 {pending ? 'Envoi…' : 'Envoyer la proposition'}
               </button>
             </div>

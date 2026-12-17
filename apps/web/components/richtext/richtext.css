@@ -1,0 +1,88 @@
+/* AD-8 rich text editor: the card, toolbar and blocks (alignment classes and reader blocks live in news/news.css). Tokens only, flat, 4px radius. */
+
+/* No overflow:hidden here: it would break the sticky toolbar. */
+.ep-rte-card { border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.ep-rte-card:focus-within { border-color: var(--ink); }
+
+/* Sticks to the top of the nearest scroller (a modal body, or the page: set --ep-rte-sticky-top to the header height there). */
+.ep-rte-toolbar {
+  position: sticky;
+  top: var(--ep-rte-sticky-top, 0px);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  border-radius: 4px 4px 0 0;
+}
+.ep-rte-group { display: flex; flex: none; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.ep-rte-style { border: 0; overflow: visible; width: 132px; }
+.ep-rte-style .ep-select { min-height: 36px; }
+.ep-rte-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+}
+.ep-rte-btn + .ep-rte-btn { border-left: 1px solid var(--line); }
+.ep-rte-btn:hover:not(:disabled):not([aria-pressed='true']) { background: var(--paper); }
+.ep-rte-btn[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
+.ep-rte-btn:disabled { color: var(--muted2); cursor: not-allowed; }
+.ep-rte-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+
+.ep-rte-content { min-height: 240px; padding: 16px 18px; outline: none; }
+.ep-rte-content > :last-child { margin-bottom: 0; }
+.ep-rte-content .ProseMirror-selectednode { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* The video block is empty in the stored HTML; in the editor it shows as a 16:9 hatched frame naming its provider. */
+.ep-rte-content div[data-video-provider] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  max-width: 560px;
+  margin: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: repeating-linear-gradient(45deg, var(--hatch) 0 2px, transparent 2px 7px);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ep-rte-content div[data-video-provider='youtube']::before { content: 'Vidéo YouTube'; }
+.ep-rte-content div[data-video-provider='vimeo']::before { content: 'Vidéo Vimeo'; }
+.ep-rte-content div[data-video-provider='dailymotion']::before { content: 'Vidéo Dailymotion'; }
+
+.ep-rte-content a[data-attachment] {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: default;
+}
+
+.ep-rte-count { margin: 6px 0 0; font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Phones and tablets: 44px tap targets; the toolbar still wraps group by group. */
+@media (max-width: 768px) {
+  .ep-rte-btn { width: 44px; height: 44px; }
+  .ep-rte-style .ep-select { min-height: 44px; }
+  .ep-rte-content { padding: 14px 12px; }
+}

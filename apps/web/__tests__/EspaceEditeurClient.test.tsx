@@ -17,6 +17,8 @@ vi.mock('../lib/api', async (importOriginal) => {
     getWork: vi.fn(),
     createConversation: vi.fn(),
     sendMessage: vi.fn(),
+    getScoutedWorks: vi.fn(),
+    unscoutWork: vi.fn(),
   };
 });
 
@@ -109,6 +111,7 @@ describe('EspaceEditeurClient (P22)', () => {
       { id: 'id-maree-noire', slug: 'maree-noire', rank: 1, title: 'Marée noire', cover: null, genre: 'Seinen', likeCount: 0, growthPct: 14, is18plus: false },
     ]);
     vi.mocked(api.getWork).mockImplementation(async (slug) => detail(slug, 'Marée noire'));
+    vi.mocked(api.getScoutedWorks).mockResolvedValue({ items: [card('lune-rouge', 'Lune rouge')], total: 5, page: 1, pageSize: 12, totalPages: 1 });
   });
 
   it('lists only series not yet followed, with credits, public and the trending signal', async () => {
@@ -119,15 +122,25 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(within(row).getByText('Seinen').parentElement).toHaveTextContent('Seinen 2 chapitres 16+');
     expect(within(row).getByText('＋14 %')).toBeInTheDocument();
     expect(screen.getByText('1 série suivie').parentElement).toHaveTextContent('Kana 1 série suivie');
-    expect(screen.getByText('Voir les 24 séries repérées')).toHaveAttribute('href', '/decouvrir?format=Manga&format=One-shot&format=Roman');
+    // Task 24: N = the publisher's own picks, and the link opens the catalogue on « Repérées ».
+    expect(screen.getByText('Voir les 5 séries repérées')).toHaveAttribute('href', '/decouvrir?reperees=1');
   });
 
-  it('the head links to the radar, the shortlist and the contracts', async () => {
+  it('never offers « Publier un appel » (owner rule 2026-12-16: a publisher does not start a call)', async () => {
+    wrap();
+    await screen.findByText('Exporter la veille');
+    expect(screen.queryByRole('button', { name: /Publier un appel/ })).not.toBeInTheDocument();
+  });
+
+  it('Task 23: the head keeps its own action and leaves the navigation to the side panel', async () => {
     wrap();
     await screen.findByText('Marée noire');
-    expect(screen.getByRole('link', { name: 'Radar de talents' })).toHaveAttribute('href', '/espace-editeur/talents');
-    expect(screen.getByRole('link', { name: 'Shortlist' })).toHaveAttribute('href', '/espace-editeur/shortlist');
-    expect(screen.getByRole('link', { name: 'Contrats' })).toHaveAttribute('href', '/espace-editeur/contrats');
+    expect(screen.getByRole('heading', { level: 2, name: 'Repérer, suivre, contacter' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exporter la veille' })).toBeInTheDocument();
+    expect(screen.queryByText('Espace édition')).toBeNull(); // Task 23 polish: the side panel names the space
+    for (const name of ['Radar de talents', 'Shortlist', 'Tendances', 'Concours', 'Actualités', 'Contrats']) {
+      expect(screen.queryByRole('link', { name })).toBeNull();
+    }
   });
 
   it('Filtrer ▾ refetches the catalogue with the picked genre', async () => {
@@ -167,5 +180,63 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(within(menu).getByText('Quai nord')).toBeInTheDocument();
     await user.click(within(menu).getByRole('menuitem', { name: 'Remplacer un emplacement' }));
     expect(screen.getByRole('dialog', { name: 'Modifier la vitrine' })).toBeInTheDocument();
+  });
+
+  it('Task 24: lists the publisher\'s picks first, then the computed suggestions under « Suggestions »', async () => {
+    vi.mocked(api.getCatalog).mockResolvedValue({
+      items: [card('lune-rouge', 'Lune rouge'), card('maree-noire', 'Marée noire')],
+      total: 2, page: 1, pageSize: 12, totalPages: 1,
+    });
+    wrap();
+    const section = screen.getByRole('region', { name: 'À repérer' });
+    const pick = await within(section).findByRole('link', { name: 'Lire, Lune rouge' });
+    const heading = within(section).getByText('Suggestions');
+    const suggestion = await within(section).findByRole('link', { name: 'Lire, Marée noire' });
+    expect(pick.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(heading.compareDocumentPosition(suggestion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // A pick is not suggested again, and only the picks carry « Retirer ».
+    expect(within(section).getAllByRole('link', { name: 'Lire, Lune rouge' })).toHaveLength(1);
+    // CLAUDE.md: a removal always uses the danger intent.
+    expect(within(section).getByRole('button', { name: "Retirer d'À repérer, Lune rouge" })).toHaveClass('ep-btn-compact--danger');
+    expect(within(section).queryByRole('button', { name: "Retirer d'À repérer, Marée noire" })).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Contacter, Lune rouge' })).toBeInTheDocument();
+  });
+
+  it('Task 24: « Retirer » drops the pick through the API; a failure puts it back with a toast', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.unscoutWork).mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(undefined);
+    wrap();
+    await user.click(await screen.findByRole('button', { name: "Retirer d'À repérer, Lune rouge" }));
+    expect(api.unscoutWork).toHaveBeenCalledWith('id-lune-rouge');
+    expect(await screen.findByText("Impossible de retirer cette série d'À repérer.")).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Lire, Lune rouge' })).toBeInTheDocument();
+    expect(screen.getByText('Voir les 5 séries repérées')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: "Retirer d'À repérer, Lune rouge" }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Lire, Lune rouge' })).toBeNull());
+    expect(screen.getByText('Voir les 4 séries repérées')).toBeInTheDocument();
+  });
+
+  it('Task 24: with no pick yet, says where to add one and offers no « Voir les séries repérées »', async () => {
+    vi.mocked(api.getScoutedWorks).mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 12, totalPages: 0 });
+    wrap();
+    expect(await screen.findByText("Aucune série repérée pour l'instant : ajoutez-en depuis la page d'une œuvre.")).toBeInTheDocument();
+    await screen.findByText('Marée noire');
+    expect(screen.queryByText(/séries repérées/)).toBeNull();
+  });
+});
+
+describe('EspaceEditeurClient in « Voir en tant que »', () => {
+  const locked = (el: HTMLElement) => {
+    expect(el).toBeDisabled();
+    expect(el).toHaveAttribute('title', 'Lecture seule');
+  };
+  it('« Contacter » is locked like « Retirer »', async () => {
+    render(
+      <SessionContext.Provider value={{ account: { ...account, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } }, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <EspaceEditeurClient />
+      </SessionContext.Provider>,
+    );
+    locked(await screen.findByRole('button', { name: 'Contacter, Marée noire' }));
   });
 });

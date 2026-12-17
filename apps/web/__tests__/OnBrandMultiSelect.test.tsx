@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import OnBrandMultiSelect from '../components/form/OnBrandMultiSelect';
@@ -32,6 +32,12 @@ describe('OnBrandMultiSelect', () => {
     await userEvent.click(screen.getByRole('button', { name: /Genres/ }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Seinen' }));
     expect(onChange).toHaveBeenCalledWith(['seinen']);
+  });
+
+  it('its option rows carry the shared hover class', async () => {
+    render(<OnBrandMultiSelect label="Genres" options={flat} values={[]} onChange={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: /Genres/ }));
+    expect(screen.getByRole('checkbox', { name: 'Seinen' }).closest('.ep-option')).not.toBeNull();
   });
 
   it('unchecks a selected option back out of the array', async () => {
@@ -107,5 +113,36 @@ describe('OnBrandMultiSelect', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'dehors' }));
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+// Final review B-I3 / C-I2, the floating-layers rule: never `position: absolute` in the flow (an admin filter bottom
+// sheet, a scrolling modal and a card all clipped it). Anchored like OnBrandSelect, through useAnchoredPopover.
+describe('OnBrandMultiSelect anchoring', () => {
+  const RECT = { top: 200, bottom: 244, left: 120, right: 220, width: 100, height: 44, x: 120, y: 200, toJSON: () => ({}) } as DOMRect;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
+  });
+
+  it('the list is fixed at the trigger rect, in the top layer, and follows the trigger on scroll', async () => {
+    const show = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'showPopover', { configurable: true, value: show });
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(RECT);
+    render(
+      <div style={{ overflow: 'hidden' }}>
+        <OnBrandMultiSelect label="Genres" options={flat} values={[]} onChange={() => {}} />
+      </div>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /Genres/ }));
+    const list = screen.getByRole('listbox', { name: 'Genres' });
+    expect(list.style.position).toBe('fixed');
+    expect(list.style.top).toBe('250px'); // trigger bottom (244) + 6px
+    expect(list.style.left).toBe('120px');
+    expect(list).toHaveAttribute('popover', 'manual');
+    expect(show).toHaveBeenCalled();
+    rect.mockReturnValue({ ...RECT, top: 100, bottom: 144 });
+    fireEvent.scroll(window);
+    expect(list.style.top).toBe('150px');
   });
 });

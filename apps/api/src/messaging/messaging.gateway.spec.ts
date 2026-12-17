@@ -80,6 +80,16 @@ describe('MessagingGateway.handleConnection (fail closed)', () => {
     expect(socket.disconnect).toHaveBeenCalledWith(true);
   });
 
+  it('Task 25: refuses a socket opened in the « Voir en tant que » mode (no room, no presence, no emit as anyone)', async () => {
+    const redis = { getOrThrow: jest.fn((k: string) => Promise.resolve(k === 'view-as:tok-1' ? '{}' : null)) };
+    const { gateway, sessionStore } = build({ redis });
+    const socket = makeSocket('ep_session=good');
+    await gateway.handleConnection(socket as never);
+    expect(socket.disconnect).toHaveBeenCalledWith(true);
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(sessionStore.touch).not.toHaveBeenCalled();
+  });
+
   it('joins the user room + touches presence for a valid handshake', async () => {
     const { gateway, sessionStore } = build();
     const socket = makeSocket('ep_session=good');

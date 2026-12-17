@@ -1,22 +1,29 @@
 import { Logger, BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { SUPPORT_TRANSITIONS } from '@encre-et-plume/shared';
+import { SUPPORT_CATEGORIES, SUPPORT_CATEGORY_LABELS, SUPPORT_STATUSES, SUPPORT_STATUS_LABELS, SUPPORT_TRANSITIONS } from '@encre-et-plume/shared';
 import type {
+  AdminListResponse,
+  SupportBulkAction,
   AdminSupportTicketDetail,
   AdminSupportTicketItem,
-  AdminSupportTicketsResponse,
   SupportCategory,
   SupportEventKind,
   SupportStatus,
   SupportTicketContext,
-  SupportTicketFilter,
   UpdateSupportTicketRequest,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
+import { dateRange, oneOf, pageArgs, runBulk, yesNo, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
 
-const PAGE_SIZE = 20;
 const THREAD_CAP = 200;
+export const SUPPORT_LIST_SPEC = {
+  sorts: ['createdAt', 'status', 'category', 'name', 'assignee'],
+  defaultSort: 'createdAt',
+  defaultDir: 'desc',
+  filters: ['status', 'category', 'assigned', 'createdFrom', 'createdTo'],
+} as const satisfies AdminListSpec<string, string>;
+export type SupportListQuery = AdminListQuery<(typeof SUPPORT_LIST_SPEC.sorts)[number], (typeof SUPPORT_LIST_SPEC.filters)[number]>;
 const subjectOf = (message: string) => message.trim().split('\n')[0].slice(0, 120);
 
 /**
@@ -33,19 +40,68 @@ export class SupportAdminService {
     private readonly email: EmailService,
   ) {}
 
-  async list(filter: SupportTicketFilter, category: SupportCategory | undefined, page: number): Promise<AdminSupportTicketsResponse> {
-    const where: Prisma.SupportTicketWhereInput = { status: filter === 'active' ? { in: ['new', 'open'] } : filter, ...(category ? { category } : {}) };
+  /** The admin home's count: tickets still to handle (new + open). */
+  activeCount(): Promise<number> {
+    return this.prisma.supportTicket.count({ where: { status: { in: ['new', 'open'] } } });
+  }
+
+  private where(q: SupportListQuery): Prisma.SupportTicketWhereInput {
+    const f = q.filters;
+    const status = oneOf(f.status, SUPPORT_STATUSES, 'status');
+    const category = oneOf(f.category, SUPPORT_CATEGORIES, 'category');
+    const assigned = yesNo(f.assigned, 'assigned');
+    const created = dateRange(f, 'created');
+    const contains = (v: string) => ({ contains: v, mode: 'insensitive' as const });
+    return {
+      ...(status ? { status: { in: status } } : {}),
+      ...(category ? { category: { in: category } } : {}),
+      ...(assigned === undefined ? {} : { assigneeId: assigned ? { not: null } : null }),
+      ...(created ? { createdAt: created } : {}),
+      ...(q.ids ? { id: { in: q.ids } } : {}),
+      ...(q.q ? { OR: [{ message: contains(q.q) }, { name: contains(q.q) }, { email: contains(q.q) }] } : {}),
+    };
+  }
+
+  private orderBy(q: SupportListQuery): Prisma.SupportTicketOrderByWithRelationInput[] {
+    return [q.sort === 'assignee' ? { assignee: { displayName: q.dir } } : { [q.sort]: q.dir }, { id: 'desc' }];
+  }
+
+  async list(q: SupportListQuery): Promise<AdminListResponse<AdminSupportTicketItem>> {
+    const where = this.where(q);
     const [rows, total] = await Promise.all([
-      this.prisma.supportTicket.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
-        include: { assignee: { select: { displayName: true } } },
-      }),
+      this.prisma.supportTicket.findMany({ where, orderBy: this.orderBy(q), ...pageArgs(q), include: { assignee: { select: { displayName: true } } } }),
       this.prisma.supportTicket.count({ where }),
     ]);
-    return { items: rows.map(toItem), total, page, pageSize: PAGE_SIZE };
+    return { items: rows.map(toItem), total, page: q.page, size: q.size };
+  }
+
+  count(q: SupportListQuery): Promise<number> {
+    return this.prisma.supportTicket.count({ where: this.where(q) });
+  }
+
+  /** CSV rows: no message and no e-mail address leave the console. */
+  async exportRows(q: SupportListQuery, skip: number, take: number): Promise<(string | Date | null)[][]> {
+    const rows = await this.prisma.supportTicket.findMany({ where: this.where(q), orderBy: this.orderBy(q), skip, take, include: { assignee: { select: { displayName: true } } } });
+    return rows.map((t) => {
+      const i = toItem(t);
+      return [t.createdAt, i.subject, SUPPORT_CATEGORY_LABELS[i.category], SUPPORT_STATUS_LABELS[i.status], i.name, i.assigneeName];
+    });
+  }
+
+  /** « M'assigner » / « Clore » on many tickets: the single-ticket `update`, one by one (409s and the rest are reported per id). */
+  bulk(actorId: string, action: SupportBulkAction, ids: string[]) {
+    return runBulk(ids, async (id) => {
+      const cur = await this.prisma.supportTicket.findUnique({ where: { id }, select: { status: true, assigneeId: true } });
+      if (!cur) throw new NotFoundException('Ticket introuvable.');
+      if (action === 'assign') {
+        if (cur.assigneeId !== actorId) await this.update(actorId, id, { assigneeId: actorId, expectedAssigneeId: cur.assigneeId });
+        return;
+      }
+      if (cur.status === 'resolved') return;
+      // A new ticket is opened first: new goes to open goes to resolved.
+      if (cur.status === 'new') await this.update(actorId, id, { status: 'open', expectedStatus: 'new' });
+      await this.update(actorId, id, { status: 'resolved', expectedStatus: 'open' });
+    });
   }
 
   async detail(id: string): Promise<AdminSupportTicketDetail> {
@@ -53,7 +109,7 @@ export class SupportAdminService {
       where: { id },
       include: {
         assignee: { select: { displayName: true } },
-        account: { select: { profileSlug: true, deletedAt: true } },
+        account: { select: { profileSlug: true, deletedAt: true, bannedAt: true } },
         events: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: THREAD_CAP, include: { actor: { select: { displayName: true } } } },
       },
     });
@@ -63,7 +119,8 @@ export class SupportAdminService {
       email: t.email,
       message: t.message,
       context: (t.context as SupportTicketContext | null) ?? null,
-      accountSlug: t.account && !t.account.deletedAt ? t.account.profileSlug : null,
+      // Only a public profile is linked: a deleted or banned account's profile 404s.
+      accountSlug: t.account && !t.account.deletedAt && !t.account.bannedAt ? t.account.profileSlug : null,
       assigneeId: t.assigneeId,
       events: [...t.events].reverse().map((e) => ({
         id: e.id,

@@ -370,6 +370,9 @@ export default function OnBrandSelect({
                   key={o.value + i}
                   id={optId(i)}
                   role="option"
+                  className="ep-option"
+                  data-active={i === active || undefined}
+                  onMouseMove={() => !o.disabled && i !== active && setActive(i)}
                   aria-selected={o.value === current}
                   aria-disabled={o.disabled || undefined}
                   onMouseDown={(e) => e.preventDefault()}
@@ -380,7 +383,6 @@ export default function OnBrandSelect({
                     fontWeight: o.value === current ? 700 : 400,
                     cursor: o.disabled ? 'default' : 'pointer',
                     color: o.disabled ? 'var(--muted2)' : 'var(--ink)',
-                    background: i === active ? 'var(--paper)' : 'transparent',
                   }}
                 >
                   {o.label}
@@ -389,7 +391,8 @@ export default function OnBrandSelect({
             )}
           </ul>
         </div>,
-          document.body,
+          // Inside a top-layer popover (an admin filter panel) the list must live in it to paint above it.
+          rootRef.current?.closest<HTMLElement>('[popover]') ?? document.body,
         )}
     </div>
   );

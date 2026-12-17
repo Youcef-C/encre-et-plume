@@ -26,6 +26,7 @@ function setup() {
     $executeRaw: jest.fn(),
     $queryRaw: jest.fn().mockResolvedValue([{ resultsPublishedAt: null }]), // the contest row lock (results vs withdrawal)
     account: { findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+    publisherHouse: { findUnique: jest.fn().mockResolvedValue(null) }, // Task 35: no house row, the approved request's name
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
     article: { findFirst: jest.fn(), update: jest.fn() },
     articleEvent: { create: jest.fn() },
@@ -39,7 +40,7 @@ function setup() {
   const queue = { enqueue: jest.fn() };
   const blocks = { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) };
   const ageGate = { assertMayView18Plus: jest.fn() };
-  return { prisma, queue, svc: new ContestOrganizerService(prisma as never, queue as never, blocks as never, ageGate as never) };
+  return { prisma, queue, svc: new ContestOrganizerService(prisma as never, queue as never, blocks as never, ageGate as never, { mediaBase: 'https://cdn.example.fr/' } as never) };
 }
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'c1', organizerId: 'ed1', title: 'T', theme: 'th', description: null, rules: null, contentTypes: ['manga'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
@@ -92,6 +93,31 @@ describe('ContestOrganizerService', () => {
       prisma.article.findFirst.mockResolvedValue({ id: 'art1', title: 'T', status: 'published' });
       await expect(svc.create(actor, brief({ articleId: 'art1' }))).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.article.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('AD-8 rich text: description and rules are stored as sanitized HTML', () => {
+    it('sanitizes both; an empty editor stores null', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.create.mockResolvedValue(row());
+      prisma.contest.update.mockResolvedValue(row());
+      await svc.create(actor, brief({ description: '<p style="color:red" onclick="x">Un <strong>thème</strong></p><script>x</script>', rules: '<p></p>' }));
+      expect(prisma.contest.create.mock.calls[0][0].data).toMatchObject({ description: '<p>Un <strong>thème</strong></p>', rules: null });
+      await svc.create(actor, brief({ description: '<div data-video-provider="vimeo" data-video-id="123456789"></div>', rules: '  ' }));
+      expect(prisma.contest.create.mock.calls[1][0].data).toMatchObject({ description: '<div data-video-provider="vimeo" data-video-id="123456789"></div>', rules: null });
+    });
+
+    it('caps the visible text: 4 000 for the description, 8 000 for the rules (markup does not count)', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.create.mockResolvedValue(row());
+      prisma.contest.update.mockResolvedValue(row());
+      await expect(svc.create(actor, brief({ description: `<p>${'a'.repeat(4001)}</p>` }))).rejects.toThrow(new BadRequestException('La description dépasse 4 000 caractères.'));
+      await expect(svc.create(actor, brief({ rules: `<p>${'a'.repeat(8001)}</p>` }))).rejects.toThrow(new BadRequestException('Le règlement dépasse 8 000 caractères.'));
+      await expect(svc.create(actor, brief({ description: `<p><strong>${'a'.repeat(4000)}</strong></p>`, rules: `<p><em>${'a'.repeat(8000)}</em></p>` }))).resolves.toBeDefined();
+      prisma.contest.findFirst.mockResolvedValue(row());
+      prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      await expect(svc.update(actor, 'c1', brief({ rules: `<p>${'a'.repeat(8001)}</p>` }))).rejects.toThrow('Le règlement dépasse 8 000 caractères.');
+      expect(prisma.contest.updateMany).not.toHaveBeenCalled();
     });
   });
 

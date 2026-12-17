@@ -1,5 +1,5 @@
-import { NotFoundException } from '@nestjs/common';
-import { editorialCompatibility, TalentsService } from './talents.service';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { CREATOR_ACCOUNT_GATE, HAS_CREDIT, editorialCompatibility, talentGate, TalentsService } from './talents.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const row = (over = {}) => ({
@@ -7,11 +7,14 @@ const row = (over = {}) => ({
   tags: ['Seinen', 'noir'], genres: ['Fantastique'], abonnes: 120, growth: 38, completed: 3, total: 41, shortlisted: false, ...over,
 });
 
-function build(rows = [row()], editorTags: string[] | null = ['Seinen', 'Josei']) {
+function build(rows = [row()], editorTags: string[] | null = ['Seinen', 'Josei'], editorialTags: string[] = []) {
   const prisma = {
     shortlistEntry: { upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     $queryRaw: jest.fn().mockResolvedValue(rows),
-    profile: { findUnique: jest.fn().mockResolvedValue(editorTags ? { tags: editorTags } : null) },
+    profile: {
+      findUnique: jest.fn().mockResolvedValue(editorTags ? { tags: editorTags, editorialTags } : null),
+      upsert: jest.fn().mockImplementation(({ update }) => Promise.resolve({ tags: editorTags ?? [], editorialTags: update.editorialTags })),
+    },
   };
   return { prisma, service: new TalentsService(prisma as unknown as PrismaService) };
 }
@@ -31,7 +34,7 @@ describe('TalentsService (PE-2)', () => {
   it('maps a row to the contract and reads the editor line from their own profile', async () => {
     const { service, prisma } = build();
     const r = await service.list('ed1', {});
-    expect(prisma.profile.findUnique).toHaveBeenCalledWith({ where: { accountId: 'ed1' }, select: { tags: true } });
+    expect(prisma.profile.findUnique).toHaveBeenCalledWith({ where: { accountId: 'ed1' }, select: { tags: true, editorialTags: true } });
     expect(r).toEqual({
       total: 41, page: 1, pageSize: 20,
       items: [{
@@ -46,6 +49,16 @@ describe('TalentsService (PE-2)', () => {
     expect(await service.list('ed1', {})).toMatchObject({ items: [], total: 0 });
     const b = build([row()], null);
     expect((await b.service.list('ed1', {})).items[0]?.editorialCompatibility).toBeNull();
+  });
+
+  it('Task 33: the compatibility reads the editorial line first, the profile tags only while it is empty', async () => {
+    const own = build([row()], ['Seinen', 'Josei'], ['Fantastique', 'Shōjo']);
+    expect((await own.service.list('ed1', {})).items[0]?.editorialCompatibility).toBe(50); // Fantastique of 2
+    expect(own.prisma.$queryRaw).toHaveBeenCalledTimes(1); // still one statement per page
+    const fallback = build([row()], ['Seinen', 'Josei'], []);
+    expect((await fallback.service.list('ed1', {})).items[0]?.editorialCompatibility).toBe(50); // Seinen of 2
+    const none = build([row()], [], []);
+    expect((await none.service.list('ed1', {})).items[0]?.editorialCompatibility).toBeNull();
   });
 
   it('clamps page and pageSize leniently', async () => {
@@ -125,5 +138,57 @@ describe('TalentsService shortlist (PE-3)', () => {
     const { service, prisma } = build();
     await service.removeFromShortlist('ed1', 'c1');
     expect(prisma.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { editorId: 'ed1', talentId: 'c1' } });
+  });
+});
+
+describe('TalentsService editorial line (Task 33)', () => {
+  it('reads the viewer own line and profile tags; empty without a profile', async () => {
+    const { service, prisma } = build([], ['Seinen'], ['Josei']);
+    expect(await service.editorialLine('ed1')).toEqual({ tags: ['Josei'], profileTags: ['Seinen'] });
+    expect(prisma.profile.findUnique).toHaveBeenCalledWith({ where: { accountId: 'ed1' }, select: { tags: true, editorialTags: true } });
+    expect(await build([], null).service.editorialLine('ed1')).toEqual({ tags: [], profileTags: [] });
+  });
+
+  it('stores the canonical fr labels, deduped, on the viewer own profile', async () => {
+    const { service, prisma } = build([], ['Seinen']);
+    const r = await service.setEditorialLine('ed1', ['seinen', 'Shonen', 'SEINEN', 'Adventure']);
+    expect(prisma.profile.upsert).toHaveBeenCalledWith({
+      where: { accountId: 'ed1' },
+      create: { accountId: 'ed1', editorialTags: ['Seinen', 'Shōnen', 'Aventure'] },
+      update: { editorialTags: ['Seinen', 'Shōnen', 'Aventure'] },
+      select: { tags: true, editorialTags: true },
+    });
+    expect(r).toEqual({ tags: ['Seinen', 'Shōnen', 'Aventure'], profileTags: ['Seinen'] });
+  });
+
+  it('refuses a value outside the vocabulary with a French 400, and writes nothing', async () => {
+    const { service, prisma } = build();
+    const err = await service.setEditorialLine('ed1', ['Seinen', 'roman-photo']).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as BadRequestException).message).toBe('Choisissez les genres et étiquettes dans la liste proposée.');
+    expect(prisma.profile.upsert).not.toHaveBeenCalled();
+  });
+
+  it('an empty line is allowed (the radar falls back to the profile tags)', async () => {
+    const { service, prisma } = build();
+    await service.setEditorialLine('ed1', []);
+    expect(prisma.profile.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { editorialTags: [] } }));
+  });
+});
+
+describe('the radar gates, shared with the trends page (Task 34)', () => {
+  it('one talent gate: the eligibility check uses it whole, the ranked page its account part', () => {
+    const { service } = build();
+    const gate = talentGate('ed1');
+    expect(service.eligibilityQuery('ed1', 'c1').sql).toContain(gate.sql);
+    for (const part of [CREATOR_ACCOUNT_GATE.sql, HAS_CREDIT.sql, '"UserBlock"', '"Follow"']) expect(gate.sql).toContain(part);
+    expect(gate.values).toContain('ed1');
+    expect(service.buildQuery('ed1', {}, 1, 20).sql).toContain(CREATOR_ACCOUNT_GATE.sql);
+  });
+
+  it('the creator part takes no viewer, so an aggregate can use it alone', () => {
+    expect(CREATOR_ACCOUNT_GATE.sql).not.toContain('"UserBlock"');
+    expect(CREATOR_ACCOUNT_GATE.values).toEqual([['scenariste', 'dessinateur']]);
+    expect(HAS_CREDIT.sql).not.toContain('"UserBlock"');
   });
 });

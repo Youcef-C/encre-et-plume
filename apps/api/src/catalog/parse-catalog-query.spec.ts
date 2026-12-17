@@ -83,4 +83,11 @@ describe('parseCatalogQuery', () => {
   ])('clamps page=%s to %i', (input, expected) => {
     expect(parseCatalogQuery({ page: input }).page).toBe(expected);
   });
+
+  it('Task 24: `reperees=1` asks for the viewer\'s « Repérées »; any other value is dropped', () => {
+    expect(parseCatalogQuery({ reperees: '1' }).reperees).toBe(true);
+    expect(parseCatalogQuery({ reperees: 'true' }).reperees).toBeUndefined();
+    expect(parseCatalogQuery({ reperees: ['1', '1'] }).reperees).toBeUndefined();
+    expect(parseCatalogQuery({}).reperees).toBeUndefined();
+  });
 });

@@ -31,8 +31,8 @@ async function asStaff(page: Page, role: 'admin' | 'maintainer' = 'admin') {
 
 test('staff list every contest, with the owner', async ({ page }) => {
   await asStaff(page, 'maintainer');
-  await page.route(`${API}/admin/contests`, (route) =>
-    route.fulfill({ json: { items: [CONTEST, { ...CONTEST, id: '44444444-4444-4444-8444-444444444444', title: 'Prix Tsubaki', owner: 'Maison Tsubaki' }], nextCursor: null } }),
+  await page.route(`${API}/admin/contests?**`, (route) =>
+    route.fulfill({ json: { items: [CONTEST, { ...CONTEST, id: '44444444-4444-4444-8444-444444444444', title: 'Prix Tsubaki', owner: 'Maison Tsubaki' }], total: 2, page: 1, size: 25 } }),
   );
   await page.goto('/admin/concours');
   await expect(page.getByRole('link', { name: 'Prix de la plateforme' })).toBeVisible();

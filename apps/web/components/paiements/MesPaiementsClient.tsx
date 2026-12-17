@@ -28,6 +28,7 @@ import { DialogShell, errText, footerBtn, sectionLabel } from '../appels/modalSh
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
 import '../revenus/revenus.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 const amount = (cents: number) => `${formatCentsAmount(cents)} €`;
 const rowBtn: React.CSSProperties = { minHeight: 44, whiteSpace: 'nowrap' };
@@ -174,6 +175,7 @@ export default function MesPaiementsClient() {
 
 function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
   const [generating, setGenerating] = useState(false);
+  const { lock } = useReadOnly(); // Task 25: a receipt is a private document, never downloaded in « Voir en tant que »
   const [error, setError] = useState(false);
   const request = p.refundRequest;
 
@@ -189,7 +191,7 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
   }
 
   return (
-    <tr role="row">
+    <tr role="row" className="ep-row-hover">
       <td role="cell" data-label="Date" style={{ whiteSpace: 'nowrap' }}>
         {dateOf(p)}
       </td>
@@ -215,6 +217,7 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
               type="button"
               onClick={() => void download(() => api.downloadReceipt(p.id, p.receiptNumber!))}
               disabled={generating}
+              {...lock}
               aria-label={`Reçu (PDF) ${which(p)}`}
               className="ep-btn-compact ep-btn-compact--secondary"
               style={rowBtn}
@@ -229,6 +232,7 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
               type="button"
               onClick={() => void download(() => api.downloadCreditNote(p.id, c.refundId, c.number))}
               disabled={generating}
+              {...lock}
               aria-label={`Avoir (PDF) ${c.number} du ${longDate(c.issuedAt)}, ${amount(c.amountCents)}${c.status === 'cancelled' ? ', annulé' : ''}`}
               className="ep-btn-compact ep-btn-compact--secondary"
               style={rowBtn}

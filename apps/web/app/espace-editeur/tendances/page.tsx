@@ -1,13 +1,13 @@
+import { Suspense } from 'react';
 import TrendsClient from '../../../components/espace-editeur/TrendsClient';
-import EditorGate from '../../../components/espace-editeur/EditorGate';
 
 export const metadata = { title: 'Tendances', robots: { index: false, follow: false } };
 
-// PE-5: rising genres and accelerating titles.
+// PE-5: rising genres and accelerating titles. Task 36: the period and filters live in the URL, which needs a Suspense boundary.
 export default function TrendsPage() {
   return (
-    <EditorGate>
+    <Suspense>
       <TrendsClient />
-    </EditorGate>
+    </Suspense>
   );
 }

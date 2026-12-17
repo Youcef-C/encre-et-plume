@@ -66,7 +66,28 @@ export interface AccountSummary {
   isAdult: boolean | null;
   /** AD-13: a running suspension or a warning not yet acknowledged (only /auth/me fills it). */
   sanctionNotice?: SanctionNotice | null;
+  /** Task 25: an admin is viewing the site as this account, read-only (only /auth/me fills it); `by` is the admin's name,
+   *  `until` when the mode ends on its own (ISO). */
+  viewAs?: { by: string; until: string } | null;
 }
+
+/** Task 25: POST /admin/view-as body (admin only). */
+export interface StartViewAsRequest {
+  accountId: string;
+}
+/** Task 25: the 403 every write answers while an admin views the site as someone. */
+export const VIEW_AS_READ_ONLY = 'VIEW_AS_READ_ONLY';
+export const VIEW_AS_READ_ONLY_MESSAGE = 'Lecture seule';
+/** Task 25 (AD-11): private messages and their attachments are never served in the mode; staff read them through the
+ *  audited « Surveillance des messages » (a motive, a log line before every read). */
+export const VIEW_AS_PRIVATE_MESSAGES = 'VIEW_AS_PRIVATE_MESSAGES';
+export const VIEW_AS_PRIVATE_MESSAGES_MESSAGE = 'Messages privés : utilisez la Surveillance des messages.';
+/** Task 25: nor the person's private files (receipts, credit notes, exports, private documents). */
+export const VIEW_AS_PRIVATE_FILE = 'VIEW_AS_PRIVATE_FILE';
+export const VIEW_AS_PRIVATE_FILE_MESSAGE = 'Document privé : non téléchargeable en lecture seule.';
+/** Task 25: nor the person's security data (sessions, IP addresses, browsers and devices, a pending e-mail change). */
+export const VIEW_AS_SECURITY_DATA = 'VIEW_AS_SECURITY_DATA';
+export const VIEW_AS_SECURITY_DATA_MESSAGE = 'Données de sécurité : non visibles en lecture seule.';
 
 /** PATCH /accounts/{id}/role body — admin-only role change (F-2). */
 export interface UpdateRoleRequest {

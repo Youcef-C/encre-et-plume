@@ -32,9 +32,11 @@ import InviteModal from '../collab/InviteModal';
 import SupportChooser from '../soutien/SupportChooser';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
-import { canBan, useBan } from '../moderation/BanDialog';
-import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
+import { useBan } from '../moderation/BanDialog';
+import { RevokedBanner, useContentModeration } from '../moderation/ContentModeration';
+import { useStaffView } from '../../lib/role';
 import './oeuvre.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
 
@@ -97,7 +99,9 @@ export default function WorkHero({
   const fail = (e: unknown) => setToast((e as { message?: string })?.message ?? 'Une erreur est survenue, réessayez.');
   // AD-4: a revoked work reaches only its creators and the staff: read-only, with the notice.
   const revoked = work.moderation ?? null;
-  const staff = isModerationStaff(account);
+  // Task 24: the band follows the viewed role (an admin viewing as « Édition » loses it); the API stays the authority.
+  const can = useStaffView(account);
+  const staff = can('maintainer');
   const moderation = useContentModeration('work', (m) => onModerationChange?.(m));
   const ban = useBan('oeuvre');
   const report = useReport(account);
@@ -185,6 +189,7 @@ export default function WorkHero({
     });
   };
 
+  const { lock } = useReadOnly(); // Task 25: « Voir en tant que » is read-only
   const like = useReaction({
     targetType: 'work',
     targetId: work.slug,
@@ -253,6 +258,7 @@ export default function WorkHero({
               type="button"
               onClick={like.toggle}
               disabled={!!revoked} // AD-4: read-only while revoked (the API refuses reactions on it anyway)
+              {...lock}
               aria-pressed={like.active}
               aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
               className="ep-like-btn"
@@ -300,6 +306,7 @@ export default function WorkHero({
                 aria-pressed={save.active}
                 aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
                 className="ep-oeuvre-ghost"
+                {...lock}
               >
                 {save.active ? (
                   <CheckIcon key="check" size={13} className="ep-icon-pop" />
@@ -309,7 +316,7 @@ export default function WorkHero({
                 {save.active ? 'Dans ma liste' : 'Ma liste'}
               </button>
               {/* MR-1: the drawn « Soutenir » chooser; sign-in is asked for there, before any payment. */}
-              <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
+              <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }} {...lock}>
                 Soutenir
               </button>
               <OverflowMenu
@@ -394,7 +401,7 @@ export default function WorkHero({
                     <FlagIcon size={12} /> Révoquer l&apos;œuvre
                   </button>
                 )}
-                {canBan(account) && work.team.some((c) => c.id !== account?.id) && (
+                {can('admin') && work.team.some((c) => c.id !== account?.id) && (
                   <button type="button" onClick={() => ban.open(work.team.filter((c) => c.id !== account?.id).map((c) => ({ id: c.id, name: c.name })), work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
                     <BanIcon size={12} /> Sanctionner ce compte
                   </button>

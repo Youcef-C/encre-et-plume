@@ -84,6 +84,7 @@ describe('SubscribersSection (MR-4 roster « Abonnements du projet », owner onl
     expect(api.getSubscribers).toHaveBeenCalledWith('project', 'work-1', 'all');
 
     const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveClass('ep-row-hover');
     expect(rows).toHaveLength(4);
     const sasha = within(rows[0]).getAllByRole('cell');
     expect(sasha[0]).toHaveTextContent('Sasha N.');

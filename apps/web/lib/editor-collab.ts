@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import { EDITOR_WS_EVENTS, type WsEditorSync } from '@encre-et-plume/shared';
 
-const API_ORIGIN = (process.env.NEXT_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3001';
+import { API_ORIGIN } from './api-origin';
 
 export type CollabStatus = 'connecting' | 'connected' | 'reconnecting';
 

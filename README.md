@@ -48,5 +48,13 @@ Per environment, prefixed `DEV_` / `STAGING_` / `PROD_`:
 - `<ENV>_API_DEPLOY_HOOK` — api deploy hook (Railway/Render/Fly)
 - `<ENV>_DATABASE_URL` — environment database
 
+### One-off data steps
+- **Rich text (AD-8, back-office release).** Article bodies (once Markdown) and contest descriptions and rules (once
+  plain text) are now stored as sanitized HTML and served as stored. On every database that predates the release (dev,
+  staging, prod, a restored dump), run the conversion **once, right after `prisma migrate deploy`**, with that
+  environment's variables loaded (`DATABASE_URL`, and `CDN_BASE_URL` so images on the CDN are kept):
+  `cd apps/api && node prisma/convert-richtext.js`. It prints how many rows it rewrote and is idempotent (a second run
+  changes nothing). Until it has run, a legacy text is served raw.
+
 > On a **private repo**, enforced branch protection and Environment approval gates require **GitHub Pro**.
 > The rules are configured regardless and activate on upgrade; CI runs on all plans.

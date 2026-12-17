@@ -1,16 +1,16 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
-import { TREND_DEFAULT_WINDOW } from '@encre-et-plume/shared';
 import type {
+  CatalogResponse,
   ContractDto,
   ContractsResponse,
   CreateContractResponse,
   EditorAccessDto,
+  EditorialLineDto,
   EditorVerificationRequestDto,
   EditorVitrineResponse,
   TalentsResponse,
   TalentWorksResponse,
   TrendsResponse,
-  TrendWindow,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -22,13 +22,14 @@ import { TalentsService } from './talents.service';
 import { ContractsService } from './contracts.service';
 import { TrendsService } from './trends.service';
 import { ContestsService } from '../contests/contests.service';
-import { TrendsQueryDto } from './dto/trends-query.dto';
+import { parseTrendsQuery } from './trends-query';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 import { rightsAllowWhere } from '../projects/rights';
-import { SetVitrineDto } from './dto/vitrine.dto';
+import { ScoutAddDto, SetVitrineDto } from './dto/vitrine.dto';
+import { SetEditorialLineDto } from './dto/editorial-line.dto';
 
-/** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
- *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
+/** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB; an admin passes too),
+ *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor (or a member) must reach
  *  to ask for verification opt out, with an empty `@Roles()`; the service re-checks role from the DB. */
 @Controller('editeur')
 @UseGuards(SessionGuard, RolesGuard)
@@ -53,20 +54,47 @@ export class EditeurController {
     return this.service.setVitrine(req.accountId, dto.workIds);
   }
 
-  /** PE-5: rising genres and accelerating titles. Class default applies: verified editors only. */
+  /** Task 24 « À repérer »: the publisher's own picks (paginated), the work page's toggle state, add and remove. Verified
+   *  editors and admins (class default). */
+  @Get('reperees')
+  scoutedList(@Req() req: AuthRequest, @Query('page') page?: string): Promise<CatalogResponse> {
+    return this.service.scouted(req.accountId, page);
+  }
+
+  @Get('reperees/:workId')
+  async scoutState(@Req() req: AuthRequest, @Param('workId', ParseUUIDPipe) workId: string): Promise<{ scouted: boolean }> {
+    return { scouted: await this.service.isScouted(req.accountId, workId) };
+  }
+
+  @Post('reperees')
+  async scout(@Req() req: AuthRequest, @Body() dto: ScoutAddDto): Promise<{ scouted: true }> {
+    await this.service.scout(req.accountId, dto.workId);
+    return { scouted: true };
+  }
+
+  @Delete('reperees/:workId')
+  @HttpCode(204)
+  async unscout(@Req() req: AuthRequest, @Param('workId', ParseUUIDPipe) workId: string): Promise<void> {
+    await this.service.unscout(req.accountId, workId);
+  }
+
+  /** PE-5 / Task 34: rising genres, accelerating titles and the statistics around them (the viewer for the radar's block rule).
+   *  Task 36: period (`window` preset or `from`/`to`), « Genre » / « Format » filters and `limit` (parseTrendsQuery).
+   *  Fix 2: always the `publisher` scope, an admin calling it included: it is the publisher view (the admin page reads GET
+   *  /admin/stats/trends, in the `admin` scope). Class default applies: verified editors only. */
   @Get('trends')
-  trendsDashboard(@Query() q: TrendsQueryDto): Promise<TrendsResponse> {
-    return this.trends.trends(q.window ? (Number(q.window) as TrendWindow) : TREND_DEFAULT_WINDOW);
+  trendsDashboard(@Req() req: AuthRequest, @Query() raw: Record<string, unknown>): Promise<TrendsResponse> {
+    return this.trends.trends(parseTrendsQuery(raw), req.accountId);
   }
 
   @Get('access')
-  @Roles() // session-only: an unverified editor reads its own status
+  @Roles() // session-only: an unverified editor or a member (Task 26) reads its own status
   access(@Req() req: AuthRequest): Promise<EditorAccessDto> {
     return this.service.access(req.accountId);
   }
 
   @Post('verification-request')
-  @Roles() // session-only: an unverified editor files the request
+  @Roles() // session-only: an unverified editor or a member (Task 26) files the request
   request(@Req() req: AuthRequest, @Body() dto: VerificationRequestDto): Promise<EditorVerificationRequestDto> {
     return this.service.request(req.accountId, dto);
   }
@@ -80,6 +108,17 @@ export class EditeurController {
     @Query('pageSize') pageSize?: string,
   ): Promise<TalentsResponse> {
     return this.talents.list(req.accountId, q, page, pageSize);
+  }
+
+  /** Task 33: the viewer's own editorial line, read by the radar's « ligne éditoriale » score. Class default applies. */
+  @Get('editorial-line')
+  editorialLine(@Req() req: AuthRequest): Promise<EditorialLineDto> {
+    return this.talents.editorialLine(req.accountId);
+  }
+
+  @Put('editorial-line')
+  setEditorialLine(@Req() req: AuthRequest, @Body() dto: SetEditorialLineDto): Promise<EditorialLineDto> {
+    return this.talents.setEditorialLine(req.accountId, dto.tags);
   }
 
   /** PE-3: the editor's private shortlist, same row shape and sorts as the radar. */

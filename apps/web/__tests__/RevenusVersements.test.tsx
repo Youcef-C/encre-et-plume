@@ -101,6 +101,7 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(card).toHaveTextContent('En attente : 120 €');
     expect(card).toHaveTextContent('7 jours');
     const rows = within(screen.getByRole('table', { name: 'Historique des versements' })).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveClass('ep-row-hover');
     expect(rows[0]).toHaveTextContent(/1\s360\s€/);
   });
 

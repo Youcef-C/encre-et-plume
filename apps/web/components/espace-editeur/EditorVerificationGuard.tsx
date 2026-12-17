@@ -1,6 +1,6 @@
 'use client';
 
-// PE-1: what an editor whose maison is not verified yet sees instead of the space. Never renders the
+// PE-1: what an editor whose maison is not verified yet (or, Task 26, a member) sees instead of the space. Never renders the
 // space itself; the API's RolesGuard refuses the data regardless. The request is what AD-3's admin
 // queue lists and decides on.
 import { useEffect, useState } from 'react';
@@ -8,9 +8,12 @@ import type { ApiError, EditorVerificationRequestDto } from '@encre-et-plume/sha
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
+import { useReadOnly } from '../../lib/viewAs';
 
-export default function EditorVerificationGuard() {
+/** `member` (Task 26): a member asking for the space, who gets an intro above the form. */
+export default function EditorVerificationGuard({ member = false }: { member?: boolean }) {
   const { refresh } = useSession();
+  const { lock } = useReadOnly(); // « Voir en tant que » of a member
   const access = useFetchState(() => api.getEditorAccess(), []);
   // The DB wins over a stale session flag: once verified there, reload the session so the gate opens.
   const verifiedInDb = access.data?.verified === true;
@@ -68,9 +71,14 @@ export default function EditorVerificationGuard() {
     <main style={{ maxWidth: 640, margin: '48px auto', padding: '0 20px' }}>
       <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>Vérification en attente</h1>
       <p style={{ color: 'var(--muted)', fontSize: 15, marginBottom: 20 }}>
-        L’espace éditeur est réservé aux maisons vérifiées par l’équipe. Votre compte n’est pas encore vérifié.
+        L’espace édition est réservé aux maisons vérifiées par l’équipe. Votre compte n’est pas encore vérifié.
       </p>
 
+      {member && !pending && (
+        <p style={{ fontSize: 15, marginBottom: 14 }}>
+          Vous représentez une maison d&apos;édition ? Demandez l&apos;accès à l&apos;espace édition. L&apos;équipe vérifie chaque demande.
+        </p>
+      )}
       {pending ? (
         <section className="ep-card" role="status" style={{ padding: 18 }}>
           <b>Demande envoyée</b>
@@ -92,7 +100,7 @@ export default function EditorVerificationGuard() {
           <label className="ep-label" htmlFor="ev-msg">Message pour l’équipe (facultatif)</label>
           <textarea id="ev-msg" className="ep-input" rows={4} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} />
           {error && <p role="alert" style={{ margin: 0, color: 'var(--danger)', fontSize: 13 }}>{error}</p>}
-          <button type="submit" className="ep-btn-primary" disabled={busy || !houseName.trim()} style={{ minHeight: 44, padding: '10px 20px' }}>
+          <button type="submit" className="ep-btn-primary" disabled={busy || !houseName.trim()} {...lock} style={{ minHeight: 44, padding: '10px 20px' }}>
             Demander la vérification
           </button>
         </form>

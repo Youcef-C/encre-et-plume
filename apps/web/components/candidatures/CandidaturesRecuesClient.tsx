@@ -381,14 +381,16 @@ export default function CandidaturesRecuesClient() {
             Modifier l’appel
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => setPosting(true)}
-          className="ep-btn-primary cand-tap"
-          style={{ fontSize: 12, padding: '10px 15px', whiteSpace: 'nowrap' }}
-        >
-          ＋ Poster un appel
-        </button>
+        {account?.role !== 'editor' && (
+          <button
+            type="button"
+            onClick={() => setPosting(true)}
+            className="ep-btn-primary cand-tap"
+            style={{ fontSize: 12, padding: '10px 15px', whiteSpace: 'nowrap' }}
+          >
+            ＋ Poster un appel
+          </button>
+        )}
       </div>
 
       {editMsg && (
@@ -511,7 +513,7 @@ export default function CandidaturesRecuesClient() {
       )}
 
       {/* A new call has no application yet, so it only joins the selector once someone applies. */}
-      {posting && <PostCallModal onClose={() => setPosting(false)} onCreated={() => setPosting(false)} />}
+      {posting && account?.role !== 'editor' && <PostCallModal onClose={() => setPosting(false)} onCreated={() => setPosting(false)} />}
     </div>
   );
 }

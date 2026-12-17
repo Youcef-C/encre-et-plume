@@ -1,5 +1,5 @@
 /**
- * PUB-1 / CS-16 / CS-7 « Dépublier » and the deletes it unblocks (/projet/[slug]/publier, /arrangement, Infos).
+ * PUB-1 / CS-7 « Dépublier » and the chapter delete it unblocks (/projet/[slug]/publier, /arrangement).
  *
  * Real backend + seeded e2e DB, same fixture as studio-publier.spec.ts: the CS-12 owner creates a FRESH project,
  * then the chapter, its planche, the encrage file and the cover go through the API. Needs the worker (media → ready).
@@ -44,7 +44,7 @@ test.describe('PUB-1 Dépublier — signed in (e2e-cs12-owner)', () => {
   let title = '';
   let chapterId = '';
 
-  test('PUB1-U1: a scheduled release is cancelled from Publier, in two steps; the project can then be deleted', async ({ page }) => {
+  test('PUB1-U1: a scheduled release is cancelled from Publier, in two steps', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     title = `E2E Dépublier ${Date.now()}`;
     await page.goto('/creer');
@@ -62,18 +62,13 @@ test.describe('PUB-1 Dépublier — signed in (e2e-cs12-owner)', () => {
     await api(page, 'patch', `/chapters/${chapterId}`, { coverImage: { mediaId: cover }, resume: RESUME });
     await api(page, 'post', `/chapters/${chapterId}/publish`, { ...BODY, publishAt: new Date(Date.now() + 7 * 86_400_000).toISOString() });
 
-    await page.goto(`/projet/${slug}?tab=infos`);
-    await expect(page.getByText(/Dépubliez d’abord les chapitres publiés/)).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('link', { name: 'Ouvrir Publier' }).click();
-    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/publier\\?ch=1`));
+    // CS-16 (owner, 2026-12-17): the delete card no longer sends here first; « Dépublier » stays on Publier.
+    await page.goto(`/projet/${slug}/publier?ch=1`);
 
     await page.getByRole('button', { name: 'Annuler la sortie' }).click();
     await page.getByRole('button', { name: 'Confirmer : annuler la sortie' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'La sortie est annulée : le chapitre repasse en brouillon.' })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: 'Publier le chapitre' })).toBeEnabled();
-
-    await page.goto(`/projet/${slug}?tab=infos`);
-    await expect(page.getByRole('button', { name: 'Supprimer le projet' })).toBeEnabled({ timeout: 15_000 });
   });
 
   test('PUB1-U2: a chapter just put online is locked for 24 hours (button disabled, API 409)', async ({ page }) => {
@@ -108,6 +103,6 @@ test.describe('PUB-1 Dépublier — signed in (e2e-cs12-owner)', () => {
     // The online chapter 1 says why instead of offering the delete.
     await page.getByRole('button', { name: 'Options du chapitre 1' }).click();
     await page.getByRole('menuitem', { name: 'Supprimer le chapitre' }).click();
-    await expect(page.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' })).toContainText('dépubliez-le d’abord depuis Publier');
+    await expect(page.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' })).toContainText('Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet.');
   });
 });

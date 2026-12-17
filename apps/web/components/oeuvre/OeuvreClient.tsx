@@ -12,6 +12,7 @@ import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
+import { useStaffView } from '../../lib/role';
 import { useAgeCleared } from '../../lib/ageGate';
 import AgeGate from '../age/AgeGate';
 import WorkHero from './WorkHero';
@@ -20,7 +21,7 @@ import SynopsisBlock from './SynopsisBlock';
 import ChapterList from './ChapterList';
 import PlancheGrid from './PlancheGrid';
 import ReviewsSection from './ReviewsSection';
-import { DetailsSidebar, SupportCard, FundingGoals } from './Sidebar';
+import { DetailsSidebar, SupportCard, FundingGoals, EditorCard } from './Sidebar';
 import ShareReportBox from './ShareReportBox';
 import { isMatureContent } from '../../lib/mature';
 import './oeuvre.css';
@@ -33,6 +34,8 @@ type State = 'loading' | 'ready' | 'notfound' | 'error' | 'age-refused';
 export default function OeuvreClient({ slug, initialWork = null }: { slug: string; initialWork?: WorkDetail | null }) {
   const { account } = useSession();
   const router = useRouter();
+  // Task 24: the « Édition » card, for verified publishers and admins (the viewed role).
+  const publisherTools = useStaffView(account)('editor');
   const cleared = useAgeCleared(account);
   // DR-14: the shared hook owns the loop — a transient failure keeps the skeleton above and retries,
   // so only a terminal 4xx still reaches 'notfound' / 'age-refused' / 'error' (DR-3, DR-10 intact).
@@ -162,6 +165,7 @@ export default function OeuvreClient({ slug, initialWork = null }: { slug: strin
 
         <aside className="ep-oeuvre-side">
           <SupportCard work={work} />
+          {publisherTools && !work.moderation && <EditorCard work={work} account={account} />}
           <DetailsSidebar format={work.format} publishedAt={work.publishedAt} />
           {!work.moderation && <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />}
           <FundingGoals goals={work.fundingGoals} />

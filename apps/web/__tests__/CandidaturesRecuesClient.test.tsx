@@ -473,6 +473,17 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
     expect(await screen.findByText('Acceptée')).toBeInTheDocument();
   });
 
+  it('offers « Poster un appel » to a regular account but never to an editor account', async () => {
+    getList().mockResolvedValue(response([group()]));
+    const first = renderClient();
+    await screen.findByText('« Polar nocturne »');
+    expect(screen.getByRole('button', { name: '＋ Poster un appel' })).toBeInTheDocument();
+    first.unmount();
+    renderClient({ ...account, role: 'editor', verified: true });
+    await screen.findByText('« Polar nocturne »');
+    expect(screen.queryByRole('button', { name: '＋ Poster un appel' })).not.toBeInTheDocument();
+  });
+
   it('« Modifier l\'appel » opens the pre-filled edit form for the selected open call', async () => {
     getList().mockResolvedValue(response([group()]));
     getDetail().mockResolvedValue(callDetail);

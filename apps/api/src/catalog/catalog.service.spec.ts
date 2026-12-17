@@ -325,16 +325,13 @@ describe('CatalogService', () => {
 
   describe('PE-1: editors set their own vitrine', () => {
     it('the rail is bounded, one entry per work, and skips an erased editor\'s picks', async () => {
-      prisma.editorPick.findMany.mockResolvedValue([
-        { id: 'p1', blurb: 'a', work: { slug: 'quai-nord' } },
-        { id: 'p2', blurb: 'b', work: { slug: 'quai-nord' } },
-        { id: 'p3', blurb: 'c', work: { slug: 'fil-de-sel' } },
-      ]);
-      expect(await service.getEditorPicks()).toEqual([{ id: 'p1', workSlug: 'quai-nord', blurb: 'a' }, { id: 'p3', workSlug: 'fil-de-sel', blurb: 'c' }]);
+      const row = (id: string, slug: string) => ({ id, editor: null, work: { id: `w-${slug}`, slug, title: slug, coverImage: null, genre: 'Seinen', audienceRating: 'Tous publics' } });
+      prisma.editorPick.findMany.mockResolvedValue([row('p1', 'quai-nord'), row('p2', 'quai-nord'), row('p3', 'fil-de-sel')]);
+      expect((await service.getEditorPicks()).map((p) => [p.id, p.workSlug])).toEqual([['p1', 'quai-nord'], ['p3', 'fil-de-sel']]);
       const q = prisma.editorPick.findMany.mock.calls[0][0];
       expect(q.take).toBeLessThanOrEqual(24);
-      // A vitrine is a verified editor's: a demoted, unverified or erased account's picks leave the rail.
-      expect(q.where.OR).toEqual([{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }]);
+      // A vitrine is a verified editor's (or an admin's, Task 22): a demoted, unverified or erased account's picks leave the rail.
+      expect(q.where.OR).toEqual([{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }]);
     });
   });
 
@@ -351,20 +348,36 @@ describe('CatalogService', () => {
   });
 
   describe('getEditorPicks', () => {
-    it('orders by order asc and maps blurb + workSlug (joined Work)', async () => {
+    // Task 31: the rail draws the work (cover, title, genre) and who picked it, all from ONE query.
+    it('orders by order asc and returns the work and who picked it: a house, a display name, or the platform', async () => {
+      const work = (slug: string, over: Record<string, unknown> = {}) => ({ id: `w-${slug}`, slug, title: `T ${slug}`, coverImage: null, genre: 'Seinen', audienceRating: 'Tous publics', ...over });
       prisma.editorPick.findMany.mockResolvedValue([
-        { id: 'ep1', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0, work: { slug: 'encre-blanche' } },
+        { id: 'ep1', editor: null, work: work('encre-blanche', { coverImage: 'https://cdn.test/eb.jpg', genre: 'Josei' }) },
+        { id: 'ep2', editor: { displayName: 'Kana', publisherHouse: null, editorVerificationRequests: [{ houseName: 'Maison Tsubaki' }] }, work: work('quai-nord', { audienceRating: '18+' }) },
+        { id: 'ep3', editor: { displayName: 'Admin Léa', publisherHouse: null, editorVerificationRequests: [] }, work: work('fil-de-sel') },
+        // Task 35: the house's own name (renamed since the request) wins over the approved request's.
+        { id: 'ep4', editor: { displayName: 'Rin', publisherHouse: { name: 'Éditions Kaze' }, editorVerificationRequests: [{ houseName: 'Maison Kaze' }] }, work: work('vent-sec') },
       ]);
 
       const result = await service.getEditorPicks();
 
+      expect(prisma.editorPick.findMany).toHaveBeenCalledTimes(1);
       expect(prisma.editorPick.findMany).toHaveBeenCalledWith({
-        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }] },
+        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }] },
         orderBy: [{ order: 'asc' }, { id: 'desc' }],
         take: 24,
-        select: { id: true, blurb: true, work: { select: { slug: true } } },
+        select: {
+          id: true,
+          work: { select: { id: true, slug: true, title: true, coverImage: true, genre: true, audienceRating: true } },
+          editor: { select: { displayName: true, publisherHouse: { select: { name: true } }, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
+        },
       });
-      expect(result).toEqual([{ id: 'ep1', workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire' }]);
+      expect(result).toEqual([
+        { id: 'ep1', workId: 'w-encre-blanche', workSlug: 'encre-blanche', title: 'T encre-blanche', cover: 'https://cdn.test/eb.jpg', genre: 'Josei', is18plus: false, pickedBy: 'Encre & Plume' },
+        { id: 'ep2', workId: 'w-quai-nord', workSlug: 'quai-nord', title: 'T quai-nord', cover: null, genre: 'Seinen', is18plus: true, pickedBy: 'Maison Tsubaki' },
+        { id: 'ep3', workId: 'w-fil-de-sel', workSlug: 'fil-de-sel', title: 'T fil-de-sel', cover: null, genre: 'Seinen', is18plus: false, pickedBy: 'Admin Léa' },
+        { id: 'ep4', workId: 'w-vent-sec', workSlug: 'vent-sec', title: 'T vent-sec', cover: null, genre: 'Seinen', is18plus: false, pickedBy: 'Éditions Kaze' },
+      ]);
     });
   });
 });

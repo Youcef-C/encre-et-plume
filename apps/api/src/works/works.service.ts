@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { CollectionItemDto, ContentModeration, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
 import { REVIEWS_PAGE_SIZE, WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
+import { COUNTED_REVIEWS, ratingAvg as ratingOf } from '../projects/work-stats';
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
@@ -58,7 +59,7 @@ export class WorksService {
       });
 
       const stats = await this.prisma.review.aggregate({
-        where: { workId: work.id, status: 'visible', OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+        where: { workId: work.id, ...COUNTED_REVIEWS },
         _avg: { storyRating: true, artRating: true },
         _count: { _all: true },
       });
@@ -229,7 +230,7 @@ function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, 
   const reviews = work.reviews.map(mapReview);
   const ratingStoryAvg = stats._avg.storyRating ?? 0;
   const ratingArtAvg = stats._avg.artRating ?? 0;
-  const ratingAvg = (ratingStoryAvg + ratingArtAvg) / 2;
+  const ratingAvg = ratingOf(ratingStoryAvg, ratingArtAvg);
 
   return {
     id: work.id,

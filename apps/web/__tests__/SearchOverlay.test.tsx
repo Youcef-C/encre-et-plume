@@ -98,6 +98,8 @@ describe('SearchOverlay', () => {
     render(<SearchOverlay open={true} onClose={vi.fn()} />);
     const link = screen.getByRole('option', { name: /yuki moreau/i });
     expect(link).toHaveAttribute('href', '/yuki-moreau');
+    expect(link).toHaveClass('ep-option');
+    expect(link.style.background).toBe('');
   });
 
   it('clicking a result calls onClose', async () => {

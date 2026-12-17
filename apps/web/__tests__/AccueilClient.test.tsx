@@ -102,7 +102,11 @@ describe('AccueilClient — visitor', () => {
     expect(await screen.findByTestId('hero-slide-title')).toHaveTextContent('Néon Sutra');
     expect(await screen.findByRole('heading', { name: 'Sorties de la semaine' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Œuvres populaires' })).toBeInTheDocument();
-    expect(screen.getByText("3 400 j'aime")).toBeInTheDocument();
+    // The like count is a heart pictogram + the number; the words stay for screen readers only.
+    const likes = screen.getByLabelText("3 400 j'aime");
+    expect(likes).toHaveTextContent(/^3 400$/);
+    expect(likes.querySelector('svg')).not.toBeNull();
+    expect(screen.queryByText(/j'aime/)).toBeNull();
     expect(screen.getByRole('heading', { name: 'Classement' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Galerie du jour' })).toBeInTheDocument();
     expect(screen.getByText(partsText('« Pluie de Néons » Yuki Moreau'))).toBeInTheDocument();

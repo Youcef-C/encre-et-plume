@@ -60,6 +60,7 @@ describe('PageSwitcher', () => {
     await userEvent.click(screen.getByRole('button', { name: /Ch\. 2/ }));
     await waitFor(() => screen.getByRole('option', { name: /Planche 5/ }));
     const current = screen.getByRole('option', { name: /Planche 5/ });
+    expect(current).toHaveClass('ep-menu-item');
     expect(current).toHaveAttribute('aria-current', 'page');
     expect(current).toHaveTextContent('scénario');
   });

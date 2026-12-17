@@ -22,6 +22,7 @@ describe('CatalogController', () => {
     getTrending: jest.Mock;
     getActiveContest: jest.Mock;
     getEditorPicks: jest.Mock;
+    mayScout: jest.Mock;
   };
   let blocks: { discoveryHidden: jest.Mock };
 
@@ -31,6 +32,7 @@ describe('CatalogController', () => {
       getTrending: jest.fn().mockResolvedValue([{ id: 'w1', rank: 1 }]),
       getActiveContest: jest.fn().mockResolvedValue(null),
       getEditorPicks: jest.fn().mockResolvedValue([{ id: 'ep1', workSlug: 'encre-blanche', blurb: 'blurb' }]),
+      mayScout: jest.fn().mockResolvedValue(false),
     };
     blocks = { discoveryHidden: jest.fn().mockResolvedValue(null) };
 
@@ -57,7 +59,7 @@ describe('CatalogController', () => {
   it('GET /catalog parses the query and delegates to findWorks', async () => {
     const result = await controller.catalog({ genre: 'seinen', page: '2' }, ANON);
 
-    expect(service.findWorks).toHaveBeenCalledWith(expect.objectContaining({ genre: ['seinen'], page: 2 }));
+    expect(service.findWorks).toHaveBeenCalledWith(expect.objectContaining({ genre: ['seinen'], page: 2 }), undefined);
     expect(result).toEqual({ items: [], total: 0, page: 1, pageSize: 12, totalPages: 0 });
   });
 
@@ -115,6 +117,32 @@ describe('CatalogController', () => {
       blocks.discoveryHidden.mockResolvedValue(hc({ workSlugs: new Set(['b']) }));
       const res = await controller.editorPick({ accountId: 'acc-1' } as AuthRequest);
       expect(res.map((p) => p.workSlug)).toEqual(['a']);
+    });
+  });
+
+  // ── Task 24: the « Repérées » filter is honoured only for a verified editor or an admin ──
+  describe('reperees=1', () => {
+    it('filters on the viewer\'s own picks when the server says they may scout', async () => {
+      service.mayScout.mockResolvedValue(true);
+      await controller.catalog({ reperees: '1', genre: 'seinen' }, { accountId: 'ed-1' } as AuthRequest);
+      expect(service.mayScout).toHaveBeenCalledWith('ed-1');
+      expect(service.findWorks).toHaveBeenCalledWith(expect.objectContaining({ genre: ['seinen'], reperees: undefined }), 'ed-1');
+    });
+
+    it('is ignored for a viewer who may not scout: the plain catalogue', async () => {
+      await controller.catalog({ reperees: '1' }, { accountId: 'm-1' } as AuthRequest);
+      expect(service.findWorks).toHaveBeenCalledWith(expect.objectContaining({ reperees: undefined }), undefined);
+    });
+
+    it('is ignored for an anonymous visitor, with no account lookup', async () => {
+      await controller.catalog({ reperees: '1' }, ANON);
+      expect(service.mayScout).not.toHaveBeenCalled();
+      expect(service.findWorks).toHaveBeenCalledWith(expect.objectContaining({ reperees: undefined }), undefined);
+    });
+
+    it('never looks the account up when the filter is not asked for', async () => {
+      await controller.catalog({}, { accountId: 'ed-1' } as AuthRequest);
+      expect(service.mayScout).not.toHaveBeenCalled();
     });
   });
 });

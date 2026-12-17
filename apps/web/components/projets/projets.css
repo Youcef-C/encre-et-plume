@@ -59,10 +59,6 @@
   align-items: center;
   transition: background-color 0.08s;
 }
-.ep-projets-row:hover,
-.ep-projets-row:focus-within {
-  background: var(--surface2);
-}
 .ep-projets-row--archived {
   padding-top: 12px;
   padding-bottom: 12px;
@@ -216,3 +212,4 @@
   .ep-projets-row { grid-template-columns: minmax(0, 1fr) 124px 160px 132px 150px; }
   .ep-projets-new { min-height: 0; }
 }
+.ep-projets-menu-item:disabled { opacity: 0.6; cursor: not-allowed; }

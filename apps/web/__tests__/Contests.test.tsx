@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ContestDetail, ContestEntryItem } from '@encre-et-plume/shared';
 import { deadlineLabel, entryCountLabel, rankLabel } from '../lib/contests';
@@ -23,9 +23,10 @@ vi.mock('next/link', () => ({
 
 import * as api from '../lib/api';
 import ContestClient from '../components/concours/ContestClient';
+import ContestsClient from '../components/concours/ContestsClient';
 
 const contest = (over: Partial<ContestDetail> = {}): ContestDetail => ({
-  id: 'c1', title: 'Prix du jeune mangaka 2026', description: 'Un prix.', theme: 'Ombre et lumière',
+  id: 'c1', title: 'Prix du jeune mangaka 2026', description: '<p>Un prix.</p>', theme: 'Ombre et lumière',
   deadline: new Date(Date.now() + 30 * 86_400_000).toISOString(), entryCount: 2, status: 'active',
   rules: null, prizes: ['Contrat'], publicVoting: true, resultsPublished: false, myEntryId: null, isJuror: false, presentedBy: null, ...over,
 });
@@ -42,6 +43,19 @@ beforeEach(() => {
   vi.mocked(api.getContest).mockResolvedValue(contest());
   vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry()], nextCursor: null });
   vi.mocked(api.getContestSubmissionOptions).mockResolvedValue({ works: [{ id: 'w9', title: 'Mon one-shot', image: null }], illustrations: [] });
+});
+
+describe('contest page spacing', () => {
+  it('the list and the detail keep the public page padding, so the display title clears the header', async () => {
+    vi.mocked(api.getContests).mockResolvedValue({ items: [] } as never);
+    const list = render(<ContestsClient />);
+    expect(await screen.findAllByText('Aucun concours')).toHaveLength(2);
+    expect((list.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+    list.unmount();
+    const detail = render(<ContestClient id="c1" />);
+    await screen.findByRole('heading', { level: 1, name: 'Prix du jeune mangaka 2026' });
+    expect((detail.container.firstChild as HTMLElement).style.padding).toBe('40px 20px 60px');
+  });
 });
 
 describe('contest wording', () => {
@@ -185,6 +199,32 @@ describe('ContestClient', () => {
     vi.mocked(api.getContest).mockRejectedValue({ statusCode: 404, message: 'x', error: 'Not Found' });
     render(<ContestClient id="c1" />);
     expect(await screen.findByRole('heading', { name: 'Concours introuvable' })).toBeInTheDocument();
+  });
+
+  it('AD-8: the description and the rules read as rich text (headings, lists, a video placeholder), never raw tags', async () => {
+    vi.mocked(api.getContest).mockResolvedValue(
+      contest({
+        description: '<h2>Le thème</h2><p>Ombre <strong>et</strong> lumière</p><div data-video-provider="dailymotion" data-video-id="x8abc12"></div>',
+        rules: '<ol><li>Une planche</li><li>Un auteur ou une autrice</li></ol>',
+      }),
+    );
+    const { container } = render(<ContestClient id="c1" />);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Le thème' })).toBeInTheDocument();
+    const rules = screen.getByRole('region', { name: 'Règlement' });
+    expect(within(rules).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Une planche', 'Un auteur ou une autrice']);
+    expect(await screen.findByRole('button', { name: 'Lire la vidéo sur Dailymotion' })).toBeInTheDocument(); // mounted after the HTML
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.textContent).not.toContain('<');
+  });
+
+  it('AD-8: the contests list shows the description as plain text, never raw tags', async () => {
+    vi.mocked(api.getContests).mockResolvedValue({
+      items: [{ id: 'c1', title: 'Prix du jeune mangaka 2026', description: '<h2>Le thème</h2><p>Ombre &amp; lumière</p>', theme: null, deadline: null, entryCount: 0, status: 'active' }],
+      nextCursor: null,
+    });
+    render(<ContestsClient />);
+    expect((await screen.findAllByText('Le thème Ombre & lumière'))[0].tagName).toBe('P');
+    expect(screen.queryByText(/<h2>/)).toBeNull();
   });
 
   it('AD-9: an appointed juror gets a « Jury » link to the judging view; everyone else does not', async () => {

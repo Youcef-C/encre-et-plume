@@ -136,6 +136,11 @@ export class S3StorageService {
     return `${this.cdnBase}/${key}`;
   }
 
+  /** The prefix every public URL starts with; '' when no CDN is configured, so nothing counts as on it. */
+  get mediaBase(): string {
+    return this.cdnBase ? `${this.cdnBase}/` : '';
+  }
+
   /** Presigned GET URL for private media (short-lived). */
   async presignGet(key: string, ttl: number): Promise<string> {
     const cmd = new GetObjectCommand({ Bucket: this.bucket, Key: key });

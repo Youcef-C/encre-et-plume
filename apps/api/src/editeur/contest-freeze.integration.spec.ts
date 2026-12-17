@@ -68,7 +68,7 @@ it('a submission committing between the edit\'s read and write makes the edit a 
       return typeof v === 'function' ? v.bind(target) : v;
     },
   });
-  const svc = new ContestOrganizerService(racing as never, { enqueue: jest.fn() } as never, { hiddenAuthorIds: jest.fn() } as never, {} as never);
+  const svc = new ContestOrganizerService(racing as never, { enqueue: jest.fn() } as never, { hiddenAuthorIds: jest.fn() } as never, {} as never, { mediaBase: '' } as never);
   const brief = {
     title: 'Prix modifié', theme: 'Thème', description: null, rules: null, contentTypes: ['manga' as const], lengthTypes: [], genres: [], level: 'ouvert' as const,
     participation: 'solo' as const, maxTeamSize: null, startAt: null, deadline: new Date(Date.now() + 30 * DAY).toISOString(), resultsAt: null, winnerCount: 1,
@@ -97,7 +97,7 @@ it('a withdrawal and the results publication take the same contest row lock: nei
   ).id;
   const entry = async () => (await prisma.contestEntry.create({ data: { contestId: k, participantId: who, workId: work, rank: 1 } })).id;
   const contests = new ContestsService(prisma as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, {} as never, { create: jest.fn() } as never, { enqueue: jest.fn() } as never);
-  const organizer = new ContestOrganizerService(prisma as never, { enqueue: jest.fn() } as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, {} as never);
+  const organizer = new ContestOrganizerService(prisma as never, { enqueue: jest.fn() } as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, {} as never, { mediaBase: '' } as never);
   const lockFor = (run: (tx: never) => Promise<unknown>) =>
     prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Contest" WHERE id = ${k}::uuid FOR NO KEY UPDATE`;

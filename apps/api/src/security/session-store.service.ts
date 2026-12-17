@@ -8,6 +8,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { RedisService } from '../redis/redis.service';
 import type { SessionSummary } from '@encre-et-plume/shared';
 import { SESSION_NOT_FOUND } from '@encre-et-plume/shared';
+import { viewingAs } from '../observability/request-context';
 
 const SESSION_INDEX_TTL_S = 7 * 24 * 3600; // 7d — max JWT lifetime
 const SESSION_INDEX_TTL_MS = SESSION_INDEX_TTL_S * 1000;
@@ -77,7 +78,7 @@ export class SessionStore {
       .sort((a, b) => new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime());
 
     // Lazy cleanup of stale entries (best-effort, fail-open)
-    if (staleJtis.length > 0) {
+    if (staleJtis.length > 0 && !viewingAs()) { // Task 25: an admin viewing the account only reads
       this.redis.hdel(key, ...staleJtis).catch(() => {});
     }
 

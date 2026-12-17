@@ -22,6 +22,7 @@ async function asEditor(page: Page) {
   await page.route(`${API}/catalog/trending`, (r) => r.fulfill({ json: [] }));
   await page.route(`${API}/me/list`, (r) => r.fulfill({ json: [] }));
   await page.route(`${API}/works/**`, (r) => r.fulfill({ status: 404, json: { statusCode: 404, message: 'Introuvable' } }));
+  await page.route(`${API}/editeur/reperees**`, (r) => r.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 12, totalPages: 0 } })); // Task 24
 }
 
 test('the editor replaces a slot from a search and the vitrine shows the saved set', async ({ page }) => {
@@ -44,11 +45,14 @@ test('the editor replaces a slot from a search and the vitrine shows the saved s
   const dialog = page.getByRole('dialog', { name: 'Modifier la vitrine' });
   await dialog.getByRole('button', { name: 'Remplacer le 2ᵉ emplacement' }).click();
   await dialog.getByLabel('Chercher une série').fill('fil');
-  await dialog.getByRole('button', { name: 'Placer Le Fil de sel' }).click();
+  await dialog.getByRole('button', { name: 'Ajouter Le Fil de sel' }).click();
   await dialog.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(dialog).toHaveCount(0);
   expect(puts).toEqual([{ workIds: ['quai-nord', 'fil-de-sel'] }]);
-  await expect(page.getByRole('link', { name: 'Le Fil de sel' })).toBeVisible();
+  // The title also shows in « À repérer » (its title and « Lire » links): the saved set is read in the vitrine card.
+  const vitrine = page.getByRole('complementary').filter({ hasText: 'Votre vitrine' });
+  await expect(vitrine.getByRole('link', { name: 'Le Fil de sel' })).toBeVisible();
+  await expect(vitrine.getByRole('link', { name: 'Quai nord' })).toBeVisible();
 });
 
 test('the vitrine dialog fits a phone screen', async ({ page }) => {

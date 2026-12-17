@@ -85,6 +85,7 @@ import type { PaymentProvider } from './payment-provider';
     OptionalSessionGuard,
     AgeGateService, // DR-10 visibility gate (18+ works)
   ],
+  exports: [AdminFinanceService], // the admin home's counts
 })
 export class PaymentsModule implements OnModuleInit {
   constructor(

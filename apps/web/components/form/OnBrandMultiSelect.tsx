@@ -5,9 +5,14 @@
 // flat list or grouped (with a `group` header). `searchable` adds an accent-insensitive text filter
 // for long lists (the ~270 Localisation options). Auto-applies each toggle via onChange.
 // ponytail: checkbox listbox + naive includes filter; virtualize only if it ever lags.
-import { useEffect, useId, useRef, useState } from 'react';
+// Floating-layers rule: the list hangs off the trigger through useAnchoredPopover (fixed, top layer, clamped,
+// re-placed on scroll and resize), so a filter bottom sheet, a scrolling modal or a card never clips it.
+import { useId, useState } from 'react';
 import OnBrandCheckbox from './OnBrandCheckbox';
 import GenreChip from '../GenreChip';
+import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
+
+const WIDTH = 260;
 
 type Option = { value: string; label: string };
 type Group = { group: string; options: Option[] };
@@ -39,18 +44,9 @@ export default function OnBrandMultiSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const rootRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-    function onDocMouseDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener('mousedown', onDocMouseDown);
-    return () => document.removeEventListener('mousedown', onDocMouseDown);
-  }, [open]);
+  // Escape is handled on the root below (it must not also close a surrounding filter panel or modal).
+  const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(open, () => setOpen(false), { width: WIDTH, align: 'start' });
 
   function close() {
     setOpen(false);
@@ -74,7 +70,7 @@ export default function OnBrandMultiSelect({
   const count = values.length;
 
   const row = (o: Option) => (
-    <div key={o.value} style={{ padding: '5px 11px' }}>
+    <div key={o.value} className="ep-option" style={{ padding: '5px 11px' }}>
       <OnBrandCheckbox
         label={o.label}
         checked={values.includes(o.value)}
@@ -122,23 +118,11 @@ export default function OnBrandMultiSelect({
 
       {open && (
         <div
+          ref={panelRef}
           id={listId}
           role="listbox"
           aria-label={label}
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            left: 0,
-            zIndex: 30,
-            minWidth: 220,
-            maxHeight: 320,
-            overflow: 'auto',
-            background: 'var(--card)',
-            border: '1px solid var(--line)',
-            borderRadius: 4,
-            boxShadow: 'none',
-            padding: '6px 0',
-          }}
+          style={{ ...anchoredPanelStyle(pos, WIDTH), maxHeight: 320, overflow: 'auto', padding: '6px 0' }}
         >
           {/* Selected choices shown as removable chips ON TOP of the list (F-22 GenreChip pattern).
               Kept inside the popover so they never grow the shared filter row and misalign it.

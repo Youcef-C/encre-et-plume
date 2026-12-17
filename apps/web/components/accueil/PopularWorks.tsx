@@ -8,6 +8,7 @@
 import Link from 'next/link';
 import type { CatalogWorkCard } from '@encre-et-plume/shared';
 import { coverStyle } from '../../lib/cover';
+import { HeartIcon } from '../icons';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
 import Cover18Overlay from '../age/Cover18Overlay';
@@ -40,7 +41,14 @@ export default function PopularWorks({ items }: { items: CatalogWorkCard[] }) {
               <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
                 <Parts lead items={[w.genre, `${w.chapterCount} ch.`]} />
               </span>
-              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>{w.likeCount.toLocaleString('fr-FR')} j&apos;aime</span>
+              <span
+                role="img"
+                aria-label={`${w.likeCount.toLocaleString('fr-FR')} j'aime`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}
+              >
+                <HeartIcon size={11} />
+                {w.likeCount.toLocaleString('fr-FR')}
+              </span>
             </span>
           </Link>
         ))}

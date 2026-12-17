@@ -147,6 +147,7 @@ async function selectAndConfirmCrop(file: File) {
 
 import { requestUpload, finalizeMedia, getMedia } from '../lib/api';
 import UploadControl from '../components/UploadControl';
+import { SessionContext } from '../lib/session';
 
 describe('UploadControl — idle state', () => {
   it('renders French idle copy', () => {
@@ -183,7 +184,7 @@ describe('UploadControl — document kind', () => {
     expect(onUploaded).not.toHaveBeenCalled();
   });
 
-  it('uploads a PDF and, once ready, shows the filename and passes it to onUploaded', async () => {
+  it('uploads a PDF and, once ready, shows the filename and passes it and its size to onUploaded', async () => {
     const onUploaded = vi.fn();
     vi.mocked(requestUpload).mockResolvedValue(mockUploadResponse);
     vi.mocked(finalizeMedia).mockResolvedValue({ ...mockMedia, status: 'pending' });
@@ -198,7 +199,7 @@ describe('UploadControl — document kind', () => {
 
     expect(await screen.findByText('scenario.pdf')).toBeInTheDocument();
     await waitFor(() =>
-      expect(onUploaded).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), 'scenario.pdf'),
+      expect(onUploaded).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), 'scenario.pdf', 8),
     );
   });
 });
@@ -731,5 +732,18 @@ describe('UploadControl — persistent box + side preview (DR-12 FE-15)', () => 
     expect(await screen.findByText('scenario.pdf')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Ajouter un document/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Changer' })).not.toBeInTheDocument();
+  });
+});
+
+describe('UploadControl in « Voir en tant que »', () => {
+  it('the drop box is locked: an upload is a write', () => {
+    render(
+      <SessionContext.Provider value={{ account: { viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <UploadControl kind="house_logo" label="Logo" onUploaded={vi.fn()} />
+      </SessionContext.Provider>,
+    );
+    const box = screen.getByRole('button', { name: 'Logo' });
+    expect(box).toBeDisabled();
+    expect(box).toHaveAttribute('title', 'Lecture seule');
   });
 });

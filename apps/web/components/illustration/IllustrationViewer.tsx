@@ -10,8 +10,9 @@ import type { IllustrationDetail, AccountSummary, ContentModeration } from '@enc
 import { coverStyle } from '../../lib/cover';
 import { FlagIcon, ShieldIcon, BanIcon } from '../icons';
 import IllustrationFullscreen from './IllustrationFullscreen';
-import { canBan, useBan } from '../moderation/BanDialog';
-import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
+import { useBan } from '../moderation/BanDialog';
+import { RevokedBanner, useContentModeration } from '../moderation/ContentModeration';
+import { useStaffView } from '../../lib/role';
 
 export default function IllustrationViewer({
   detail,
@@ -24,7 +25,8 @@ export default function IllustrationViewer({
   onModerationChange?: (moderation: ContentModeration | null) => void;
 }) {
   const revoked = detail.moderation ?? null;
-  const staff = isModerationStaff(account);
+  const can = useStaffView(account); // Task 24: the viewed role decides what shows
+  const staff = can('maintainer');
   const moderation = useContentModeration('illustration', (m) => onModerationChange?.(m));
   const ban = useBan('illustration');
   const [fullscreen, setFullscreen] = useState(false);
@@ -95,7 +97,7 @@ export default function IllustrationViewer({
               <FlagIcon size={12} /> Révoquer l&apos;illustration
             </button>
           )}
-          {canBan(account) && detail.artist.id && detail.artist.id !== account?.id && (
+          {can('admin') && detail.artist.id && detail.artist.id !== account?.id && (
             <button
               type="button"
               onClick={() => ban.open([{ id: detail.artist.id!, name: detail.artist.name }].filter((c) => c.id !== account?.id), detail.id)}
