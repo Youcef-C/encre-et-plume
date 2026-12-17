@@ -859,12 +859,15 @@ export function EditorLoaded({
   const plancheHref = (id: string) => `/projet/${slug}/editeur/${id}${chQs}`;
   const currentPage = pageId && studio ? (studio.workspace.pages.find((p) => p.id === pageId) ?? null) : null;
 
-  // The Studio bar's chapter picker follows the planche being edited (a deep link may omit ?ch=).
+  // The Studio bar's chapter picker follows the planche being edited (a deep link may omit ?ch=). Once per
+  // planche only (task 28): a chapter picked later in the rail or the bar is the user's, and StudioProject
+  // turns it into a planche switch; snapping it back from here would bounce the buffered planche.
   const setStudioChapter = studio?.setChapterId;
   const studioChapterId = studio?.chapter?.id;
   useEffect(() => {
     if (pageId && chapter && setStudioChapter && studioChapterId && studioChapterId !== chapter.id) setStudioChapter(chapter.id);
-  }, [pageId, chapter, setStudioChapter, studioChapterId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageId, chapter?.id]);
 
   // Open corrections per case → the red outline + « N CORRECTION » tag on that case block.
   const openByCase = useMemo(() => {

@@ -1205,6 +1205,30 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  // Task 28 — with the chapter rail beside the Cases editor, a chapter picked later is the user's choice
+  // (StudioProject turns it into a planche switch): the editor syncs the Studio chapter once per planche (a
+  // deep link may omit ?ch=), never snaps it back afterwards, or the buffered planche ping-pongs.
+  it('syncs the Studio chapter to the planche once, never snaps a later pick back', async () => {
+    const setChapterId = vi.fn();
+    const studio = (chapterId: string) => ({
+      workspace: { pages: [], members: [], viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true } },
+      chapter: { id: chapterId, number: 9 },
+      setChapterId,
+      reload: vi.fn(),
+    });
+    studioHolder.current = studio('c9'); // a deep link: the Studio opened on another chapter
+    const initial = makeDoc();
+    const account = { id: 'me', displayName: 'Moi', role: 'utilisateur' };
+    const el = () => <EditorLoaded slug="lames" target={{ kind: 'page', pageId: 'pg1' }} initial={initial} account={account} />;
+    const { rerender } = render(el());
+    await waitFor(() => expect(setChapterId).toHaveBeenCalledWith('c2'));
+    setChapterId.mockClear();
+    studioHolder.current = studio('c3'); // the user picks chapter 3 in the rail
+    rerender(el());
+    await act(async () => {});
+    expect(setChapterId).not.toHaveBeenCalled();
+  });
+
   // ── Studio 2B « Scénario · chapitre N » — the same editor bound to the chapter's continuous scenario ──
   it('chapter mode: prose (no case button), chapter-keyed saves + comments, « Corriger » needs a planche', async () => {
     (api.autosaveChapterScenario as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });

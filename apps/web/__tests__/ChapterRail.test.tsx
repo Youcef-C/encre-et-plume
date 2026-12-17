@@ -22,8 +22,18 @@ vi.mock('../components/studio/StudioProject', () => ({
   useStudioProject: () => ({ slug: 'lame-de-fond', workspace, reload, chapter: chapters[1], setChapterId }),
 }));
 
+// Task 28 — the Cases editor route (EditorRoute) hosts the editor beside the same rail.
+vi.mock('next/navigation', () => ({
+  useParams: () => ({ slug: 'lame-de-fond', pageId: 'p7' }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('../components/editeur/EditorClient', () => ({
+  default: ({ pageId }: { pageId: string }) => <div data-testid="case-editor">{pageId}</div>,
+}));
+
 import * as api from '../lib/api';
 import ChapterRail from '../components/studio/ChapterRail';
+import EditorRoute from '../components/editeur/EditorRoute';
 
 describe('ChapterRail (every Studio tab)', () => {
   beforeEach(() => {
@@ -67,5 +77,18 @@ describe('ChapterRail (every Studio tab)', () => {
     // The workspace in hand predates the new chapter (reload is async): its number goes along so the
     // selection does not depend on the reload having landed.
     expect(setChapterId).toHaveBeenCalledWith('c4', 3);
+  });
+
+  // Owner (task 28): « Scénario has the side menu, but Cases doesn't ». The Cases editor shows the rail the
+  // Scénario tab shows (same component, same layout wrapper, so the same collapse and narrow-screen strip).
+  it('the Cases editor shows the same rail beside the editor, without the scenario card', () => {
+    render(<EditorRoute />);
+    const rail = screen.getByRole('complementary', { name: 'Chapitres' });
+    const editor = screen.getByTestId('case-editor');
+    expect(editor).toHaveTextContent('p7');
+    expect(rail.parentElement).toHaveClass('ep-studio-split');
+    expect(editor.parentElement).toHaveClass('ep-studio-split-main');
+    expect(screen.getByRole('button', { name: 'Replier la liste des chapitres' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Ouvrir le scénario' })).toBeNull(); // as in the Scénario tab
   });
 });
