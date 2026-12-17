@@ -140,6 +140,19 @@ describe('RichTextEditor', () => {
     expect(lastHtml(onChange)).toBe('<p><a rel="noopener noreferrer" href="https://encre-et-plume.fr">Bonjour</a></p>');
   });
 
+  // Final review C-I1: the server keeps root-relative links (`/concours`), so the editor must too.
+  it('a stored root-relative link survives loading, and typing `/concours` stores `/concours`', async () => {
+    const { onChange, user } = setup('<p><a rel="noopener noreferrer" href="/concours">règlement</a> et <a href="//evil.test">x</a></p>');
+    const editor = await editorOf();
+    expect(editor.getHTML()).toBe('<p><a rel="noopener noreferrer" href="/concours">règlement</a> et x</p>'); // `//host` stays refused
+    act(() => void editor.commands.setContent('<p>Classement</p>'));
+    act(() => void editor.commands.selectAll());
+    await user.click(screen.getByRole('button', { name: 'Lien' }));
+    await user.type(screen.getByLabelText('Adresse du lien'), '/concours');
+    await user.click(screen.getByRole('button', { name: 'Valider' }));
+    expect(lastHtml(onChange)).toBe('<p><a rel="noopener noreferrer" href="/concours">Classement</a></p>');
+  });
+
   it('pasted styling is reduced to what the schema allows', async () => {
     const { onChange } = setup();
     const box = await screen.findByRole('textbox', { name: 'Corps' });

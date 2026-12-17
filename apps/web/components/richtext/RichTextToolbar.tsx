@@ -214,7 +214,8 @@ function LinkDialog({ editor, onClose }: { editor: Editor; onClose: () => void }
   const confirm = () => {
     const v = url.trim();
     if (!v) return remove();
-    const href = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : /^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/.test(v) ? `mailto:${v}` : `https://${v}`;
+    // A scheme or a site path (`/concours`) stays as typed; an address becomes mailto:, anything else https://.
+    const href = /^[a-z][a-z0-9+.-]*:/i.test(v) || /^\/(?!\/)/.test(v) ? v : /^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/.test(v) ? `mailto:${v}` : `https://${v}`;
     if (!isAllowedHref(href)) return setError('Ce lien n’est pas valide.');
     const chain = editor.chain().focus();
     if (editor.state.selection.empty && !editor.isActive('link')) {

@@ -16,8 +16,9 @@ declare module '@tiptap/core' {
   }
 }
 
-/** The server's link schemes (http, https, mailto): any other href would be dropped when saved. */
-export const isAllowedHref = (url: string) => /^(https?:\/\/|mailto:)\S+$/i.test(url);
+/** The server's links (http, https, mailto, and a root-relative path like `/concours`, never `//host`): any other href
+ *  would be dropped when saved. */
+export const isAllowedHref = (url: string) => /^(https?:\/\/|mailto:)\S+$/i.test(url) || /^\/(?!\/)\S*$/.test(url);
 
 const ALIGN_TYPES = ['paragraph', 'heading'];
 
