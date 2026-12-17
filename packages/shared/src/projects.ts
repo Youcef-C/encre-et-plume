@@ -87,6 +87,27 @@ export interface DeleteProjectResponse {
   purgeAt: string | null;
 }
 
+/** DELETE /projects/:slug body (CS-16): the server re-checks what the dialog asked, so a forged or replayed DELETE fails. */
+export interface DeleteProjectRequest {
+  /** The project title, typed exactly. */
+  title: string;
+  /** « Je comprends que le lectorat n’aura plus accès à ces chapitres. »: required while a chapter is published or scheduled. */
+  acknowledge?: boolean;
+}
+
+/** GET /projects/:slug/deletion (CS-16): what deleting now does, for the leader's confirm dialog. */
+export interface ProjectDeletionPreview {
+  /** Chapters published and scheduled: deleting takes them offline. */
+  published: number;
+  scheduled: number;
+  /** Open calls: deleting closes them. */
+  openCalls: number;
+  /** The other people of the group: notified, they lose access. */
+  members: number;
+  /** ISO: the purge date if deleted now. */
+  purgeAt: string;
+}
+
 /** POST / DELETE /projects/:slug/archive (Studio 3A Archiver / Restaurer). */
 export interface ArchiveProjectResponse {
   archivedAt: string | null;

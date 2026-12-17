@@ -65,8 +65,8 @@ export async function commitChapterPublish(
   const imageOf = new Map(media.map((m) => [m.id, m.variants?.['web'] ?? m.variants?.['orig'] ?? m.bucketKey]));
 
   await prisma.$transaction(async (tx) => {
-    // CS-16: lock the live project row so a concurrent « Supprimer le projet » cannot slip between its
-    // offline check and our commit; once that delete has committed the row no longer matches.
+    // CS-16: lock the live project row so a concurrent « Supprimer le projet » cannot slip between its read of
+    // the chapters it takes offline and our commit; once that delete has committed the row no longer matches.
     const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
     if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
     // A delete holding the same lock may have committed first: then there is nothing left to publish.

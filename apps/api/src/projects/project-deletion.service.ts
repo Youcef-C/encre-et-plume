@@ -1,8 +1,15 @@
-import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { PROJECT_DELETION_GRACE_DAYS, type DeleteProjectResponse } from '@encre-et-plume/shared';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  PROJECT_DELETION_GRACE_DAYS,
+  type DeleteProjectRequest,
+  type DeleteProjectResponse,
+  type ProjectDeletionPreview,
+} from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RedisService } from '../redis/redis.service';
 import { GROUP_GATE_CREATORS, isGroupLeader } from './members.service';
+import { afterChaptersOffline, takeChaptersOffline } from './chapter-unpublish';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const graceMs = PROJECT_DELETION_GRACE_DAYS * DAY_MS;
@@ -12,11 +19,19 @@ const dates = (deletedAt: Date): DeleteProjectResponse => ({
   purgeAt: new Date(deletedAt.getTime() + graceMs).toISOString(),
 });
 
+const LEADER_ONLY = 'Seuls les responsables du projet peuvent le supprimer.';
+const TITLE_MISMATCH = 'Le titre saisi ne correspond pas au titre du projet.';
+const NOT_ACKNOWLEDGED = 'Confirmez que le lectorat n’aura plus accès aux chapitres en ligne et programmés.';
+
 /**
  * CS-16 « Supprimer le projet »: soft delete with a grace window, then the hard purge, a maintenance
- * sweep (project-purge.ts). No restore (owner decision 2026-12-15, « No restore for now »). Deleting never touches the Work, so credits
- * (`WorkCreator`), earnings and anything published survive; a published project cannot be deleted.
- * Every step is written to the group history (`GroupEvent`) and notified: nothing silent.
+ * sweep (project-purge.ts). No restore (owner decision 2026-12-15, « No restore for now »). Deleting takes the
+ * published and scheduled chapters offline in the same transaction, with PUB-1's own state change (owner,
+ * 2026-12-17: « just remove them when deleting the project », replacing « Dépubliez d'abord »). The Work row,
+ * its credits (`WorkCreator`), earnings, split history, payouts and receipts are never touched.
+ * Safeguards, re-checked here whatever the client did: leader-only, the exact title typed, and the readers
+ * acknowledgement while a chapter is online. Every step is written to the group history (`GroupEvent`) and
+ * notified: nothing silent.
  */
 @Injectable()
 export class ProjectDeletionService {
@@ -25,36 +40,58 @@ export class ProjectDeletionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    // PUB-1's after-commit step: the cached work page and public lists stop serving the deleted work at once.
+    private readonly redis: RedisService,
   ) {}
 
-  async remove(accountId: string, slug: string): Promise<DeleteProjectResponse> {
+  /** GET /projects/:slug/deletion: what deleting now does, for the leader's confirm dialog. */
+  async preview(accountId: string, slug: string): Promise<ProjectDeletionPreview> {
     const project = await this.load(accountId, slug);
-    if (!isGroupLeader(project as never, accountId)) throw new ForbiddenException('Seuls les responsables du projet peuvent le supprimer.');
+    if (!isGroupLeader(project as never, accountId)) throw new ForbiddenException(LEADER_ONLY);
+    const [published, scheduled, openCalls] = await Promise.all([
+      this.prisma.chapter.count({ where: { workId: project.workId, status: 'published' } }),
+      this.prisma.chapter.count({ where: { workId: project.workId, status: 'scheduled' } }),
+      this.prisma.projectCall.count({ where: { projectId: project.id, status: 'open' } }),
+    ]);
+    return { published, scheduled, openCalls, members: others(project, accountId).size, purgeAt: new Date(Date.now() + graceMs).toISOString() };
+  }
+
+  async remove(accountId: string, slug: string, confirm: DeleteProjectRequest): Promise<DeleteProjectResponse> {
+    const project = await this.load(accountId, slug);
+    if (!isGroupLeader(project as never, accountId)) throw new ForbiddenException(LEADER_ONLY);
+    if (confirm.title !== project.title) throw new BadRequestException(TITLE_MISMATCH);
     if (project.deletedAt) return dates(project.deletedAt); // idempotent
     const now = new Date();
-    const stamped = await this.prisma.$transaction(async (tx) => {
+    const offline = await this.prisma.$transaction(async (tx) => {
       // Conditional update FIRST: it takes the project row lock, so a concurrent publish (which locks the
-      // same row, see ChaptersService.publishChapter) either committed before us, and the offline check
-      // below sees it, or waits for us and finds the project deleted.
+      // same row, see commitChapterPublish) either committed before us, and the read below takes its chapter
+      // offline, or waits for us and finds the project deleted.
       const { count } = await tx.project.updateMany({ where: { id: project.id, deletedAt: null }, data: { deletedAt: now, deletedById: accountId } });
-      if (count === 0) return false; // lost a race with another delete
-      const work = await tx.work.findUnique({
-        where: { id: project.workId },
-        select: { publishedAt: true, chapters: { where: { status: { in: ['published', 'scheduled'] } }, select: { id: true }, take: 1 } },
+      if (count === 0) return null; // lost a race with another delete
+      const live = await tx.chapter.findMany({
+        where: { workId: project.workId, status: { in: ['published', 'scheduled'] } },
+        select: { id: true, number: true, title: true, status: true },
+        orderBy: { number: 'asc' },
       });
-      if (work?.publishedAt || project.archivedPublishedAt || (work?.chapters.length ?? 0) > 0) {
-        throw new ConflictException('Dépubliez d’abord les chapitres publiés.'); // rolls the stamp back
-      }
+      // Read under the lock: a chapter published since the dialog opened still needs the acknowledgement.
+      if (live.length && confirm.acknowledge !== true) throw new BadRequestException(NOT_ACKNOWLEDGED); // rolls the stamp back
+      // Always run, even with nothing online: it also clears a stale catalogue date, so the work stops being public.
+      await takeChaptersOffline(tx, { projectId: project.id, workId: project.workId, actorId: accountId }, live);
       // The board lists calls without joining the project: close them so a deleted project recruits no one.
       await tx.projectCall.updateMany({ where: { projectId: project.id, status: 'open' }, data: { status: 'closed', closedReason: 'manual' } });
       await tx.groupEvent.create({
         data: { projectId: project.id, workId: project.workId, actorId: accountId, kind: 'project_deleted', after: dates(now) as never },
       });
-      return true;
+      return live.map((c) => c.id);
     });
-    if (!stamped) return this.remove(accountId, slug); // re-read: the other delete's dates, idempotently
+    if (!offline) return this.remove(accountId, slug, confirm); // re-read: the other delete's dates, idempotently
     const purge = new Date(now.getTime() + graceMs).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-    await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ». Il sera supprimé définitivement le ${purge}.`);
+    const gone = offline.length ? ' Ses chapitres en ligne et programmés sont retirés de la lecture.' : '';
+    await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ».${gone} Il sera supprimé définitivement le ${purge}.`);
+    // The deletion is committed: a counter or cache failure must not answer an error for it.
+    await afterChaptersOffline(this.prisma, this.redis, this.logger, project.workId, offline).catch((e: Error) =>
+      this.logger.error(`CS-16 post-delete sync failed for ${project.id}: ${e.message}`),
+    );
     return dates(now);
   }
 
@@ -82,8 +119,7 @@ export class ProjectDeletionService {
       this.logger.error(`CS-16 notification skipped for ${project.id}: ${(e as Error).message}`);
       return;
     }
-    const to = new Set([project.ownerId, ...project.work.creators.map((c) => c.accountId)]);
-    to.delete(actorId);
+    const to = others(project, actorId);
     // One failure must not starve the rest of the group.
     for (const recipientId of to) {
       await this.notifications
@@ -91,4 +127,11 @@ export class ProjectDeletionService {
         .catch((e: Error) => this.logger.error(`CS-16 notification failed for ${project.id}: ${e.message}`));
     }
   }
+}
+
+/** Everyone in the group but the actor: who is notified, who loses access. */
+function others(project: { ownerId: string; work: { creators: { accountId: string }[] } }, actorId: string): Set<string> {
+  const to = new Set([project.ownerId, ...project.work.creators.map((c) => c.accountId)]);
+  to.delete(actorId);
+  return to;
 }

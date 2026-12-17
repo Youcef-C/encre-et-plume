@@ -6,6 +6,7 @@ import type {
   MessageDto,
   MyProjectsResponse,
   ProjectChatPage,
+  ProjectDeletionPreview,
   ProjectWorkspaceResponse,
   RelayJournalResponse,
   UpdateProjectInfoResponse,
@@ -18,6 +19,7 @@ import { ProjectChatService } from './project-chat.service';
 import { ProjectDeletionService } from './project-deletion.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectInfoDto } from './dto/update-project-info.dto';
+import { DeleteProjectDto } from './dto/delete-project.dto';
 import { CreatePageDto } from './dto/page.dto';
 import { SendProjectMessageDto } from './dto/send-project-message.dto';
 import { parseMyProjectsQuery } from './parse-my-projects-query';
@@ -76,9 +78,16 @@ export class ProjectsController {
   }
 
   // CS-16 « Supprimer le projet » — leader-only (gate in the service). No restore (owner, 2026-12-15).
+  // The body carries the typed title and the readers acknowledgement: re-checked in the service.
   @Delete(':slug')
-  remove(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<DeleteProjectResponse> {
-    return this.deletion.remove(req.accountId, slug);
+  remove(@Req() req: AuthRequest, @Param('slug') slug: string, @Body() body: DeleteProjectDto): Promise<DeleteProjectResponse> {
+    return this.deletion.remove(req.accountId, slug, { title: body.title as string, acknowledge: body.acknowledge });
+  }
+
+  // CS-16: what deleting now does (chapters taken offline, calls closed, people notified, purge date), leader-only.
+  @Get(':slug/deletion')
+  deletionPreview(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<ProjectDeletionPreview> {
+    return this.deletion.preview(req.accountId, slug);
   }
 
   @Post(':slug/pages')

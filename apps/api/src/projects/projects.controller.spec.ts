@@ -13,6 +13,7 @@ describe('ProjectsController', () => {
   let service: { getMine: jest.Mock; getWorkspace: jest.Mock; updateInfo: jest.Mock; setArchived: jest.Mock };
   let pages: { createPage: jest.Mock; listRelay: jest.Mock };
   let chat: { list: jest.Mock; send: jest.Mock };
+  let deletion: { remove: jest.Mock; preview: jest.Mock };
 
   beforeEach(async () => {
     service = {
@@ -29,13 +30,17 @@ describe('ProjectsController', () => {
       list: jest.fn().mockResolvedValue({ items: [], nextCursor: null, conversationId: 'conv-1', canPost: true }),
       send: jest.fn().mockResolvedValue({ id: 'msg-1' }),
     };
+    deletion = {
+      remove: jest.fn().mockResolvedValue({ deletedAt: 'x', purgeAt: 'y' }),
+      preview: jest.fn().mockResolvedValue({ published: 0, scheduled: 0, openCalls: 0, members: 0, purgeAt: 'y' }),
+    };
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ProjectsController],
       providers: [
         { provide: ProjectsService, useValue: service },
         { provide: PagesService, useValue: pages },
         { provide: ProjectChatService, useValue: chat },
-        { provide: ProjectDeletionService, useValue: {} },
+        { provide: ProjectDeletionService, useValue: deletion },
       ],
     })
       .overrideGuard(SessionGuard)
@@ -75,6 +80,20 @@ describe('ProjectsController', () => {
       archived: false,
       deleted: false,
     });
+  });
+
+  // ── CS-16 « Supprimer le projet » ──────────────────────────────────────────
+  it('DELETE /projects/:slug hands the typed title and the acknowledgement to the service (re-checked there)', async () => {
+    await controller.remove({ accountId: 'acc-me' } as never, 'brume', { title: 'Brume', acknowledge: true });
+    expect(deletion.remove).toHaveBeenCalledWith('acc-me', 'brume', { title: 'Brume', acknowledge: true });
+    expect(Reflect.getMetadata(METHOD_METADATA, ProjectsController.prototype.remove)).toBe(RequestMethod.DELETE);
+  });
+
+  it('GET /projects/:slug/deletion gives the confirm dialog its counts', async () => {
+    await controller.deletionPreview({ accountId: 'acc-me' } as never, 'brume');
+    expect(deletion.preview).toHaveBeenCalledWith('acc-me', 'brume');
+    expect(Reflect.getMetadata(PATH_METADATA, ProjectsController.prototype.deletionPreview)).toBe(':slug/deletion');
+    expect(Reflect.getMetadata(METHOD_METADATA, ProjectsController.prototype.deletionPreview)).toBe(RequestMethod.GET);
   });
 
   // ── CS-2 workspace routes ──────────────────────────────────────────────────

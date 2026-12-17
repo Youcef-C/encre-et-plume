@@ -284,7 +284,7 @@ beforeAll(async () => {
   zip = await JSZip.loadAsync(buffer);
 
   media = new MediaService(prisma as never, s3 as never, {} as never, {} as never);
-  deletion = new ProjectDeletionService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never);
+  deletion = new ProjectDeletionService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never, { del: jest.fn(), delByPattern: jest.fn() } as never);
   const eraser = eraserWith(queue); // the one queue mock: CS-11 void notices, MR-4/MR-6 jobs
   await eraser.process({ accountId: me.id }, {} as never);
   Object.assign(ids, { periodEnd: periodEnd.toISOString() });

@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { ConflictException, Logger } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { MediaService } from '../media/media.service';
@@ -48,10 +48,10 @@ export async function purgeDeletedProjects(
  * F-14 erasure: « sole-owned unpublished projects are deleted ». A project the erased account owns where
  * nobody else holds a credit, retired ones included (CS-10: a project with other members stays theirs), and
  * that never earned anything (money is the record of what happened) goes through the CS-16 path: the
- * leader's delete (the same offline guard: no published or scheduled chapter, no parked publication; the
- * stamp and the group history), then the purge at once with its private files (nobody is left to wait
- * for), and its chat when the person is alone in it. A refused delete (409: online) leaves the project
- * as it is. Any other failure propagates so
+ * leader's delete (the stamp and the group history) WITHOUT the readers acknowledgement, so a project with a
+ * published or scheduled chapter is refused (400) and stays as it is: an erasure never takes chapters away
+ * from readers. Then the purge at once with its private files (nobody is left to wait for), and its chat
+ * when the person is alone in it. Any other failure propagates so
  * the erasure job retries (it runs before the tombstone, so a retry redoes it).
  * @returns how many projects were purged.
  */
@@ -63,7 +63,7 @@ export async function deleteSoleProjects(
 ): Promise<number> {
   const projects = await prisma.project.findMany({
     where: { ownerId: accountId, slug: { not: null }, work: { creators: { every: { accountId } } } },
-    select: { id: true, slug: true, workId: true },
+    select: { id: true, slug: true, title: true, workId: true },
   });
   const earned = new Set(
     projects.length === 0 ? [] : (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: projects.map((p) => p.workId) } }, select: { scopeId: true } })).map((e) => e.scopeId),
@@ -72,9 +72,9 @@ export async function deleteSoleProjects(
   for (const p of projects) {
     if (earned.has(p.workId)) continue;
     try {
-      await deletion.remove(accountId, p.slug!);
+      await deletion.remove(accountId, p.slug!, { title: p.title });
     } catch (e) {
-      if (e instanceof ConflictException) continue; // online: it stays
+      if (e instanceof BadRequestException) continue; // online, not acknowledged: it stays
       throw e;
     }
     if (!(await purgeOne(prisma, media, p, new Date(Date.now() + 1)))) continue; // the fresh stamp is past this cutoff
