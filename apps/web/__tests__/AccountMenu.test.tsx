@@ -68,3 +68,14 @@ describe('AccountMenu', () => {
     }
   });
 });
+
+// Admins now pass every gate, so the menu gains the staff links and can outgrow a laptop window (1280×720):
+// it must stay inside the viewport and scroll instead of hiding its last items (« Membre », « Modération »).
+describe('AccountMenu height', () => {
+  it('caps its height to the viewport and scrolls', async () => {
+    await openMenu(account);
+    const menu = screen.getByRole('menu', { name: 'Menu utilisateur' });
+    expect(menu.style.overflowY).toBe('auto');
+    expect(menu.style.maxHeight).toMatch(/^calc\(100dvh - \d+px\)$/);
+  });
+});

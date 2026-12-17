@@ -214,7 +214,11 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
                 background: 'var(--surface)',
                 border: '1px solid var(--ink)',
                 borderRadius: 4,
-                overflow: 'hidden',
+                // Admins pass every gate, so the staff links make the menu taller than a laptop window:
+                // keep it inside the viewport (below the header) and let it scroll.
+                maxHeight: 'calc(100dvh - 72px)',
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
               }}
             >
               <div style={{ padding: '8px 13px 4px', fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700 }}>
