@@ -1,6 +1,6 @@
 import { BadRequestException, Controller, Get, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
-import { CSV_EXPORT_MAX_ROWS, TREND_EXPORT_LISTS, type TrendExportList } from '@encre-et-plume/shared';
+import { CSV_EXPORT_MAX_ROWS, TREND_EXPORT_LISTS, type TrendExportList, type TrendsResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -8,7 +8,7 @@ import { RedisService } from '../redis/redis.service';
 import { ActionLogService } from '../action-log/action-log.service';
 import { runAdminExport } from '../admin-list/csv-export';
 import { TrendsService } from './trends.service';
-import { parseTrendsQuery, type TrendsQuery } from './trends-query';
+import { asAdmin, parseTrendsQuery, type TrendsQuery } from './trends-query';
 
 type Cell = string | number | boolean | null;
 const dayCell = (iso: string) => iso.split('-').reverse().join('/'); // a UTC day, not an instant: never shifted to Paris time
@@ -49,10 +49,11 @@ const EXPORTS: Record<TrendExportList, { filename: string; header: string[]; row
 };
 
 /**
- * Task 36: the admin « Statistiques » page's CSV exports of the Tendances data (the page itself reads GET /editeur/trends,
- * which an admin passes). Admin only, like GET /admin/stats. Same query as the page (period, filters), through the shared
- * export helper (BOM, `;`, formula guard, rate limit, `admin_export` logged first). A ranked list exports its whole
- * ranking, not the rows on screen.
+ * Task 36: the admin « Statistiques » page's Tendances part (GET /admin/stats/trends) and its CSV exports. Admin only, like
+ * GET /admin/stats: RolesGuard re-reads the live role, so only an admin reaches these handlers, and they always count in
+ * the `admin` scope (fix 2: every public work, 18+ and opted-out ones included), never a scope from the query. Same query
+ * as the page (period, filters); the exports go through the shared helper (BOM, `;`, formula guard, rate limit,
+ * `admin_export` logged first), a ranked list with its whole ranking, not the rows on screen.
  *
  * ponytail: one statement read whole into memory (CSV_EXPORT_MAX_ROWS + 1 rows at most, the extra row trips the helper's
  * « Export limité » line); page it with a keyset when a list ever gets that long.
@@ -67,12 +68,17 @@ export class AdminTrendsController {
     private readonly actionLog: ActionLogService,
   ) {}
 
+  @Get()
+  trendsDashboard(@Req() req: AuthRequest, @Query() raw: Record<string, unknown>): Promise<TrendsResponse> {
+    return this.trends.trends(asAdmin(parseTrendsQuery(raw)), req.accountId);
+  }
+
   @Get('export')
   async export(@Req() req: AuthRequest, @Res() res: Response, @Query() raw: Record<string, unknown>): Promise<void> {
     const list = raw['list'];
     if (typeof list !== 'string' || !(TREND_EXPORT_LISTS as readonly string[]).includes(list)) throw new BadRequestException('Liste inconnue.');
     const x = EXPORTS[list as TrendExportList];
-    const q = { ...parseTrendsQuery(raw, new Date(), ['list']), limit: CSV_EXPORT_MAX_ROWS + 1 };
+    const q = { ...asAdmin(parseTrendsQuery(raw, new Date(), ['list'])), limit: CSV_EXPORT_MAX_ROWS + 1 };
     let rows: Cell[][] = [];
     await runAdminExport({ redis: this.redis, actionLog: this.actionLog }, req, res, {
       list: `trends_${list}`,

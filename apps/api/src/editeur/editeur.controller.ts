@@ -79,8 +79,9 @@ export class EditeurController {
   }
 
   /** PE-5 / Task 34: rising genres, accelerating titles and the statistics around them (the viewer for the radar's block rule).
-   *  Task 36: period (`window` preset or `from`/`to`), « Genre » / « Format » filters and `limit` (parseTrendsQuery). The
-   *  admin « Statistiques » page reads it too (an admin passes the class default). Class default applies: verified editors only. */
+   *  Task 36: period (`window` preset or `from`/`to`), « Genre » / « Format » filters and `limit` (parseTrendsQuery).
+   *  Fix 2: always the `publisher` scope, an admin calling it included: it is the publisher view (the admin page reads GET
+   *  /admin/stats/trends, in the `admin` scope). Class default applies: verified editors only. */
   @Get('trends')
   trendsDashboard(@Req() req: AuthRequest, @Query() raw: Record<string, unknown>): Promise<TrendsResponse> {
     return this.trends.trends(parseTrendsQuery(raw), req.accountId);

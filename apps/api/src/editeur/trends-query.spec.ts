@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { trendPeriod } from '@encre-et-plume/shared';
-import { parseTrendsQuery, trendsKey } from './trends-query';
+import { asAdmin, parseTrendsQuery, trendsKey } from './trends-query';
 
 const now = new Date('2026-12-17T10:00:00Z'); // yesterday = 2026-12-16
 
@@ -43,6 +43,7 @@ describe('Task 36 parseTrendsQuery', () => {
 
   it('defaults: 30 days, no filter, 10 rows', () => {
     expect(parseTrendsQuery({}, now)).toEqual({
+      scope: 'publisher',
       period: trendPeriod({}, now),
       genreIds: [],
       genres: [],
@@ -66,7 +67,7 @@ describe('Task 36 parseTrendsQuery', () => {
   it('trendsKey: one cache key per normalised query (genre order and repeats do not matter)', () => {
     const k = (raw: Record<string, unknown>) => trendsKey(parseTrendsQuery(raw, now));
     expect(k({ genre: 'seinen,josei' })).toBe(k({ genre: 'josei,seinen,josei', window: '30' }));
-    expect(k({})).toBe('2026-11-17:2026-12-16::all:10');
+    expect(k({})).toBe('publisher:2026-11-17:2026-12-16::all:10');
     expect(new Set([k({}), k({ format: 'manga' }), k({ limit: '20' }), k({ window: '7' }), k({ genre: 'josei' })]).size).toBe(5);
   });
 
@@ -78,6 +79,15 @@ describe('Task 36 parseTrendsQuery', () => {
     for (const limit of ['0', '-3', '2.5', 'dix']) expect(bad({ limit })).toBe('Nombre de lignes invalide.');
     expect(bad({ sort: 'reads' })).toBe('Paramètre inconnu : sort.');
     expect(bad({ genre: ['seinen', 'josei'] })).toBe('Paramètre invalide : genre.'); // repeated keys arrive as an array
+    expect(bad({ scope: 'admin' })).toBe('Paramètre inconnu : scope.'); // Task 36 fix 2: the scope is the server's call
+  });
+
+  it('Task 36 fix 2: the publisher scope by default; asAdmin is the admin endpoints\' own call, and the cache keys differ', () => {
+    const q = parseTrendsQuery({ window: '7' }, now);
+    expect(q.scope).toBe('publisher');
+    expect(asAdmin(q)).toEqual({ ...q, scope: 'admin' });
+    expect(trendsKey(asAdmin(q))).toBe(trendsKey(q).replace(/^publisher:/, 'admin:'));
+    expect(trendsKey(asAdmin(q))).not.toBe(trendsKey(q));
   });
 
   it('accepts the extra keys a caller owns (the export list)', () => {

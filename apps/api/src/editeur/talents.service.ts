@@ -42,9 +42,10 @@ const accountGate = (viewerId: string) => Prisma.sql`
     SELECT 1 FROM "UserBlock" b
     WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
        OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))`;
-/** The account holds at least one credit that counts (Task 36: on a work that also passes `onWork`, a predicate on `k`). */
-export const hasCredit = (onWork: Prisma.Sql = Prisma.empty) =>
-  Prisma.sql`EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${CREDIT_GATE}${onWork})`;
+/** The account holds at least one credit that counts (Task 36: on a work that also passes `onWork`, a predicate on `k`;
+ *  the admin statistics pass their own `credit` rule, any credit on a public work). */
+export const hasCredit = (onWork: Prisma.Sql = Prisma.empty, credit: Prisma.Sql = CREDIT_GATE) =>
+  Prisma.sql`EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${credit}${onWork})`;
 export const HAS_CREDIT = hasCredit();
 /** Everything the radar asks of a talent shown to this viewer, followers included: the eligibility check and the trends
  *  page's « Nouveaux talents » (Task 34). The ranked page applies the same gates through its CTE joins. */

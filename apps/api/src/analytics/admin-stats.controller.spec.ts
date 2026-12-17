@@ -22,6 +22,8 @@ describe('AdminStatsController', () => {
     const qs = service.stats.mock.calls.map(([q]) => q);
     expect(qs.map((q) => q.period)).toEqual([trendPeriod({}), trendPeriod({ window: '90' }), trendPeriod({ from: '2026-01-01', to: '2026-01-10' })]);
     expect(qs[2]).toMatchObject({ genres: ['Seinen'], format: 'manga' });
+    expect(qs.every((q) => q.scope === 'admin')).toBe(true); // Task 36 fix 2: the server's call
+    expect(() => c.stats({ scope: 'publisher' })).toThrow('Paramètre inconnu : scope.');
     expect(() => c.stats({ window: '14' })).toThrow(new BadRequestException('Période inconnue.'));
     expect(() => c.stats({ sort: 'x' })).toThrow('Paramètre inconnu : sort.');
     expect(() => c.stats({ from: ['2026-01-01'], to: '2026-01-10' })).toThrow('Paramètre invalide : from.');

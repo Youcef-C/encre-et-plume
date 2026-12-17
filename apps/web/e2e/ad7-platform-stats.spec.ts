@@ -44,8 +44,8 @@ async function asStaff(page: Page, role: 'admin' | 'maintainer') {
   await page.route(`${API}/admin/reports/counts`, (route) => route.fulfill({ json: { a_traiter: 0, en_cours: 0, resolu: 0 } }));
   await page.route(`${API}/admin/editor-accounts/counts`, (route) => route.fulfill({ json: { pending: 0 } }));
   await page.route(`${API}/admin/stats?**`, (route) => route.fulfill({ json: STATS }));
-  // Task 36: the Tendances part reads the publishers' endpoint (an admin passes its guard).
-  await page.route(`${API}/editeur/trends?**`, (route) => route.fulfill({ json: TRENDS }));
+  // Task 36 fix 2: the Tendances part reads the admin-scope endpoint, never the publisher view.
+  await page.route(`${API}/admin/stats/trends?**`, (route) => route.fulfill({ json: TRENDS }));
 }
 
 test('an admin reads the headline metrics, the funnel and the audience', async ({ page }) => {

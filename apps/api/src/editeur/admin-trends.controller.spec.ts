@@ -37,6 +37,18 @@ describe('AdminTrendsController (Task 36)', () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, AdminTrendsController)).toEqual([SessionGuard, RolesGuard]);
   });
 
+  it('Task 36 fix 2: GET /admin/stats/trends and every export count in the admin scope, never one from the query', async () => {
+    const trends = { trends: jest.fn().mockResolvedValue({}) };
+    const c = new AdminTrendsController(trends as never, {} as never, {} as never);
+    await c.trendsDashboard({ accountId: 'admin-1' } as never, { window: '7', genre: 'seinen' });
+    expect(trends.trends).toHaveBeenCalledWith(expect.objectContaining({ scope: 'admin', genres: ['Seinen'] }), 'admin-1');
+    expect(() => c.trendsDashboard({ accountId: 'admin-1' } as never, { scope: 'publisher' })).toThrow('Paramètre inconnu : scope.');
+    const t = setup();
+    await t.run({ list: 'daily' });
+    expect(t.trends.daily).toHaveBeenCalledWith(expect.objectContaining({ scope: 'admin' }));
+    await expect(setup().run({ list: 'daily', scope: 'publisher' })).rejects.toThrow('Paramètre inconnu : scope.');
+  });
+
   it('daily series: one line per day of the period with the previous period beside it, logged before the first byte', async () => {
     const t = setup();
     await t.run({ list: 'daily', from: '2026-12-15', to: '2026-12-16', genre: 'seinen', format: 'manga' });

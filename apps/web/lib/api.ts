@@ -226,6 +226,9 @@ export const getAdminStats = (p: TrendsParams = {}): Promise<AdminStats> => {
   const qs = trendsQuery({ ...p, limit: undefined });
   return request<AdminStats>(`/admin/stats${qs ? `?${qs}` : ''}`);
 };
+/** Task 36 fix 2: the admin page's Tendances part, the same response in the `admin` scope (every public work, 18+ and
+ *  withdrawn ones included), which the server picks from the caller's role, never from the query. */
+export const getAdminTrends = (p: TrendsParams): Promise<TrendsResponse> => request<TrendsResponse>(`/admin/stats/trends?${trendsQuery(p)}`);
 /** Task 36: the CSV of one Tendances list over the page's period and filters (admin only; a plain download link). */
 export const trendsExportUrl = (list: TrendExportList, p: TrendsParams): string =>
   `${API_ORIGIN}/admin/stats/trends/export?list=${list}&${trendsQuery({ ...p, limit: undefined })}`;

@@ -4,14 +4,14 @@
 // colour-only), the registered-to-publishing funnel, the F-23 rollup per day, and the 2026-08-05 addendum: top genres,
 // publications per day and per type, the interaction rate of the most read works.
 // Task 36 (owner 2026-12-17): an admin sees at least everything a publisher sees. The Tendances part renders the very
-// sections of /espace-editeur/tendances (components/stats, GET /editeur/trends), with the same period and filters in the
-// URL, plus the CSV exports. The platform part follows the period where its data has a date (audience, publications,
+// sections of /espace-editeur/tendances (components/stats), with the same period and filters in the URL, plus the CSV
+// exports; it reads GET /admin/stats/trends, the same data in the `admin` scope (fix 2: 18+ and withdrawn works count). The platform part follows the period where its data has a date (audience, publications,
 // genres read, the funnel as the cohort of accounts opened in the period); the headline counts and the most read works
 // are lifetime figures and say so. The audience per day and the funnel are charts from the shared kit.
 import Link from 'next/link';
 import { useRef, type ReactNode } from 'react';
 import { TREND_WINDOWS, addDays, type AdminStats, type TrendPeriod } from '@encre-et-plume/shared';
-import { getAdminStats, trendsExportUrl } from '../../lib/api';
+import { getAdminStats, getAdminTrends, trendsExportUrl } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { HBarList, VBarChart, crossesYear, dayLabel } from '../stats/charts';
 import TrendsSections, { Section, TrendsStatus, plural } from '../stats/TrendsSections';
@@ -242,7 +242,8 @@ function Platform({ s, filtered }: { s: AdminStats; filtered: boolean }) {
 
 export default function StatsAdmin() {
   const q = useTrendsQuery();
-  const t = useTrends(q);
+  // Fix 2: the admin scope (every public work, 18+ and withdrawn ones included), so every « lectures » here is one figure.
+  const t = useTrends(q, getAdminTrends);
   const bad = typeof q.period === 'string';
   const stats = useFetchState(() => (bad ? Promise.reject({ statusCode: 400 }) : getAdminStats(q.params)), [bad ? q.period : JSON.stringify(q.params)]);
   // The last figures stay on screen while the next period loads.

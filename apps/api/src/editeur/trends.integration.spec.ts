@@ -9,9 +9,9 @@ process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
 ).replace('localhost:5433', 'localhost:5436');
 
-import type { TrendFigureKey, TrendFormat, TrendsResponse } from '@encre-et-plume/shared';
+import { TREND_FIGURES, type TrendFigureKey, type TrendFormat, type TrendsResponse } from '@encre-et-plume/shared';
 import { TrendsService, changeOf } from './trends.service';
-import { parseTrendsQuery, type TrendsQuery } from './trends-query';
+import { asAdmin, parseTrendsQuery, type TrendsQuery } from './trends-query';
 import { dbUnreachable } from '../prisma/db-gate';
 
 /** The 60 s Redis cache stays out of the way: every call reads the database. */
@@ -121,6 +121,9 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
   let base30: TrendsResponse;
   let baseRoman: TrendsResponse;
   let baseCustom: TrendsResponse;
+  let baseAdmin: TrendsResponse;
+  /** Task 36 fix 2: the admin scope over 7 days, deep enough for every row of this fixture. */
+  const admin7 = () => asAdmin(win(7, { limit: 50 }));
   /** Task 36: « Format : Histoire » (Roman) over 7 days, and a custom 2-day period (3 and 2 days ago). */
   const roman = () => win(7, { format: 'histoire' });
   const custom = () => parseTrendsQuery({ from: iso(3), to: iso(2) });
@@ -155,6 +158,7 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     if (!dbAvailable) return;
     [base7, base30] = [await svc().trends(win(7), randomUUID()), await svc().trends(win(30), randomUUID())];
     [baseRoman, baseCustom] = [await svc().trends(roman(), randomUUID()), await svc().trends(custom(), randomUUID())];
+    baseAdmin = await svc().trends(admin7(), randomUUID());
 
     await person('viewer', { role: 'editor', roles: ['scenariste'] }); // staff, never a creator
     await person('a', { region: 'Bretagne' });
@@ -360,5 +364,32 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     // and it equals the Tendances reads for the same query (one source for « lectures »)
     const t = await svc().trends(win(7, { genres: [G1] }), A['viewer']!);
     expect(t.genreShares.find((g) => g.genre === G1)?.reads).toBe(130 * K + 7);
+  });
+
+  it('Task 36 fix 2: the admin scope sees at least what publishers see; 18+, withdrawn and retired-credit works only there', async () => {
+    if (!dbAvailable) return;
+    const pub = await svc().trends(win(7, { limit: 50 }), A['viewer']!);
+    const adm = await svc().trends(admin7(), A['viewer']!);
+    const delta = (r: TrendsResponse, base: TrendsResponse, k: TrendFigureKey) => fig(r, k).value - fig(base, k).value;
+    // adult (18+), optout (withdrawn from the editor space), ret (a retired credit only) and gone (its creator deleted):
+    // 1 000 × K reads each, counted for the admin only; the draft and the taken-down work for nobody
+    expect(delta(adm, baseAdmin, 'reads')).toBe(delta(pub, base7, 'reads') + 4 * 1000 * K);
+    expect([delta(adm, baseAdmin, 'works'), delta(adm, baseAdmin, 'chapters'), delta(adm, baseAdmin, 'reviews'), delta(adm, baseAdmin, 'creators')]).toEqual([11, 3, 11, 6]);
+    for (const k of TREND_FIGURES) expect(fig(adm, k).value).toBeGreaterThanOrEqual(fig(pub, k).value);
+    const titles = (r: TrendsResponse) => r.acceleratingTitles.map((x) => x.slug).filter((slug) => slug.startsWith(`t34-${t}-`));
+    expect(titles(adm)).toEqual(expect.arrayContaining([s('adult'), s('optout'), s('ret'), s('gone')]));
+    for (const k of ['adult', 'optout', 'ret', 'gone']) expect(titles(pub)).not.toContain(s(k));
+    for (const k of ['hidden', 'draft']) expect(titles(adm)).not.toContain(s(k));
+    expect(day(adm, 2).reads - day(baseAdmin, 2).reads).toBe(100 * K + 20 + 4 * 1000 * K);
+    // new talents: no follower asked (e), only the admin's own blocks (d blocked the viewer, not the reverse), the deleted
+    // account out (gone), first publication inside the period (not b, not old)
+    const talents = (r: TrendsResponse) => r.newTalents.map((x) => x.slug).filter((slug) => slug.startsWith(`t34-${t}-`));
+    expect(talents(adm).sort()).toEqual(['a', 'adult', 'c', 'd', 'e', 'ret'].map(s).sort());
+    expect(talents(pub).sort()).toEqual(['a', 'c'].map(s).sort());
+    await prisma.userBlock.create({ data: { blockerId: A['viewer']!, blockedId: A['e']!, kind: 'block' } });
+    expect(talents(await svc().trends(admin7(), A['viewer']!))).not.toContain(s('e')); // this admin's own block is kept
+    // where the talents are: a, b, old, ret (retired credit) and adult (18+ credit) for the admin; gone stays out
+    expect(region(adm, 'Bretagne') - region(baseAdmin, 'Bretagne')).toBe(5);
+    expect(region(pub, 'Bretagne') - region(base7, 'Bretagne')).toBe(3);
   });
 });

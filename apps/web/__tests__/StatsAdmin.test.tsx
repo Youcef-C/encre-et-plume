@@ -16,7 +16,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/admin/statistiques',
   useSearchParams: () => sp,
 }));
-const api = vi.hoisted(() => ({ getAdminStats: vi.fn(), getTrends: vi.fn() }));
+const api = vi.hoisted(() => ({ getAdminStats: vi.fn(), getAdminTrends: vi.fn(), getTrends: vi.fn() }));
 vi.mock('../lib/api', async (orig) => ({ ...(await orig<typeof import('../lib/api')>()), ...api }));
 
 const n = (s: string | null | undefined) => (s ?? '').replace(/\s/g, ' ');
@@ -52,6 +52,7 @@ beforeEach(() => {
   sp = new URLSearchParams();
   push.mockClear();
   api.getAdminStats.mockReset().mockResolvedValue(stats);
+  api.getAdminTrends.mockReset().mockResolvedValue(trends);
   api.getTrends.mockReset().mockResolvedValue(trends);
 });
 
@@ -151,8 +152,10 @@ describe('StatsAdmin, Task 36: everything Tendances shows, and more', () => {
     for (const name of TENDANCES) expect(screen.getByRole('region', { name })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '30 j' })).toHaveAttribute('aria-pressed', 'true');
     for (const name of ['7 j', '90 j', '12 mois', 'Personnalisée']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
-    expect(api.getTrends).toHaveBeenCalledWith({ window: 30, genre: [], limit: 20 });
+    expect(api.getAdminTrends).toHaveBeenCalledWith({ window: 30, genre: [], limit: 20 });
     expect(api.getAdminStats).toHaveBeenCalledWith(expect.objectContaining({ window: 30 }));
+    // fix 2: the admin scope endpoint, never the publisher view
+    expect(api.getTrends).not.toHaveBeenCalled();
     const src = readFileSync(join(__dirname, '../components/admin/StatsAdmin.tsx'), 'utf8');
     expect(src).toContain("from '../stats/TrendsSections'");
     expect(src).toContain("from '../stats/TrendsToolbar'");
@@ -164,7 +167,7 @@ describe('StatsAdmin, Task 36: everything Tendances shows, and more', () => {
     const { unmount } = render(<StatsAdmin />);
     expect(await screen.findByLabelText('Audience sur 90 jours', { selector: 'dl' })).toBeInTheDocument();
     expect(api.getAdminStats).toHaveBeenCalledWith(expect.objectContaining({ window: 90 }));
-    expect(api.getTrends).toHaveBeenCalledWith(expect.objectContaining({ window: 90 }));
+    expect(api.getAdminTrends).toHaveBeenCalledWith(expect.objectContaining({ window: 90 }));
     unmount();
 
     sp = new URLSearchParams('days=365');
@@ -203,7 +206,7 @@ describe('StatsAdmin, Task 36: everything Tendances shows, and more', () => {
     expect(alerts.some((a) => a.textContent!.includes('Le début de la période doit précéder sa fin.'))).toBe(true);
     expect(screen.getByRole('button', { name: 'Réinitialiser les filtres' })).toBeInTheDocument();
     expect(api.getAdminStats).not.toHaveBeenCalled();
-    expect(api.getTrends).not.toHaveBeenCalled();
+    expect(api.getAdminTrends).not.toHaveBeenCalled();
   });
 
   it('headings nest: the page h2, the parts h3, their sections h4, the audience charts h5', async () => {

@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { addDays } from '@encre-et-plume/shared';
 import { changeOf, sharesOf, TrendsService } from './trends.service';
 import { CREATOR_ACCOUNT_GATE, HAS_CREDIT, talentGate } from './talents.service';
-import { parseTrendsQuery, trendsKey, type TrendsQuery } from './trends-query';
+import { asAdmin, parseTrendsQuery, trendsKey, type TrendsQuery } from './trends-query';
 
 describe('Task 34 trends helpers', () => {
   it('changeOf: the real change, and none under TREND_MIN_READS before (the tile then says the previous value in words)', () => {
@@ -128,5 +128,34 @@ describe('TrendsService statements (Task 34)', () => {
     expect(sql.sql).toContain('"DailyStat"');
     expect(sql.sql).toContain('k."genre" IN');
     expect(sql.values).toEqual(expect.arrayContaining(['Seinen', q.period.from, addDays(q.period.to, 1), 8, 5]));
+  });
+
+  it('Task 36 fix 2: the admin scope counts every public work (18+ and opted-out included), drops the radar gates, keeps the admin\'s own blocks', async () => {
+    const pub = await statements(parseTrendsQuery({ window: '7' }, now));
+    const adm = await statements(asAdmin(parseTrendsQuery({ window: '7' }, now)));
+    expect(adm).toHaveLength(7);
+    const all = (qs: Prisma.Sql[]) => qs.map((s) => `${s.sql} ${JSON.stringify(s.values)}`).join('\n'); // the opt-out key is a bound value
+    for (const gate of ['"audienceRating" <>', 'espace_editeurs', '"retiredAt" IS NULL']) {
+      expect(all(pub)).toContain(gate);
+      expect(all(adm)).not.toContain(gate);
+    }
+    for (const s of adm) if (!s.sql.includes(`'creators'`) || s.sql.includes(`'works'`)) expect(s.sql).toContain(`"moderationStatus" = 'visible'`); // taken-down works stay out
+    const talents = adm.find((s) => s.sql.includes('WITH first AS'))!;
+    expect(talents.sql).toContain(CREATOR_ACCOUNT_GATE.sql); // deleted accounts stay out
+    expect(talents.sql).not.toContain('"Follow" fo'); // no follower asked
+    expect(talents.sql).toContain('b."blockerId" = '); // the admin's own blocks only
+    expect(talents.sql).not.toContain('b."blockerId" = a."id"');
+    expect(talents.values).toContain('ed1');
+    expect(adm.find((s) => s.sql.includes('GROUP BY p."region"'))!.sql).toContain(CREATOR_ACCOUNT_GATE.sql);
+  });
+
+  it('Task 36 fix 2: the cache keeps the scopes apart', async () => {
+    const redis = noCache();
+    const svc = new TrendsService({ $queryRaw: jest.fn().mockResolvedValue([]) } as never, redis as never);
+    const q = parseTrendsQuery({ window: '7' }, now);
+    await svc.trends(q, 'a1');
+    await svc.trends(asAdmin(q), 'a1');
+    expect(redis.set.mock.calls.map(([k]) => k)).toEqual([`trends:a1:${trendsKey(q)}`, `trends:a1:${trendsKey(asAdmin(q))}`]);
+    expect(redis.set.mock.calls[0][0]).not.toBe(redis.set.mock.calls[1][0]);
   });
 });

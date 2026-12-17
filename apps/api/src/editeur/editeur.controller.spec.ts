@@ -105,6 +105,14 @@ describe('GET /editeur/trends access (PE-5)', () => {
     expect(() => c.trendsDashboard({ accountId: 'ed-1' } as never, { window: '14' })).toThrow(BadRequestException);
     expect(trends.trends).toHaveBeenCalledTimes(1);
   });
+
+  it('Task 36 fix 2: always the publisher scope, an admin calling it included; no query param can change it', () => {
+    const trends = { trends: jest.fn().mockResolvedValue({}) };
+    const c = new EditeurController({} as never, {} as never, {} as never, trends as never, {} as never);
+    void c.trendsDashboard({ accountId: 'admin-1' } as never, {});
+    expect(trends.trends.mock.calls[0][0].scope).toBe('publisher');
+    expect(() => c.trendsDashboard({ accountId: 'admin-1' } as never, { scope: 'admin' })).toThrow('Paramètre inconnu : scope.');
+  });
 });
 
 describe('MyContractsController guard stack (PE-4)', () => {

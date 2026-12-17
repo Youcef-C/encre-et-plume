@@ -67,14 +67,15 @@ const START: Record<RankList, number> = { genres: TRENDS_LIMIT, titles: TRENDS_L
 /**
  * The trends of the query, and the rows each ranked list shows. The request asks ten rows beyond the deepest list (capped at
  * 50), so « Afficher plus » shows only when more rows exist and its next ten are already on screen. The last answer stays
- * on screen while the next one loads (no blank page on a filter change), never after an error.
+ * on screen while the next one loads (no blank page on a filter change), never after an error. `load` is the endpoint: the
+ * publisher view (GET /editeur/trends) by default, the admin page passes its own (GET /admin/stats/trends, admin scope).
  */
-export function useTrends(q: TrendsQueryState) {
+export function useTrends(q: TrendsQueryState, load: (p: TrendsParams) => Promise<TrendsResponse> = getTrends) {
   const [shown, setShown] = useState(START);
   const limit = Math.min(TRENDS_LIMIT_MAX, Math.max(...Object.values(shown)) + TRENDS_LIMIT);
   const p = { ...q.params, limit };
   const feed = useFetchState<TrendsResponse>(
-    () => (typeof q.period === 'string' ? Promise.reject({ statusCode: 400, message: q.period }) : getTrends(p)),
+    () => (typeof q.period === 'string' ? Promise.reject({ statusCode: 400, message: q.period }) : load(p)),
     [JSON.stringify(p), typeof q.period === 'string' ? q.period : ''],
   );
   const last = useRef<TrendsResponse | null>(null);

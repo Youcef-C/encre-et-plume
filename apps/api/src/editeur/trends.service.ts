@@ -50,6 +50,11 @@ const CACHE_TTL_S = 60;
 const COUNTED_WORK = Prisma.sql`${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}
   AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Account" a ON a."id" = wc."accountId"
               WHERE wc."workId" = k."id" AND wc."retiredAt" IS NULL AND a."deletedAt" IS NULL)`;
+/** Task 36 fix 2: a work the admin scope counts: public (published, not taken down), 18+ and opted-out ones included. */
+const ADMIN_WORK = publicContentSql('k');
+/** The works a query counts, its scope's gate and its filters (`k` = the Work alias). */
+const countedWork = (q: TrendsQuery) => Prisma.sql`${q.scope === 'admin' ? ADMIN_WORK : COUNTED_WORK}${workFilter(q)}`;
+
 /** Task 36: the « Genre » and « Format » filters on the Work aliased `k`, nothing when unset. Manga = Manga and One-shot,
  *  Histoire = Roman (an illustration collection is neither, so either format leaves it out). */
 export function workFilter(q: Pick<TrendsQuery, 'genres' | 'format'>): Prisma.Sql {
@@ -82,6 +87,9 @@ const counts = (col: Prisma.Sql, b: Bounds) =>
  * nothing here is per-reader. Task 34 adds the figures around the two lists, each one statement, same windows.
  * Task 36: any period of finished days (presets or from/to, `trendPeriod`), the « Genre » / « Format » filters on every
  * statement that has a work to filter, and the ranked lists' depth; the section methods are public for the admin exports.
+ * Fix 2: `q.scope`: `publisher` keeps the rules above (and the radar's gates for talents); `admin` (the admin endpoints
+ * only) counts every public work, 18+ and opted-out ones included, keeps deleted accounts out and only the admin's own
+ * blocks for « Nouveaux talents ».
  *
  * ponytail: seven statements per request behind a 60 s Redis cache per viewer and query (`newTalents` follows the viewer's
  * blocks, so an entry is never shared between viewers); the full scans are the reviews by date, the `first` CTE of
@@ -109,7 +117,7 @@ export class TrendsService {
         GROUP BY ds."dim"
       ) s
       JOIN "Work" k ON k."id"::text = s."dim"
-      WHERE ${COUNTED_WORK}${workFilter(q)}`;
+      WHERE ${countedWork(q)}`;
   }
 
   /** 60 s, fail-open (RedisService treats an outage as a miss), keyed by the viewer and the normalised query. */
@@ -225,7 +233,7 @@ export class TrendsService {
    *  so): this period and the one before, one statement. */
   private figures(q: TrendsQuery): Promise<{ key: TrendFigureKey; recent: number; prior: number }[]> {
     const b = boundsOf(q);
-    const counted = Prisma.sql`${COUNTED_WORK}${workFilter(q)}`;
+    const counted = countedWork(q);
     return this.prisma.$queryRaw(Prisma.sql`
       SELECT 'works' AS key, ${counts(Prisma.sql`k."publishedAt"`, b)}
       FROM "Work" k WHERE ${between(Prisma.sql`k."publishedAt"`, b.prev, b.end)} AND ${counted}
@@ -253,7 +261,7 @@ export class TrendsService {
       LEFT JOIN (
         SELECT ds."day", sum(ds."value") AS reads
         FROM "DailyStat" ds JOIN "Work" k ON k."id"::text = ds."dim"
-        WHERE ds."metric" = 'reads' AND ds."dim" <> '' AND ${between(Prisma.sql`ds."day"`, b.prev, b.end)} AND ${COUNTED_WORK}${workFilter(q)}
+        WHERE ds."metric" = 'reads' AND ds."dim" <> '' AND ${between(Prisma.sql`ds."day"`, b.prev, b.end)} AND ${countedWork(q)}
         GROUP BY ds."day"
       ) r ON r."day" = g.day::date
       ORDER BY g.day`);
@@ -264,7 +272,8 @@ export class TrendsService {
    * Creators whose first published work (any credit, any work ever published) falls inside the period and whom the radar
    * would show this viewer (its whole `talentGate`: a counted credit, at least one follower, no block either way),
    * ranked by the follows they received inside the period. With a filter, only creators holding a counted credit on a
-   * matching work.
+   * matching work. Admin scope (Task 36 fix 2): a live creator account with any credit on a public work, no follower
+   * asked, and only the creators this admin has blocked or muted left out.
    */
   async newTalents(q: TrendsQuery, viewerId: string): Promise<NewTalentDto[]> {
     const b = boundsOf(q);
@@ -284,7 +293,12 @@ export class TrendsService {
       FROM first fi
       JOIN "Account" a ON a."id" = fi.id
       JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE ${between(Prisma.sql`fi.at`, b.start, b.end)} AND ${talentGate(viewerId)}${filter === Prisma.empty ? Prisma.empty : Prisma.sql` AND ${hasCredit(filter)}`}
+      WHERE ${between(Prisma.sql`fi.at`, b.start, b.end)} AND ${
+        q.scope === 'admin'
+          ? Prisma.sql`${CREATOR_ACCOUNT_GATE} AND ${hasCredit(filter, ADMIN_WORK)}
+              AND NOT EXISTS (SELECT 1 FROM "UserBlock" b WHERE b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")`
+          : Prisma.sql`${talentGate(viewerId)}${filter === Prisma.empty ? Prisma.empty : Prisma.sql` AND ${hasCredit(filter)}`}`
+      }
       ORDER BY gained DESC, fi.at DESC, a."id"
       LIMIT ${q.limit}`);
     return rows.map((r) => ({
@@ -307,7 +321,7 @@ export class TrendsService {
              ((avg(r."storyRating") + avg(r."artRating")) / 2)::float8 AS average
       FROM "Review" r JOIN "Work" k ON k."id" = r."workId" LEFT JOIN "Account" ra ON ra."id" = r."authorId"
       WHERE r."status" = 'visible' AND (r."authorId" IS NULL OR ra."deletedAt" IS NULL)
-        AND ${between(Prisma.sql`r."createdAt"`, b.start, b.end)} AND ${COUNTED_WORK}${workFilter(q)}
+        AND ${between(Prisma.sql`r."createdAt"`, b.start, b.end)} AND ${countedWork(q)}
       GROUP BY k."id"
       HAVING count(*) >= ${TOP_RATED_MIN_REVIEWS}
       ORDER BY average DESC, reviews DESC, k."id"
@@ -321,7 +335,8 @@ export class TrendsService {
     return this.prisma.$queryRaw(Prisma.sql`
       SELECT p."region", count(*)::int AS creators
       FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE p."country" = 'FR' AND p."region" IS NOT NULL AND ${CREATOR_ACCOUNT_GATE} AND ${hasCredit(workFilter(q))}
+      WHERE p."country" = 'FR' AND p."region" IS NOT NULL AND ${CREATOR_ACCOUNT_GATE}
+        AND ${q.scope === 'admin' ? hasCredit(workFilter(q), ADMIN_WORK) : hasCredit(workFilter(q))}
       GROUP BY p."region"
       ORDER BY creators DESC, p."region"
       LIMIT ${q.limit}`);
