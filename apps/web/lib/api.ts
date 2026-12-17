@@ -198,9 +198,37 @@ export const getQueueHealth = (): Promise<QueueHealthResponse> =>
   request<QueueHealthResponse>('/admin/queues/health');
 
 // ─── Platform stats (AD-7, admin only) ───────────────────────────────────────
-import type { AdminStats } from '@encre-et-plume/shared';
+import type { AdminStats, TrendExportList } from '@encre-et-plume/shared';
 
-export const getAdminStats = (): Promise<AdminStats> => request<AdminStats>('/admin/stats');
+/** Task 36: the statistics query: a period preset (`window`) or `from`/`to`, the « Genre » ids and « Format » filters, and
+ *  the ranked lists' rows. GET /editeur/trends takes all of it, GET /admin/stats only the period, the exports no `limit`. */
+export interface TrendsParams {
+  window?: number;
+  from?: string;
+  to?: string;
+  genre?: string[];
+  format?: string;
+  limit?: number;
+}
+export function trendsQuery(p: TrendsParams): string {
+  const qs = new URLSearchParams();
+  if (p.from && p.to) {
+    qs.set('from', p.from);
+    qs.set('to', p.to);
+  } else if (p.window) qs.set('window', String(p.window));
+  if (p.genre?.length) qs.set('genre', p.genre.join(','));
+  if (p.format) qs.set('format', p.format);
+  if (p.limit) qs.set('limit', String(p.limit));
+  return qs.toString();
+}
+
+export const getAdminStats = (p: TrendsParams = {}): Promise<AdminStats> => {
+  const qs = trendsQuery({ window: p.window, from: p.from, to: p.to });
+  return request<AdminStats>(`/admin/stats${qs ? `?${qs}` : ''}`);
+};
+/** Task 36: the CSV of one Tendances list over the page's period and filters (admin only; a plain download link). */
+export const trendsExportUrl = (list: TrendExportList, p: TrendsParams): string =>
+  `${API_ORIGIN}/admin/stats/trends/export?list=${list}&${trendsQuery({ ...p, limit: undefined })}`;
 
 // ─── Admin users (AD-1) ───────────────────────────────────────────────────────
 import type { AccountSummary as AdminAccountSummary, BanRequest, UnbanRequest, UserRole as AdminUserRole } from '@encre-et-plume/shared';
@@ -1967,7 +1995,7 @@ export const heartComment = (id: string, on: boolean): Promise<CommentHeartRespo
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
 
 // ─── PE-1 editor space access ─────────────────────────────────────────────────
-import type { CreateEditorVerificationRequest, EditorAccessDto, EditorialLineDto, EditorVerificationRequestDto, TalentsResponse, TrendWindow, TrendsResponse } from '@encre-et-plume/shared';
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorialLineDto, EditorVerificationRequestDto, TalentsResponse, TrendsResponse } from '@encre-et-plume/shared';
 
 /** PE-2: the talent radar (verified editors only). */
 export const getTalents = (query: URLSearchParams): Promise<TalentsResponse> =>
@@ -1978,9 +2006,9 @@ export const getEditorialLine = (): Promise<EditorialLineDto> => request<Editori
 export const setEditorialLine = (tags: string[]): Promise<EditorialLineDto> =>
   request<EditorialLineDto>('/editeur/editorial-line', { method: 'PUT', body: JSON.stringify({ tags }) });
 
-/** PE-5: rising genres and accelerating titles over a 7 or 30 day window (verified editors only). */
-export const getTrends = (window: TrendWindow): Promise<TrendsResponse> =>
-  request<TrendsResponse>(`/editeur/trends?window=${window}`);
+/** PE-5: rising genres, accelerating titles and the statistics around them (verified editors and admins). Task 36: any
+ *  period, the filters and the ranked lists' rows (TrendsParams). */
+export const getTrends = (p: TrendsParams): Promise<TrendsResponse> => request<TrendsResponse>(`/editeur/trends?${trendsQuery(p)}`);
 
 /** PE-3: the editor's private shortlist (same row shape and query as the radar). */
 export const getShortlist = (query: URLSearchParams): Promise<TalentsResponse> =>

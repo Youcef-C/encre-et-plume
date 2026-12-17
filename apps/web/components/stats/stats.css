@@ -34,6 +34,102 @@
   }
 }
 
+/* The period and filters band; everything wraps on a phone, tap targets stay 44px. */
+.st-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 16px;
+}
+.st-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.st-tap {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 12px;
+  padding: 9px 13px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.st-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.st-dates label,
+.st-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 0;
+}
+.st-dates .ep-input {
+  min-height: 44px;
+}
+.st-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--red-text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.st-chips {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A section's head: title, note, then the CSV link pushed to the end. */
+.st-head {
+  padding: 12px 16px;
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.st-note {
+  font-size: 12px;
+  color: var(--muted2);
+}
+.st-export {
+  margin-left: auto;
+}
+.st-none {
+  padding: 18px 16px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.st-more {
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+@media (min-width: 1024px) and (pointer: fine) {
+  /* Dense desktop, like the admin tables; touch keeps 44px. */
+  .st-more .st-tap,
+  .st-head .st-tap {
+    min-height: 28px;
+    padding: 4px 10px;
+  }
+}
+
 /* Vertical bars: a 44px y-axis beside a fluid plot. */
 .st-vchart {
   padding: 16px;

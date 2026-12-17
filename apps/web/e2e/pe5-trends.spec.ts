@@ -16,8 +16,9 @@ const EMPTY_STATS = {
   talentRegions: [],
   formats: [],
 };
+const period = (days: number) => ({ from: '2026-11-17', to: '2026-12-16', days, prevFrom: '2026-10-18', prevTo: '2026-11-16' });
 const TRENDS = {
-  window: 30,
+  period: period(30),
   risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200, isNew: false }],
   acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340, isNew: false }],
   // Task 34: the statistics around the lists.
@@ -48,14 +49,17 @@ test('shows rising genres and accelerating titles, and the 7 j window refetches'
   await page.route(`${API}/editeur/trends?**`, (route) => {
     const w = new URL(route.request().url()).searchParams.get('window');
     windows.push(w);
-    return route.fulfill({ json: { ...TRENDS, window: Number(w) } });
+    return route.fulfill({ json: { ...TRENDS, period: period(Number(w)) } });
   });
   await page.goto('/espace-editeur/tendances');
   await expect(page.getByRole('heading', { name: 'Tendances' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Les Marées' })).toBeVisible();
   await expect(page.getByLabel('Plus 24 pour cent sur 30 jours')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Chiffres clés' })).toContainText('Lectures');
-  await expect(page.getByRole('img', { name: /138 lectures sur 30 jours/ })).toBeVisible();
+  await expect(page.getByRole('group', { name: /138 lectures sur 30 jours/ })).toBeVisible();
+  // Task 36: the shared chart kit, red on hover with a tooltip
+  await page.getByRole('img', { name: /^16 déc\./ }).hover();
+  await expect(page.getByRole('tooltip')).toContainText('98 lectures');
   await expect(page.getByRole('link', { name: 'Nadia Benali' })).toHaveAttribute('href', '/nadia');
   await expect(page.getByRole('link', { name: 'Brume' })).toHaveAttribute('href', '/oeuvre/brume');
   await page.getByRole('button', { name: '7 j' }).click();
@@ -67,7 +71,7 @@ test('empty state and error with retry', async ({ page }) => {
   await asEditor(page);
   let fail = true;
   await page.route(`${API}/editeur/trends?**`, (route) =>
-    fail ? route.fulfill({ status: 403, json: { statusCode: 403, message: 'Interdit' } }) : route.fulfill({ json: { window: 30, risingGenres: [], acceleratingTitles: [], ...EMPTY_STATS } }),
+    fail ? route.fulfill({ status: 403, json: { statusCode: 403, message: 'Interdit' } }) : route.fulfill({ json: { period: period(30), risingGenres: [], acceleratingTitles: [], ...EMPTY_STATS } }),
   );
   await page.goto('/espace-editeur/tendances');
   await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toContainText('Impossible de charger les tendances.');

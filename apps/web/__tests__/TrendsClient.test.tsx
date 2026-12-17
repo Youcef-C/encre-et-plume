@@ -1,10 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { TrendsResponse } from '@encre-et-plume/shared';
+import { trendPeriod, type TrendPeriod, type TrendsResponse } from '@encre-et-plume/shared';
 
+let sp = new URLSearchParams();
+const push = vi.fn((url: string) => {
+  sp = new URLSearchParams(url.split('?')[1] ?? '');
+});
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push, replace: push }),
+  usePathname: () => '/espace-editeur/tendances',
+  useSearchParams: () => sp,
+}));
 vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTrends: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -54,7 +63,13 @@ const noStats = {
   formats: [],
 };
 
-beforeEach(() => vi.mocked(api.getTrends).mockReset());
+beforeEach(() => {
+  vi.mocked(api.getTrends).mockReset();
+  sp = new URLSearchParams();
+  push.mockClear();
+});
+const titles = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ workId: `w${i}`, slug: `t${i}`, title: `Titre ${String(i).padStart(2, '0')}`, genre: 'Seinen', acceleration: 100 - i, reads: (i * 37) % 11, isNew: false }));
 
 describe('TrendsClient (PE-5)', () => {
   it('ranks genres and titles with the delta as text, 30 j by default', async () => {
@@ -63,19 +78,121 @@ describe('TrendsClient (PE-5)', () => {
     expect(await screen.findByRole('link', { name: 'Les Marées' })).toHaveAttribute('href', '/oeuvre/les-marees');
     expect(screen.getByLabelText('Plus 24 pour cent sur 30 jours')).toBeInTheDocument();
     expect(screen.getByLabelText('Plus 58 pour cent sur 30 jours')).toBeInTheDocument();
-    expect(api.getTrends).toHaveBeenCalledWith(30);
+    // ten rows shown per list, ten more asked so « Afficher plus » knows whether there are any
+    expect(api.getTrends).toHaveBeenCalledWith({ window: 30, genre: [], limit: 20 });
     expect(screen.getByRole('button', { name: '30 j' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByText('Espace édition')).toBeNull(); // Task 23 polish: the side panel names the space
   });
 
-  it('refetches when the window changes', async () => {
+  it('refetches when the window changes, the period in the URL', async () => {
     const user = userEvent.setup();
     vi.mocked(api.getTrends).mockResolvedValue(data());
-    render(<TrendsClient />);
+    const { rerender } = render(<TrendsClient />);
     await screen.findByRole('link', { name: 'Les Marées' });
+    expect(screen.getAllByRole('button', { pressed: false }).map((b) => b.textContent)).toEqual(expect.arrayContaining(['7 j', '90 j', '12 mois', 'Personnalisée']));
     await user.click(screen.getByRole('button', { name: '7 j' }));
-    expect(api.getTrends).toHaveBeenLastCalledWith(7);
+    expect(push).toHaveBeenLastCalledWith('/espace-editeur/tendances?days=7', { scroll: false });
+    rerender(<TrendsClient />);
+    expect(api.getTrends).toHaveBeenLastCalledWith({ window: 7, genre: [], limit: 20 });
     expect(await screen.findByRole('button', { name: '7 j' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: '30 j' }));
+    expect(push).toHaveBeenLastCalledWith('/espace-editeur/tendances', { scroll: false }); // the default keeps the URL clean
+  });
+
+  it('Task 36: period and filters round-trip through the URL; removing a genre chip or a preset keeps the rest', async () => {
+    const user = userEvent.setup();
+    sp = new URLSearchParams('days=90&genre=seinen,josei&format=manga');
+    vi.mocked(api.getTrends).mockResolvedValue(data());
+    const { rerender } = render(<TrendsClient />);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    expect(api.getTrends).toHaveBeenCalledWith({ window: 90, genre: ['seinen', 'josei'], format: 'manga', limit: 20 });
+    expect(screen.getByRole('button', { name: '90 j' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^Genre \(2\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Format' })).toHaveTextContent('Manga');
+    const chips = within(screen.getByRole('list', { name: 'Genres choisis' }));
+    expect(chips.getAllByRole('listitem').map((c) => c.textContent)).toEqual(['Seinen', 'Josei']);
+    await user.click(chips.getAllByRole('button')[0]!);
+    expect(push).toHaveBeenLastCalledWith('/espace-editeur/tendances?days=90&genre=josei&format=manga', { scroll: false });
+    rerender(<TrendsClient />);
+    expect(api.getTrends).toHaveBeenLastCalledWith({ window: 90, genre: ['josei'], format: 'manga', limit: 20 });
+    // a filter a section cannot apply says so: the creator accounts opened have no work
+    expect(within(section('Chiffres clés')).getByText("Genre et format ne s'appliquent pas à ce chiffre.")).toBeInTheDocument();
+  });
+
+  it('Task 36: « Personnalisée » starts from the period on screen; two valid dates apply at once, a bad pair says why', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTrends).mockResolvedValue(data());
+    const { rerender } = render(<TrendsClient />);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    await user.click(screen.getByRole('button', { name: 'Personnalisée' }));
+    const p = trendPeriod({}) as TrendPeriod;
+    expect(push).toHaveBeenLastCalledWith(`/espace-editeur/tendances?from=${p.from}&to=${p.to}`, { scroll: false });
+    sp = new URLSearchParams('from=2026-12-01&to=2026-12-10');
+    rerender(<TrendsClient />);
+    expect(api.getTrends).toHaveBeenLastCalledWith({ from: '2026-12-01', to: '2026-12-10', genre: [], limit: 20 });
+    expect(screen.getByRole('button', { name: 'Personnalisée' })).toHaveAttribute('aria-pressed', 'true');
+    const to = screen.getByLabelText('Au');
+    expect(screen.getByLabelText('Du')).toHaveValue('2026-12-01');
+    push.mockClear();
+    fireEvent.change(to, { target: { value: '2026-11-20' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Le début de la période doit précéder sa fin.');
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.change(to, { target: { value: '2026-12-05' } });
+    expect(push).toHaveBeenLastCalledWith('/espace-editeur/tendances?from=2026-12-01&to=2026-12-05', { scroll: false });
+  });
+
+  it('Task 36: a hand-edited URL the API would refuse shows why, with a reset, and asks nothing', async () => {
+    const user = userEvent.setup();
+    sp = new URLSearchParams('days=14&genre=seinen');
+    render(<TrendsClient />);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Ces filtres ne sont pas valides.');
+    expect(alert).toHaveTextContent('Période inconnue.');
+    expect(api.getTrends).not.toHaveBeenCalled();
+    await user.click(within(alert).getByRole('button', { name: 'Réinitialiser les filtres' }));
+    expect(push).toHaveBeenLastCalledWith('/espace-editeur/tendances', { scroll: false });
+  });
+
+  it('Task 36: a ranked list is a table sorted by its server ranking; headers sort on click and Enter', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTrends).mockResolvedValue(data({ acceleratingTitles: titles(3) }));
+    render(<TrendsClient />);
+    const table = within(await screen.findByRole('table', { name: 'Titres en accélération' }));
+    const names = () => table.getAllByRole('link').map((a) => a.textContent);
+    const head = (name: string) => table.getByRole('columnheader', { name: new RegExp(`^${name}`) });
+    expect(head('Accélération')).toHaveAttribute('aria-sort', 'descending');
+    expect(names()).toEqual(['Titre 00', 'Titre 01', 'Titre 02']);
+    await user.click(within(head('Lectures')).getByRole('button'));
+    expect(head('Lectures')).toHaveAttribute('aria-sort', 'descending'); // reads 0, 4, 8: largest first
+    expect(head('Accélération')).not.toHaveAttribute('aria-sort');
+    expect(names()).toEqual(['Titre 02', 'Titre 01', 'Titre 00']);
+    within(head('Lectures')).getByRole('button').focus();
+    await user.keyboard('{Enter}');
+    expect(head('Lectures')).toHaveAttribute('aria-sort', 'ascending');
+    expect(names()).toEqual(['Titre 00', 'Titre 01', 'Titre 02']);
+    await user.click(within(head('Titre')).getByRole('button'));
+    expect(head('Titre')).toHaveAttribute('aria-sort', 'ascending'); // text: A to Z first
+  });
+
+  it('Task 36: « Afficher plus » adds ten rows (already loaded) and asks ten beyond; gone when nothing is left', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTrends).mockResolvedValue(data({ acceleratingTitles: titles(14) }));
+    render(<TrendsClient />);
+    const region = within(await screen.findByRole('region', { name: 'Titres en accélération' }));
+    expect(region.getAllByRole('link')).toHaveLength(10);
+    await user.click(region.getByRole('button', { name: 'Afficher plus' }));
+    expect(region.getAllByRole('link')).toHaveLength(14);
+    expect(api.getTrends).toHaveBeenLastCalledWith({ window: 30, genre: [], limit: 30 });
+    expect(region.queryByRole('button', { name: 'Afficher plus' })).toBeNull();
+    // the other lists keep their ten
+    expect(within(section('Genres en hausse')).queryByRole('button', { name: 'Afficher plus' })).toBeNull();
+  });
+
+  it('Task 36: the sections come from the shared components (the admin page renders the same ones)', () => {
+    const src = readFileSync(join(__dirname, '../components/espace-editeur/TrendsClient.tsx'), 'utf8');
+    expect(src).toContain("from '../stats/TrendsSections'");
+    expect(src).toContain("from '../stats/TrendsToolbar'");
+    expect(src).not.toContain('exportHref'); // publishers keep the screen view
   });
 
   it('shows « Nouveau » for a title with no reads before, and a line for the empty section', async () => {
@@ -125,9 +242,17 @@ describe('TrendsClient (PE-5)', () => {
   it('lectures par jour: one bar per day, the previous window outlined, a text summary and a hidden table', async () => {
     vi.mocked(api.getTrends).mockResolvedValue(data());
     render(<TrendsClient />);
-    const chart = await screen.findByRole('img', { name: /138 lectures sur 30 jours, contre 60 sur les 30 jours précédents/ });
+    const chart = await screen.findByRole('group', { name: /138 lectures sur 30 jours, contre 60 sur les 30 jours précédents/ });
     expect(chart).toHaveAccessibleName(expect.stringContaining('Jour le plus lu : 16 déc. (98 lectures)'));
-    expect(chart.querySelectorAll('[data-bar]')).toHaveLength(3);
+    // Task 36: the shared chart kit, one named bar per day with its hover
+    expect(within(chart).getAllByRole('img').map((b) => b.getAttribute('aria-label'))).toEqual([
+      '14 déc. : 40 lectures, période précédente : 10',
+      '15 déc. : 0 lecture, période précédente : 30',
+      '16 déc. : 98 lectures, période précédente : 20',
+    ]);
+    await userEvent.setup().hover(within(chart).getAllByRole('img')[2]!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('16 déc.98 lecturesPériode précédente : 20');
+    expect(chart.querySelectorAll('.st-yaxis text')).toHaveLength(6); // 0, 20 … 100
     const table = within(within(section('Lectures par jour')).getByRole('table', { name: 'Lectures par jour' }));
     expect(table.getAllByRole('row')).toHaveLength(4); // head + 3 days
     expect(table.getByRole('row', { name: /16 déc\. 98 20/ })).toBeInTheDocument();
@@ -137,28 +262,30 @@ describe('TrendsClient (PE-5)', () => {
     vi.mocked(api.getTrends).mockResolvedValue(data());
     render(<TrendsClient />);
     const genres = within(await screen.findByRole('region', { name: 'Part des lectures par genre' }));
-    expect(genres.getByText('Seinen').closest('li')).toHaveTextContent(`60 % ${fr(900)} lectures`);
-    expect(genres.getByText('Autres').closest('li')).toHaveTextContent('40 %');
+    expect(genres.getByRole('listitem', { name: /^Seinen/ })).toHaveTextContent(`60 % ${fr(900)} lectures`);
+    expect(genres.getByRole('listitem', { name: /^Autres/ })).toHaveTextContent('40 %');
     const formats = within(section('Formats'));
-    expect(formats.getByText('Manga').closest('li')).toHaveTextContent(`83 % ${fr(1250)} lectures`);
-    expect(formats.getByText('Histoire').closest('li')).toHaveTextContent('17 %');
+    expect(formats.getByRole('listitem', { name: /^Manga/ })).toHaveTextContent(`83 % ${fr(1250)} lectures`);
+    expect(formats.getByRole('listitem', { name: /^Histoire/ })).toHaveTextContent('17 %');
   });
 
   it('nouveaux talents, les mieux notées, où sont les talents', async () => {
     vi.mocked(api.getTrends).mockResolvedValue(data());
     render(<TrendsClient />);
     const talents = within(await screen.findByRole('region', { name: 'Nouveaux talents' }));
-    const row = within(talents.getByRole('link', { name: 'Nadia Benali' }).closest('li') as HTMLElement);
+    const row = within(talents.getByRole('link', { name: 'Nadia Benali' }).closest('tr') as HTMLElement);
     expect(talents.getByRole('link', { name: 'Nadia Benali' })).toHaveAttribute('href', '/nadia');
     expect(row.getByText('Dessin')).toBeInTheDocument();
     expect(row.getByText('Rennes')).toBeInTheDocument();
     expect(row.getByText('+3')).toBeInTheDocument();
     const rated = within(section('Les mieux notées'));
     expect(rated.getByRole('link', { name: 'Brume' })).toHaveAttribute('href', '/oeuvre/brume');
-    expect(rated.getByRole('link', { name: 'Brume' }).closest('li')).toHaveTextContent('4,1 / 5 4 avis');
+    expect(rated.getByRole('link', { name: 'Brume' }).closest('tr')).toHaveTextContent('BrumeJosei4,1 / 54');
+    expect(rated.getByText('Avis publiés sur la période')).toBeInTheDocument(); // Task 36: the period applies
     const regions = within(section('Où sont les talents'));
-    expect(regions.getByText('Bretagne').closest('li')).toHaveTextContent('12 artistes');
-    expect(regions.getByText('Occitanie').closest('li')).toHaveTextContent('1 artiste');
+    expect(regions.getByText('Bretagne').closest('tr')).toHaveTextContent('12 artistes');
+    expect(regions.getByText('Occitanie').closest('tr')).toHaveTextContent('1 artiste');
+    expect(regions.getByText('En France, à ce jour : la période ne s\'applique pas')).toBeInTheDocument(); // a stock
   });
 
   it('layout: full-width blocks, the figures and the sections in their own grids, nothing shrink-wrapped', async () => {
