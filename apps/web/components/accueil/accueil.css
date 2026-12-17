@@ -319,11 +319,11 @@
   margin-left: auto;
   font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--red-text);
   text-decoration: none;
 }
 .acc-head-link:hover {
-  color: var(--ink);
+  text-decoration: underline;
 }
 
 /* Shared card text bits */
@@ -442,11 +442,11 @@ a.acc-card:hover {
   padding: 12px 15px;
   font-size: 12px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--red-text);
   text-decoration: none;
 }
 .acc-rank-more:hover {
-  color: var(--ink);
+  text-decoration: underline;
 }
 
 /* ── « Côté création » band (full width, like the hero) ───────────────────── */
