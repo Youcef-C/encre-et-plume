@@ -1383,8 +1383,12 @@ describe('case editor stylesheet (task 28)', () => {
   };
 
   it('the empty-case placeholder reads at 4.5:1 or more on the card in both themes, muted and italic', () => {
-    const card = ruleOf('.ep-ed--cases .ep-planche-canvas .ep-case-block,');
-    const pct = Number(card.match(/--muted2: color-mix\(in srgb, var\(--on-thumb\) (\d+)%, var\(--thumb\)\)/)![1]);
+    // One on-card grey, used by the case cards and (task 28 addition) the « Scénario du chapitre » card. The
+    // novel manuscript sits on --surface, so it must never get it.
+    const pct = Number(css.match(/--ed-card-muted: color-mix\(in srgb, var\(--on-thumb\) (\d+)%, var\(--thumb\)\);/)![1]);
+    expect(ruleOf('.ep-ed--cases .ep-planche-canvas .ep-case-block,')).toMatch(/--muted2: var\(--ed-card-muted\);/);
+    expect(ruleOf('.ep-ed--chapter:not(.ep-ed--novel) .ep-planche-canvas .ep-case-block,')).toMatch(/--muted2: var\(--ed-card-muted\);/);
+    expect(css.match(/[^{}]*\{[^}]*--muted2: var\(--ed-card-muted\)/g)!.every((r) => !/ep-ed--novel(?!\))/.test(r))).toBe(true);
     const thumbs = [...globals.matchAll(/--thumb: (#[0-9a-f]{6});/g)].map((m) => rgb(m[1]!)); // light, dark
     const inks = [...globals.matchAll(/--on-thumb: (#[0-9a-f]{6});/g)].map((m) => rgb(m[1]!));
     expect(thumbs).toHaveLength(2);
