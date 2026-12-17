@@ -234,7 +234,10 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               <MenuSep />
               <Link href="/notifications" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Notifications
-                {unreadCount > 0 && <span style={countStyle}>{unreadCount}</span>}
+                {/* Owner 2026-12-17: in-menu counts are red squares (the muted text was too easy to miss). */}
+                <span style={{ marginLeft: 'auto' }}>
+                  <CountBadge count={unreadCount} label={`${unreadCount} notifications non lues`} />
+                </span>
               </Link>
               <Link href="/invitations" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Invitations
@@ -264,8 +267,8 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
                 <Link href="/candidatures-recues" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                   Mes appels à projets
                   {counts.demandes > 0 && (
-                    <span style={countStyle} role="img" aria-label={`${counts.demandes} demandes en attente`}>
-                      {counts.demandes} reçue{counts.demandes > 1 ? 's' : ''}
+                    <span style={{ marginLeft: 'auto' }}>
+                      <CountBadge count={counts.demandes} label={`${counts.demandes} demandes en attente`} />
                     </span>
                   )}
                 </Link>

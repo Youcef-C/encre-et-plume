@@ -1,6 +1,6 @@
 // Account menu: « Mes appels à projets » is for people who start calls, never for editor accounts (owner rule 2026-12-16).
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountSummary } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
@@ -10,8 +10,9 @@ vi.mock('next/link', () => ({
     <a href={href} {...rest}>{children}</a>
   ),
 }));
+const unread = vi.hoisted(() => ({ count: 0 }));
 vi.mock('../lib/unread', () => ({
-  useUnreadCount: () => 0,
+  useUnreadCount: () => unread.count,
   useUnreadCounts: () => ({ counts: { demandes: 0, signalements: 0 } }),
 }));
 
@@ -53,5 +54,17 @@ describe('AccountMenu', () => {
     await openMenu({ ...account, role: 'editor', verified: true });
     expect(screen.getByRole('menuitem', { name: /Mes candidatures/ })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /Mes appels à projets/ })).not.toBeInTheDocument();
+  });
+
+  it('shows unread notifications as a red square with the number in white', async () => {
+    unread.count = 3;
+    try {
+      await openMenu(account);
+      const badge = within(screen.getByRole('menuitem', { name: /Notifications/ })).getByRole('img', { name: '3 notifications non lues' });
+      expect(badge).toHaveTextContent(/^3$/);
+      expect(badge).toHaveStyle({ background: 'var(--accent)', color: '#fff', borderRadius: '4px' });
+    } finally {
+      unread.count = 0;
+    }
   });
 });
