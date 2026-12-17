@@ -302,6 +302,7 @@ export default function EspaceEditeurClient() {
             aria-label={`Contacter, ${w.title}`}
             disabled={members.length === 0}
             onClick={() => setContact({ title: w.title, members })}
+            {...lock}
             className="ep-btn-compact ep-btn-compact--dark ed-tap"
             style={action}
           >

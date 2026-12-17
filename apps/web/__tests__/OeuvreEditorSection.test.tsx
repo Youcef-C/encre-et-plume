@@ -200,3 +200,16 @@ describe('moderation band follows the viewed role (Task 24)', () => {
     expect(screen.queryByText('MODÉRATION')).toBeNull();
   });
 });
+
+describe('work page « Édition » in « Voir en tant que »', () => {
+  const locked = (el: HTMLElement) => {
+    expect(el).toBeDisabled();
+    expect(el).toHaveAttribute('title', 'Lecture seule');
+  };
+  it('« Contacter les artistes » is locked like the « À repérer » toggle', async () => {
+    vi.mocked(api.getWork).mockResolvedValue(work);
+    vi.mocked(api.getScoutState).mockResolvedValue({ scouted: false });
+    renderPage({ ...as('editor'), viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } });
+    locked(await screen.findByRole('button', { name: 'Contacter les artistes' }));
+  });
+});

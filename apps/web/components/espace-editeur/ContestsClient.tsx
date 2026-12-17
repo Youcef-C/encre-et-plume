@@ -12,6 +12,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import Parts from '../Parts';
 import AdminTable, { type AdminColumn, type AdminFilter } from '../admin/table/AdminTable';
 import ContestFormModal from './ContestFormModal';
+import { useReadOnly } from '../../lib/viewAs';
 import './espace-editeur.css';
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -35,6 +36,7 @@ export default function ContestsClient({ staff = false }: { staff?: boolean }) {
   const base = staff ? '/admin/concours' : '/espace-editeur/concours';
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const { lock } = useReadOnly(); // « Voir en tant que »
   // The editor's own contests are a short list; the staff table fetches itself.
   const feed = useFetchState(() => (staff ? Promise.resolve(null) : api.getMyContests()), [staff]);
   const items = feed.data?.items ?? [];
@@ -47,7 +49,7 @@ export default function ContestsClient({ staff = false }: { staff?: boolean }) {
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">
-          <button type="button" onClick={() => setOpen(true)} className="ep-btn-primary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}>
+          <button type="button" onClick={() => setOpen(true)} {...lock} className="ep-btn-primary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}>
             {staff ? '＋ Nouveau concours' : 'Lancer un concours'}
           </button>
         </div>

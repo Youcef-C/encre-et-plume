@@ -188,6 +188,7 @@ export function EditorCard({ work, account }: { work: Pick<WorkDetail, 'id' | 't
         type="button"
         onClick={() => setContact(true)}
         disabled={members.length === 0}
+        {...lock}
         className="ep-btn-dark ep-oeuvre-tap"
         style={{ width: '100%', fontSize: 12, padding: 9 }}
       >

@@ -8,6 +8,7 @@ import { HOUSE_DESCRIPTION_MAX, HOUSE_NAME_MAX, HOUSE_WEBSITE_MAX, type Publishe
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useFetchState } from '../../lib/useFetchState';
+import { useReadOnly } from '../../lib/viewAs';
 import UploadControl from '../UploadControl';
 import Toast from '../Toast';
 import './espace-editeur.css';
@@ -51,6 +52,7 @@ export default function PublisherHouseClient() {
 
 function HouseForm({ initial }: { initial: PublisherHouseDto }) {
   const [house, setHouse] = useState(initial);
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const [name, setName] = useState(initial.name);
   const [website, setWebsite] = useState(initial.website ?? '');
   const [description, setDescription] = useState(initial.description ?? '');
@@ -121,7 +123,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
             style={{ flex: '1 1 240px', minWidth: 0, minHeight: 44 }}
           />
           {!pending && (
-            <button type="submit" className="ep-btn-secondary" disabled={busy !== null || !renamed} style={tap}>
+            <button type="submit" className="ep-btn-secondary" disabled={busy !== null || !renamed} {...lock} style={tap}>
               Demander le changement
             </button>
           )}
@@ -133,7 +135,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '10px 14px', border: '1px dashed var(--ink)', borderRadius: 4 }}
           >
             <span style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{`En attente de validation par l'administration : ${pending}`}</span>
-            <button type="button" className="ep-btn-secondary" disabled={busy !== null} onClick={() => void run('name', api.cancelHouseNameChange, 'Demande annulée.')} style={tap}>
+            <button type="button" className="ep-btn-secondary" disabled={busy !== null} {...lock} onClick={() => void run('name', api.cancelHouseNameChange, 'Demande annulée.')} style={tap}>
               Annuler la demande
             </button>
           </div>
@@ -193,7 +195,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
           </p>
         )}
         <div>
-          <button type="submit" className="ep-btn-primary" disabled={busy !== null} style={tap}>
+          <button type="submit" className="ep-btn-primary" disabled={busy !== null} {...lock} style={tap}>
             Enregistrer
           </button>
         </div>
@@ -209,7 +211,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
         />
         {house.logoUrl && (
           <div>
-            <button type="button" className="ep-btn-danger-outline" disabled={busy !== null} onClick={() => void removeLogo()} style={tap}>
+            <button type="button" className="ep-btn-danger-outline" disabled={busy !== null} {...lock} onClick={() => void removeLogo()} style={tap}>
               Retirer le logo
             </button>
           </div>

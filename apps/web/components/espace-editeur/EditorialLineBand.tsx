@@ -10,6 +10,7 @@ import * as api from '../../lib/api';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import GenreChip from '../GenreChip';
 import GenreSuggestInput from '../GenreSuggestInput';
+import { useReadOnly } from '../../lib/viewAs';
 
 const NOTE = 'Repris de vos étiquettes de profil, à ajuster.';
 const chipList = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, listStyle: 'none', margin: 0, padding: 0, flex: '1 1 240px', minWidth: 0 } as const;
@@ -20,6 +21,7 @@ function Editor({ initial, fromProfile, onCancel, onSaved }: { initial: string[]
   const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const { lock } = useReadOnly();
   const save = async () => {
     setSaving(true);
     setFailed(false);
@@ -55,7 +57,7 @@ function Editor({ initial, fromProfile, onCancel, onSaved }: { initial: string[]
       {failed && <p role="alert" style={{ ...line100, color: 'var(--red-text)', fontWeight: 700 }}>Impossible d&apos;enregistrer votre ligne éditoriale.</p>}
       <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button type="button" className="ep-btn-secondary ed-tap" onClick={onCancel} disabled={saving}>Annuler</button>
-        <button type="button" className="ep-btn-primary ed-tap" onClick={() => void save()} disabled={saving} aria-busy={saving}>Enregistrer</button>
+        <button type="button" className="ep-btn-primary ed-tap" onClick={() => void save()} disabled={saving} {...lock} aria-busy={saving}>Enregistrer</button>
       </span>
     </>
   );
@@ -64,6 +66,7 @@ function Editor({ initial, fromProfile, onCancel, onSaved }: { initial: string[]
 export default function EditorialLineBand({ editing, onEditingChange, onSaved }: { editing: boolean; onEditingChange: (on: boolean) => void; onSaved: () => void }) {
   const feed = useFetchState(api.getEditorialLine, []);
   const [line, setLine] = useOverride(feed.data);
+  const { lock } = useReadOnly(); // « Voir en tant que »
   // ponytail: nothing until loaded, and nothing on a terminal error (the radar's own error block speaks for the page).
   if (!line) return null;
   const fromProfile = !line.tags.length && line.profileTags.length > 0;
@@ -93,7 +96,7 @@ export default function EditorialLineBand({ editing, onEditingChange, onSaved }:
           ) : (
             <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)', flex: '1 1 240px' }}>Définissez votre ligne éditoriale pour voir la compatibilité des talents.</p>
           )}
-          <button type="button" className="ep-btn-secondary ed-tap" onClick={() => onEditingChange(true)} style={{ padding: '6px 12px', fontSize: 12 }}>
+          <button type="button" className="ep-btn-secondary ed-tap" onClick={() => onEditingChange(true)} {...lock} style={{ padding: '6px 12px', fontSize: 12 }}>
             Modifier
           </button>
           {fromProfile && <p style={{ ...line100, color: 'var(--muted)' }}>{NOTE}</p>}

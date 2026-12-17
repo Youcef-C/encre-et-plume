@@ -224,3 +224,18 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(screen.queryByText(/séries repérées/)).toBeNull();
   });
 });
+
+describe('EspaceEditeurClient in « Voir en tant que »', () => {
+  const locked = (el: HTMLElement) => {
+    expect(el).toBeDisabled();
+    expect(el).toHaveAttribute('title', 'Lecture seule');
+  };
+  it('« Contacter » is locked like « Retirer »', async () => {
+    render(
+      <SessionContext.Provider value={{ account: { ...account, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } }, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <EspaceEditeurClient />
+      </SessionContext.Provider>,
+    );
+    locked(await screen.findByRole('button', { name: 'Contacter, Marée noire' }));
+  });
+});

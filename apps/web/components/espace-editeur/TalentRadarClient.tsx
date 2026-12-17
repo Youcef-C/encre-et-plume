@@ -31,6 +31,7 @@ import ContractProposalModal from '../contrats/ContractProposalModal';
 import EditorContactModal from './EditorContactModal';
 import InfoTip from '../InfoTip';
 import EditorialLineBand from './EditorialLineBand';
+import { useReadOnly } from '../../lib/viewAs';
 import './espace-editeur.css';
 
 const SORT_LABEL: Record<TalentSort, string> = { growth: 'croissance', abonnes: 'abonnés', works: 'œuvres complètes' };
@@ -66,6 +67,7 @@ function TalentRow({ t, on, busy, onToggle, onContact, onPropose, onDefine }: { 
   const Icon = t.role === 'dessinateur' ? BrushIcon : PenNibIcon;
   const growth = t.growth30d;
   const score = t.editorialCompatibility;
+  const { lock } = useReadOnly(); // « Voir en tant que »
   return (
     <li className="ed-row tr-row">
       <span aria-hidden="true" style={dotAvatar(44, t.avatar)} />
@@ -100,7 +102,7 @@ function TalentRow({ t, on, busy, onToggle, onContact, onPropose, onDefine }: { 
         ) : (
           <Metric label="ligne éditoriale" tip={LINE_TIP}>
             {onDefine
-              ? <button type="button" className={defineClass} onClick={onDefine}>À définir</button>
+              ? <button type="button" className={defineClass} onClick={onDefine} {...lock}>À définir</button>
               : <Link href="/espace-editeur/talents" className={defineClass} style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>À définir</Link>}
           </Metric>
         )}
@@ -112,13 +114,14 @@ function TalentRow({ t, on, busy, onToggle, onContact, onPropose, onDefine }: { 
           aria-pressed={on}
           aria-label={on ? 'Retirer de la shortlist' : 'Ajouter à la shortlist'}
           disabled={busy}
+          {...lock}
           onClick={onToggle}
           style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
           <StarIcon size={14} style={on ? undefined : { fill: 'none' }} />
           Shortlist
         </button>
-        <button type="button" className="ep-btn-compact ep-btn-compact--secondary ed-tap" aria-label={`Contacter, ${t.name}`} onClick={onContact}>
+        <button type="button" className="ep-btn-compact ep-btn-compact--secondary ed-tap" aria-label={`Contacter, ${t.name}`} onClick={onContact} {...lock}>
           Contacter
         </button>
         <button
@@ -126,6 +129,7 @@ function TalentRow({ t, on, busy, onToggle, onContact, onPropose, onDefine }: { 
           className="ep-btn-dark ed-tap"
           aria-label={`Proposer un contrat, ${t.name}`}
           onClick={onPropose}
+          {...lock}
           style={{ whiteSpace: 'nowrap' }}
         >
           Proposer un contrat
@@ -146,12 +150,14 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
   const [proposing, setProposing] = useState<TalentDto | null>(null);
   const [contacting, setContacting] = useState<TalentDto | null>(null);
   const [editingLine, setEditingLine] = useState(false);
+  const { readOnly } = useReadOnly();
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(id);
   }, [toast]);
   const toggle = async (t: TalentDto) => {
+    if (readOnly) return; // no optimistic flip in « Voir en tant que » (like useReaction)
     const was = marks[t.creatorId] ?? t.shortlisted;
     setMarks((m) => ({ ...m, [t.creatorId]: !was }));
     setBusy((b) => ({ ...b, [t.creatorId]: true }));

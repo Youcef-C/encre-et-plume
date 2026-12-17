@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation';
 import { PROJECT_DELETION_GRACE_DAYS, type ApiError, type ProjectDeletionPreview } from '@encre-et-plume/shared';
 import { deleteProject, getProjectDeletionPreview } from '../../lib/api';
 import { useScrollLock } from '../../lib/useScrollLock';
+import { useReadOnly } from '../../lib/viewAs';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import { asideCard, asideHead, hintText } from './infos-kit';
 import { useStudioProject } from './StudioProject';
@@ -41,6 +42,7 @@ function membersLine(n: number): string {
 export default function DeleteProject() {
   const { slug, workspace: ws } = useStudioProject();
   const router = useRouter();
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   if (!ws.viewer.isLeader) return null;
@@ -49,7 +51,7 @@ export default function DeleteProject() {
     <div style={{ ...asideCard, gap: 11 }}>
       <div style={asideHead}>Supprimer le projet</div>
       <div style={hintText}>Le projet est supprimé définitivement après {PROJECT_DELETION_GRACE_DAYS} jours.</div>
-      <button ref={triggerRef} type="button" className="ep-btn-danger-outline ep-infos-tap" onClick={() => setOpen(true)} style={{ fontSize: 12, padding: 9 }}>
+      <button ref={triggerRef} type="button" className="ep-btn-danger-outline ep-infos-tap" onClick={() => setOpen(true)} {...lock} style={{ fontSize: 12, padding: 9 }}>
         Supprimer le projet
       </button>
       {open && <DeleteDialog title={ws.title} slug={slug} onClose={() => {
@@ -62,6 +64,7 @@ export default function DeleteProject() {
 
 function DeleteDialog({ title, slug, onClose, onDone }: { title: string; slug: string; onClose: () => void; onDone: () => void }) {
   useScrollLock();
+  const { lock } = useReadOnly();
   const [typed, setTyped] = useState('');
   const [ack, setAck] = useState(false);
   const [preview, setPreview] = useState<ProjectDeletionPreview | null>(null);
@@ -188,7 +191,7 @@ function DeleteDialog({ title, slug, onClose, onDone }: { title: string; slug: s
           <button type="button" className="ep-btn-secondary" onClick={onClose} disabled={busy} style={{ minHeight: 44, padding: '8px 16px', fontSize: 13 }}>
             Annuler
           </button>
-          <button type="button" className="ep-btn-danger" disabled={!ready} onClick={() => void confirm()} style={{ minHeight: 44, padding: '8px 16px', fontSize: 13 }}>
+          <button type="button" className="ep-btn-danger" disabled={!ready} {...lock} onClick={() => void confirm()} style={{ minHeight: 44, padding: '8px 16px', fontSize: 13 }}>
             {busy ? 'Suppression en cours…' : 'Supprimer définitivement'}
           </button>
         </div>

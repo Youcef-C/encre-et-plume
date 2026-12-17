@@ -16,6 +16,7 @@ vi.mock('next/link', () => ({
 
 import * as api from '../lib/api';
 import ContractProposalModal from '../components/contrats/ContractProposalModal';
+import { SessionContext } from '../lib/session';
 
 const talent = { creatorId: 't1', name: 'Yuki Moreau' };
 const sent = (over: Partial<CreateContractResponse> = {}) => ({ id: 'c1', conversationId: 'conv-1', ...over }) as CreateContractResponse;
@@ -140,5 +141,18 @@ describe('ContractProposalModal, the bound title (CS-11)', () => {
     await user.type(screen.getByLabelText("Droits d'auteur (%)"), '8');
     await user.click(screen.getByRole('button', { name: 'Envoyer la proposition' }));
     expect(api.proposeContract).toHaveBeenCalledWith(expect.objectContaining({ talentId: 't1', workId: 'w1' }));
+  });
+});
+
+describe('ContractProposalModal in « Voir en tant que »', () => {
+  it('« Envoyer la proposition » is locked', () => {
+    render(
+      <SessionContext.Provider value={{ account: { viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <ContractProposalModal talent={talent} onClose={vi.fn()} />
+      </SessionContext.Provider>,
+    );
+    const send = screen.getByRole('button', { name: 'Envoyer la proposition' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute('title', 'Lecture seule');
   });
 });

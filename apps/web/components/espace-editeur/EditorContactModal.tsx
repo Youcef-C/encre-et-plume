@@ -12,6 +12,7 @@ import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useMessaging } from '../../lib/messaging';
 import { useSession } from '../../lib/session';
+import { useReadOnly } from '../../lib/viewAs';
 import { useScrollLock } from '../../lib/useScrollLock';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import { XIcon } from '../icons';
@@ -46,6 +47,7 @@ export default function EditorContactModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const sentTo = useRef(new Set<string>());
   const { account } = useSession();
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const { addConversation, openConversation } = useMessaging();
   const [subject, setSubject] = useState(account ? `Proposition de rencontre, ${account.displayName}` : '');
   const [message, setMessage] = useState('');
@@ -185,6 +187,7 @@ export default function EditorContactModal({
             type="button"
             onClick={() => void send()}
             disabled={pending || !message.trim()}
+            {...lock}
             className="ep-btn-primary"
             style={footerBtn}
           >

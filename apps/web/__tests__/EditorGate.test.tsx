@@ -132,3 +132,16 @@ describe('EditorGate (PE-1)', () => {
     expect(screen.queryByRole('button', { name: 'Demander la vérification' })).not.toBeInTheDocument();
   });
 });
+
+// « Voir en tant que » of a member on /espace-editeur (final review B-I1): the request form is locked.
+describe('EditorGate in « Voir en tant que »', () => {
+  const locked = (el: HTMLElement) => {
+    expect(el).toBeDisabled();
+    expect(el).toHaveAttribute('title', 'Lecture seule');
+  };
+  it('« Demander la vérification » is locked', async () => {
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: false, request: null });
+    wrap(account({ role: 'utilisateur', viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } }));
+    locked(await screen.findByRole('button', { name: 'Demander la vérification' }));
+  });
+});

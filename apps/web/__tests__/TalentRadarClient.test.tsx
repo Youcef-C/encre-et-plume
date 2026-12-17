@@ -13,6 +13,7 @@ vi.mock('next/link', () => ({
 
 import * as api from '../lib/api';
 import TalentRadarClient from '../components/espace-editeur/TalentRadarClient';
+import { SessionContext } from '../lib/session';
 
 const talent = (over: Partial<TalentDto> = {}): TalentDto => ({
   creatorId: 't1', slug: 'yuki-moreau', name: 'Yuki Moreau', avatar: null, role: 'dessinateur', city: 'Lyon', abonnes: 1240,
@@ -323,5 +324,36 @@ describe('TalentRadarClient contract (PE-4)', () => {
     await waitFor(() => expect(api.createConversation).toHaveBeenCalledWith({ participantId: 't1' }));
     expect(api.sendMessage).toHaveBeenCalledWith('conv-1', expect.objectContaining({ body: expect.stringContaining('Bonjour') }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+// « Voir en tant que » (Task 25 lock, final review B-I1): the session carries `viewAs`, every write control is locked.
+const VIEW_AS = { id: 'v1', role: 'editor', verified: true, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never;
+const viewingAs = (ui: React.ReactElement) =>
+  render(<SessionContext.Provider value={{ account: VIEW_AS, loading: false, refresh: vi.fn(), logout: vi.fn() }}>{ui}</SessionContext.Provider>);
+const locked = (el: HTMLElement) => {
+  expect(el).toBeDisabled();
+  expect(el).toHaveAttribute('title', 'Lecture seule');
+};
+
+describe('TalentRadarClient in « Voir en tant que »', () => {
+  it('locks Shortlist, Contacter, Proposer un contrat, « À définir » and the editorial line « Modifier »; the star never flips', async () => {
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent({ editorialCompatibility: null })]));
+    viewingAs(<TalentRadarClient />);
+    const star = await screen.findByRole('button', { name: 'Ajouter à la shortlist' });
+    locked(star);
+    locked(screen.getByRole('button', { name: 'Contacter, Yuki Moreau' }));
+    locked(screen.getByRole('button', { name: 'Proposer un contrat, Yuki Moreau' }));
+    locked(screen.getByRole('button', { name: 'À définir' }));
+    locked(await screen.findByRole('button', { name: 'Modifier' }));
+    star.click(); // a disabled button ignores it, and the toggle itself refuses in the mode
+    expect(api.addToShortlist).not.toHaveBeenCalled();
+    expect(star).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('the contact modal\'s « Envoyer » is locked too', async () => {
+    const { default: EditorContactModal } = await import('../components/espace-editeur/EditorContactModal');
+    viewingAs(<EditorContactModal members={[{ id: 't1', name: 'Yuki Moreau', slug: 'yuki-moreau', role: 'dessinateur', city: null, avatar: null }] as never} onClose={vi.fn()} />);
+    locked(screen.getByRole('button', { name: 'Envoyer' }));
   });
 });

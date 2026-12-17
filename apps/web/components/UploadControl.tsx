@@ -9,6 +9,7 @@ import {
   DOCUMENT_ALLOWED_CONTENT_TYPES,
 } from '@encre-et-plume/shared';
 import { requestUpload, finalizeMedia, getMedia } from '../lib/api';
+import { useReadOnly } from '../lib/viewAs';
 import AvatarCropModal from './AvatarCropModal';
 import { CheckIcon } from './icons';
 
@@ -78,6 +79,7 @@ export default function UploadControl({
   frameHeight,
   hideLabel,
 }: UploadControlProps) {
+  const { readOnly, lock } = useReadOnly(); // « Voir en tant que »: every upload is a write
   const uid = useId();
   const labelId = `uc-label-${uid}`;
   const statusId = `uc-status-${uid}`;
@@ -277,7 +279,7 @@ export default function UploadControl({
     e.preventDefault();
     setDragOver(false);
     const file = e.dataTransfer.files[0];
-    if (file) handleRawFile(file);
+    if (file && !readOnly) handleRawFile(file);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -349,6 +351,7 @@ export default function UploadControl({
           onDragLeave={() => setDragOver(false)}
           onDrop={handleDrop}
           disabled={isWorking}
+          {...lock}
           aria-labelledby={labelId}
           aria-describedby={statusId}
           style={{

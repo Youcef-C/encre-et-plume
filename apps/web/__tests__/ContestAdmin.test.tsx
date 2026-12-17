@@ -17,6 +17,7 @@ import * as api from '../lib/api';
 import ContestsClient from '../components/espace-editeur/ContestsClient';
 import ContestDetailClient from '../components/espace-editeur/ContestDetailClient';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
+import { SessionContext } from '../lib/session';
 
 const contest = (over: Partial<OrganizerContestDto & { owner: string | null }> = {}) => ({
   id: 'c1', title: 'Prix de la plateforme', theme: 'Ombre', description: null, rules: null, contentTypes: ['manga'], lengthTypes: [], genres: [], level: 'ouvert',
@@ -249,5 +250,32 @@ describe('AD-9 admin console', () => {
     expect(busy).toHaveAttribute('aria-busy', 'true');
     done();
     expect(await screen.findByRole('button', { name: 'Enregistrer les notes' })).toBeEnabled();
+  });
+});
+
+// « Voir en tant que » (Task 25 lock, final review B-I1): the session carries `viewAs`, every write control is locked.
+const VIEW_AS = { id: 'v1', role: 'editor', verified: true, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never;
+const viewingAs = (ui: React.ReactElement) =>
+  render(<SessionContext.Provider value={{ account: VIEW_AS, loading: false, refresh: vi.fn(), logout: vi.fn() }}>{ui}</SessionContext.Provider>);
+const locked = (el: HTMLElement) => {
+  expect(el).toBeDisabled();
+  expect(el).toHaveAttribute('title', 'Lecture seule');
+};
+
+describe('contest screens in « Voir en tant que »', () => {
+  it('locks « Nouveau concours » and every lifecycle, entry, ranking and jury action, reading stays open', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest()], total: 1, page: 1, size: 25 });
+    const { unmount } = viewingAs(<ContestsClient staff />);
+    locked(screen.getByRole('button', { name: '＋ Nouveau concours' }));
+    unmount();
+    vi.mocked(api.getAdminContest).mockResolvedValue(contest());
+    viewingAs(<ContestDetailClient id="c1" scope="admin" />);
+    locked(await screen.findByRole('button', { name: 'Clôturer' }));
+    locked(screen.getByRole('button', { name: 'Modifier' }));
+    locked(await screen.findByRole('button', { name: 'Disqualifier' }));
+    locked(screen.getByRole('button', { name: 'Enregistrer les notes' }));
+    locked(await screen.findByRole('button', { name: 'Retirer Mina du jury' }));
+    locked(await screen.findByRole('button', { name: 'Attribuer une place à Titre' }));
+    expect(screen.getByRole('button', { name: 'Toutes' })).toBeEnabled(); // a filter is a read
   });
 });

@@ -9,8 +9,10 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { useFetchState } from '../../lib/useFetchState';
 import Parts from '../Parts';
 import { XIcon } from '../icons';
+import { useReadOnly } from '../../lib/viewAs';
 
 export default function ContestJury({ id }: { id: string }) {
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const feed = useFetchState<ContestReviewersResponse>(() => api.getContestReviewers(id), [id]);
   const [q, setQ] = useState('');
   const [found, setFound] = useState<PeopleSearchItem[]>([]);
@@ -54,10 +56,10 @@ export default function ContestJury({ id }: { id: string }) {
                 {jury.canManage && (removing === r.accountId ? (
                   <span style={{ display: 'flex', gap: 8 }}>
                     <button type="button" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => setRemoving(null)}>Annuler</button>
-                    <button type="button" className="ep-btn-danger ed-tap" aria-label={`Confirmer le retrait de ${r.name}`} style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => run(async () => { await api.removeContestReviewer(id, r.accountId); setRemoving(null); })}>Confirmer le retrait</button>
+                    <button type="button" className="ep-btn-danger ed-tap" aria-label={`Confirmer le retrait de ${r.name}`} style={{ fontSize: 12, padding: '8px 12px' }} {...lock} onClick={() => run(async () => { await api.removeContestReviewer(id, r.accountId); setRemoving(null); })}>Confirmer le retrait</button>
                   </span>
                 ) : (
-                  <button type="button" className="ep-btn-danger-outline ed-tap" aria-label={`Retirer ${r.name} du jury`} style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => setRemoving(r.accountId)}>
+                  <button type="button" className="ep-btn-danger-outline ed-tap" aria-label={`Retirer ${r.name} du jury`} style={{ fontSize: 12, padding: '8px 12px' }} {...lock} onClick={() => setRemoving(r.accountId)}>
                     <XIcon size={12} /> Retirer
                   </button>
                 ))}
@@ -74,7 +76,7 @@ export default function ContestJury({ id }: { id: string }) {
                 {found.filter((p) => !taken.has(p.userId)).map((p) => (
                   <li key={p.userId} className="ed-row" style={{ justifyContent: 'space-between', gap: 10, fontSize: 13 }}>
                     <b>{p.name}</b>
-                    <button type="button" className="ep-btn-secondary ed-tap" aria-label={`Ajouter ${p.name} au jury`} style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => run(async () => { await api.addContestReviewer(id, p.userId); setQ(''); })}>Ajouter</button>
+                    <button type="button" className="ep-btn-secondary ed-tap" aria-label={`Ajouter ${p.name} au jury`} style={{ fontSize: 12, padding: '8px 12px' }} {...lock} onClick={() => run(async () => { await api.addContestReviewer(id, p.userId); setQ(''); })}>Ajouter</button>
                   </li>
                 ))}
               </ul>

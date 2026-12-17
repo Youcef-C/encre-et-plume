@@ -12,6 +12,7 @@ vi.mock('../lib/api', () => ({ deleteProject: vi.fn(), getProjectDeletionPreview
 
 import * as api from '../lib/api';
 import DeleteProject from '../components/studio/DeleteProject';
+import { SessionContext } from '../lib/session';
 
 const del = () => api.deleteProject as ReturnType<typeof vi.fn>;
 const preview = () => api.getProjectDeletionPreview as ReturnType<typeof vi.fn>;
@@ -177,5 +178,22 @@ describe('CS-16 DeleteProject', () => {
     await user.type(screen.getByLabelText(/Tapez le titre exact/), 'Lame de fond');
     expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de vérifier ce que la suppression retire');
     expect(screen.getByRole('button', { name: 'Supprimer définitivement' })).toBeDisabled();
+  });
+});
+
+// « Voir en tant que » (Task 25 lock, final review B-I1): the session carries `viewAs`, every write control is locked.
+const VIEW_AS = { id: 'v1', role: 'editor', verified: true, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never;
+const viewingAs = (ui: React.ReactElement) =>
+  render(<SessionContext.Provider value={{ account: VIEW_AS, loading: false, refresh: vi.fn(), logout: vi.fn() }}>{ui}</SessionContext.Provider>);
+const locked = (el: HTMLElement) => {
+  expect(el).toBeDisabled();
+  expect(el).toHaveAttribute('title', 'Lecture seule');
+};
+
+describe('DeleteProject in « Voir en tant que »', () => {
+  it('the delete is locked', () => {
+    h.ctx = { slug: 'lame-de-fond', workspace: { title: 'Lame de fond', chapters: [{ status: 'draft' }], viewer: { isLeader: true } } };
+    viewingAs(<DeleteProject />);
+    locked(screen.getByRole('button', { name: 'Supprimer le projet' }));
   });
 });

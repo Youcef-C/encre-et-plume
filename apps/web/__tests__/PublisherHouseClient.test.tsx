@@ -21,6 +21,7 @@ vi.mock('../components/UploadControl', () => ({
 
 import * as api from '../lib/api';
 import PublisherHouseClient from '../components/espace-editeur/PublisherHouseClient';
+import { SessionContext } from '../lib/session';
 
 const house = (over: Partial<PublisherHouseDto> = {}): PublisherHouseDto => ({
   name: 'Maison Kodama', website: null, description: null, logoUrl: null, pendingName: null, pendingNameAt: null, ...over,
@@ -138,5 +139,28 @@ describe('PublisherHouseClient « Ma maison » (Task 35)', () => {
     render(<PublisherHouseClient />);
     expect(await screen.findByText("Les comptes admin n'ont pas de maison.")).toBeInTheDocument();
     expect(screen.queryByLabelText('Nom de la maison')).toBeNull();
+  });
+});
+
+// « Voir en tant que » (Task 25 lock, final review B-I1): the session carries `viewAs`, every write control is locked.
+const VIEW_AS = { id: 'v1', role: 'editor', verified: true, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as never;
+const viewingAs = (ui: React.ReactElement) =>
+  render(<SessionContext.Provider value={{ account: VIEW_AS, loading: false, refresh: vi.fn(), logout: vi.fn() }}>{ui}</SessionContext.Provider>);
+const locked = (el: HTMLElement) => {
+  expect(el).toBeDisabled();
+  expect(el).toHaveAttribute('title', 'Lecture seule');
+};
+
+describe('« Ma maison » in « Voir en tant que »', () => {
+  it('locks the name request, its cancel, the save and the logo removal', async () => {
+    vi.mocked(api.getPublisherHouse).mockImplementation(() => ok({ logoUrl: 'https://cdn/old.webp' }));
+    const { unmount } = viewingAs(<PublisherHouseClient />);
+    locked(await screen.findByRole('button', { name: 'Demander le changement' }));
+    locked(screen.getByRole('button', { name: 'Enregistrer' }));
+    locked(screen.getByRole('button', { name: 'Retirer le logo' }));
+    unmount();
+    vi.mocked(api.getPublisherHouse).mockImplementation(() => ok({ pendingName: 'Maison Neuve' }));
+    viewingAs(<PublisherHouseClient />);
+    locked(await screen.findByRole('button', { name: 'Annuler la demande' }));
   });
 });

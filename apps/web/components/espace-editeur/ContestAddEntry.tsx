@@ -6,10 +6,12 @@ import { useEffect, useState } from 'react';
 import type { ContestSubmissionOptions, PeopleSearchItem } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
+import { useReadOnly } from '../../lib/viewAs';
 
 const small = { fontSize: 12, padding: '8px 12px' } as const;
 
 export default function ContestAddEntry({ id, onAdded }: { id: string; onAdded: () => void }) {
+  const { lock } = useReadOnly(); // « Voir en tant que »
   const [q, setQ] = useState('');
   const [found, setFound] = useState<PeopleSearchItem[]>([]);
   const [creator, setCreator] = useState<PeopleSearchItem | null>(null);
@@ -79,7 +81,7 @@ export default function ContestAddEntry({ id, onAdded }: { id: string; onAdded: 
               {items.map((it) => (
                 <li key={it.key} className="ed-row" style={{ justifyContent: 'space-between', gap: 10, fontSize: 13 }}>
                   <span><b>{it.title}</b>{' '}<span style={{ color: 'var(--muted2)', fontSize: 12 }}>{it.kind}</span></span>
-                  <button type="button" className="ep-btn-success ed-tap" style={small} disabled={busy} aria-busy={busy} aria-label={`Ajouter ${it.title} au concours`} onClick={() => add(it.target)}>{busy ? 'Enregistrement...' : 'Ajouter'}</button>
+                  <button type="button" className="ep-btn-success ed-tap" style={small} disabled={busy} {...lock} aria-busy={busy} aria-label={`Ajouter ${it.title} au concours`} onClick={() => add(it.target)}>{busy ? 'Enregistrement...' : 'Ajouter'}</button>
                 </li>
               ))}
             </ul>

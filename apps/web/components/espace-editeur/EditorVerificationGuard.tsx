@@ -8,10 +8,12 @@ import type { ApiError, EditorVerificationRequestDto } from '@encre-et-plume/sha
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
+import { useReadOnly } from '../../lib/viewAs';
 
 /** `member` (Task 26): a member asking for the space, who gets an intro above the form. */
 export default function EditorVerificationGuard({ member = false }: { member?: boolean }) {
   const { refresh } = useSession();
+  const { lock } = useReadOnly(); // « Voir en tant que » of a member
   const access = useFetchState(() => api.getEditorAccess(), []);
   // The DB wins over a stale session flag: once verified there, reload the session so the gate opens.
   const verifiedInDb = access.data?.verified === true;
@@ -98,7 +100,7 @@ export default function EditorVerificationGuard({ member = false }: { member?: b
           <label className="ep-label" htmlFor="ev-msg">Message pour l’équipe (facultatif)</label>
           <textarea id="ev-msg" className="ep-input" rows={4} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} />
           {error && <p role="alert" style={{ margin: 0, color: 'var(--danger)', fontSize: 13 }}>{error}</p>}
-          <button type="submit" className="ep-btn-primary" disabled={busy || !houseName.trim()} style={{ minHeight: 44, padding: '10px 20px' }}>
+          <button type="submit" className="ep-btn-primary" disabled={busy || !houseName.trim()} {...lock} style={{ minHeight: 44, padding: '10px 20px' }}>
             Demander la vérification
           </button>
         </form>
