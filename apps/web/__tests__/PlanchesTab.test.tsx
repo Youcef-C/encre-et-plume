@@ -273,3 +273,14 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     expect(api.updateChapter).toHaveBeenCalledTimes(1);
   });
 });
+
+// Owner 2026-12-17: the collapsed rail's selected number keeps a straight red edge (the rounded corners bent it).
+describe('planches mini rail', () => {
+  it('squares the selected tile on the red side', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../components/studio/planches.css'), 'utf8') as string;
+    const sel = css.match(/\.ep-planches-rail-mini-item\[aria-current='true'\] \{[^}]*\}/)?.[0] ?? '';
+    expect(sel).toContain('inset 3px 0 0 var(--red)');
+    expect(sel).toContain('border-top-left-radius: 0');
+    expect(sel).toContain('border-bottom-left-radius: 0');
+  });
+});
