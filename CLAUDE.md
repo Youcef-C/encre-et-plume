@@ -103,6 +103,8 @@ then it stops and reports. Agents hand off through files in `.claude/pipeline/<I
   table heads, and a light + dark token set. Reuse tokens/components in `apps/web`; don't reinvent them.
   Accessibility basics are required, not optional. Page wrappers must NOT paint their own `background` —
   let the `body` (`--paper`) show through; only cards/panels carry a surface fill (`--surface`).
+  The body paper is a **subtle fixed gradient** from `--paper` to `--paper-2` (user, 2026-12-17: a plain
+  colour was too flat), in both themes; keep it on `body` only, never repaint it per page.
 - **Button colors** (user rule — the fixed scheme): every button uses ONE shared intent class from
   `apps/web/app/globals.css`; **never hand-style a button's colors inline** (no ad-hoc `background:
   var(--accent)` / `#c0392b` on a `<button>`, no local `footerBtn`/`actionBtn` color helpers).
