@@ -143,6 +143,8 @@ describe('Atelier — left: the planche’s cases', () => {
     const { getByText, getByRole } = render(<>{last}</>);
     expect(getByText('Planche 07')).toBeInTheDocument();
     expect(getByRole('button', { name: 'Fichier affiché : ENCRAGE, v5' })).toBeInTheDocument();
+    // Owner 2026-12-17: a « Retour » back to the planches strip of the same chapter.
+    expect(getByRole('link', { name: 'Retour aux planches' })).toHaveAttribute('href', '/projet/lame-de-fond?ch=2');
   });
 
   it('opens on the most advanced drawing (encrage over nemu) and pins the open corrections with their case number', async () => {
@@ -453,3 +455,30 @@ describe('Atelier — versions', () => {
     expect(rows.find((li) => li.textContent?.includes('Encrage v5'))).not.toHaveTextContent('en attente de fusion');
   });
 });
+
+// Owner 2026-12-17: « Ouvrir le scénario du chapitre » read faded next to « Éditer les cases de la planche ».
+// Both footer buttons carry ink text; only the white fill tells the main one apart.
+describe('Atelier left footer buttons', () => {
+  it('draws the secondary button in ink, not the muted grey', () => {
+    const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../components/studio/atelier.css'), 'utf8') as string;
+    const base = css.match(/\.ep-atelier-left-btn \{[^}]*\}/)?.[0] ?? '';
+    expect(base).toContain('color: var(--ink)');
+    expect(base).not.toContain('var(--muted)');
+  });
+});
+
+// Owner 2026-12-17: « Cases / Scénario » is a tab selector splitting the panel head in two equal halves.
+describe('Atelier left panel tabs', () => {
+  const css = () => require('node:fs').readFileSync(require('node:path').join(__dirname, '../components/studio/atelier.css'), 'utf8') as string;
+  it('splits the strip in two equal halves, edge to edge', () => {
+    const strip = css().match(/\.ep-atelier-seg-tabs \{[^}]*\}/)?.[0] ?? '';
+    const tab = css().match(/\.ep-atelier-seg-tabs button \{[^}]*\}/)?.[0] ?? '';
+    expect(strip).toMatch(/padding: 0/);
+    expect(tab).toContain('flex: 1 1 0');
+  });
+  it('marks the selected tab with the 2px ink rule', () => {
+    const sel = css().match(/\.ep-atelier-seg-tabs button\[aria-selected='true'\] \{[^}]*\}/)?.[0] ?? '';
+    expect(sel).toContain('border-bottom-color: var(--ink)');
+  });
+});
+
