@@ -59,3 +59,11 @@ export interface EditorDecisionRequest {
   decision: EditorDecision;
   reason?: string;
 }
+
+/** Task 26: `POST /admin/editor-accounts`, an admin adds a publisher account for an existing member (or unverified editor). */
+export interface AddEditorAccountRequest {
+  accountId: string;
+  houseName: string;
+  website?: string;
+  note?: string;
+}

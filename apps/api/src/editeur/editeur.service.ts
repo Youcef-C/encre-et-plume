@@ -35,26 +35,27 @@ export async function houseNameOf(prisma: Pick<PrismaService, 'editorVerificatio
 const PROMOTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') };
 const SLOT_WORK = { id: true, slug: true, title: true, coverImage: true } as const;
 
-/** PE-1. Verification itself is AD-3's admin action; an editor can only ask. */
+/** PE-1. Verification itself is AD-3's admin action; an editor (or, Task 26, a member) can only ask. */
 @Injectable()
 export class EditeurService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Role + flag always come from the DB, never the client. Only an `editor` account passes. */
-  private async editor(accountId: string) {
+  /** Role + flag always come from the DB, never the client. A live editor or (Task 26) member account passes; staff never
+   *  ask (they do not need the space). `verified` counts for an editor only: a member's stale flag means nothing. */
+  private async requester(accountId: string) {
     const a = await this.prisma.account.findUnique({ where: { id: accountId }, select: { role: true, verified: true, deletedAt: true } });
-    if (!a || a.deletedAt || a.role !== 'editor') throw new ForbiddenException();
-    return a;
+    if (!a || a.deletedAt || (a.role !== 'editor' && a.role !== 'utilisateur')) throw new ForbiddenException();
+    return { verified: a.role === 'editor' && a.verified };
   }
 
   async access(accountId: string): Promise<EditorAccessDto> {
-    const a = await this.editor(accountId);
+    const a = await this.requester(accountId);
     const last = await this.prisma.editorVerificationRequest.findFirst({ where: { accountId }, orderBy: { createdAt: 'desc' } });
     return { verified: a.verified, request: last ? toDto(last) : null };
   }
 
   async request(accountId: string, dto: VerificationRequestDto): Promise<EditorVerificationRequestDto> {
-    const a = await this.editor(accountId);
+    const a = await this.requester(accountId);
     if (a.verified) throw new ConflictException('Compte déjà vérifié');
     try {
       const row = await this.prisma.editorVerificationRequest.create({

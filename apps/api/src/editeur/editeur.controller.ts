@@ -28,7 +28,7 @@ import { rightsAllowWhere } from '../projects/rights';
 import { SetVitrineDto } from './dto/vitrine.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB; an admin passes too),
- *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
+ *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor (or a member) must reach
  *  to ask for verification opt out, with an empty `@Roles()`; the service re-checks role from the DB. */
 @Controller('editeur')
 @UseGuards(SessionGuard, RolesGuard)
@@ -60,13 +60,13 @@ export class EditeurController {
   }
 
   @Get('access')
-  @Roles() // session-only: an unverified editor reads its own status
+  @Roles() // session-only: an unverified editor or a member (Task 26) reads its own status
   access(@Req() req: AuthRequest): Promise<EditorAccessDto> {
     return this.service.access(req.accountId);
   }
 
   @Post('verification-request')
-  @Roles() // session-only: an unverified editor files the request
+  @Roles() // session-only: an unverified editor or a member (Task 26) files the request
   request(@Req() req: AuthRequest, @Body() dto: VerificationRequestDto): Promise<EditorVerificationRequestDto> {
     return this.service.request(req.accountId, dto);
   }
