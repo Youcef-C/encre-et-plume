@@ -61,7 +61,8 @@ test('a banned account shows its status and reason and its ban can be lifted, wi
   });
   await page.goto('/admin/utilisateurs');
   await expect(page.getByText('Banni', { exact: true })).toBeVisible();
-  await expect(page.getByText('Harcèlement')).toBeVisible();
+  // The status reason sits behind the « ! » info button beside the status (named after the reason).
+  await expect(page.getByRole('button', { name: 'Motif : Harcèlement' })).toBeVisible();
   await page.getByRole('button', { name: 'Actions' }).first().click();
   await page.getByRole('menuitem', { name: 'Lever la sanction de Yuki Moreau' }).click();
   const dialog = page.getByRole('dialog', { name: 'Lever la sanction' });
@@ -76,7 +77,9 @@ test('the status filter asks the API for banned accounts only', async ({ page })
   await asAdmin(page, [user({})]);
   await page.goto('/admin/utilisateurs');
   const req = page.waitForRequest((r) => r.url().includes('/admin/users?') && r.url().includes('status=banned'));
-  await page.getByRole('button', { name: /^Statut/ }).click();
+  // The filters live in the toolbar's « Filtres » panel.
+  await page.getByRole('button', { name: /^Filtres/ }).click();
+  await page.getByRole('dialog', { name: 'Filtres' }).getByRole('button', { name: /^Statut/ }).click();
   await page.getByRole('listbox', { name: 'Statut' }).getByText('Banni', { exact: true }).click();
   await req;
 });

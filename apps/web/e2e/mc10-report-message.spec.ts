@@ -99,7 +99,8 @@ test('AD2-R1: a message report opens its conversation through the oversight view
   });
 
   await page.goto('/admin/signalements');
-  await expect(page.getByRole('cell', { name: /de Yuki Moreau/ })).toBeVisible();
+  // The row names who wrote it (the cell's accessible name is its « Examiner » button's).
+  await expect(page.getByRole('cell').filter({ hasText: /Message de Yuki Moreau/ })).toBeVisible();
   await expect(page.getByText('Message insistant')).toHaveCount(0); // the queue never shows the text
   await page.getByRole('button', { name: 'Examiner, Message privé, Spam' }).click();
   const dialog = page.getByRole('dialog', { name: 'Examiner le signalement' });

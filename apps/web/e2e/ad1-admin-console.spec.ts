@@ -32,15 +32,23 @@ async function asAdmin(page: Page) {
   await page.route(`${API}/admin/users`, (route) => route.fulfill({ json: USERS }));
 }
 
-test('/admin lands on the console with its section tabs', async ({ page }) => {
+test('/admin lands on the console home with its section menu', async ({ page }) => {
   await asAdmin(page);
+  await page.route(`${API}/admin/overview`, (route) =>
+    route.fulfill({ json: { reportsToHandle: 4, ticketsOpen: 3, appealsPending: 0, contestsPending: 1, articlesPending: 0, editorsPending: 2, failedJobs: 0, refundRequests: 0, disputes: 0 } }),
+  );
   await page.goto('/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
-  // AD-2: the first section is Signalements, so an admin lands there; Utilisateurs is one tab away.
-  await expect(page).toHaveURL(/\/admin\/signalements$/);
-  await expect(page.getByRole('link', { name: /Signalements/ })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
-  await expect(page.getByRole('link', { name: "Files d'attente" })).toBeVisible();
+  // The home (the queues waiting for staff) is the landing page; the left side menu lists every section.
+  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page.getByRole('heading', { name: 'Accueil' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Sections de l’administration' });
+  await expect(nav.getByRole('link', { name: /Signalements/ })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: "Files d'attente" })).toBeVisible();
+  await nav.getByRole('link', { name: 'Utilisateurs' }).click();
+  await expect(page).toHaveURL(/\/admin\/utilisateurs$/);
+  await expect(nav.getByRole('link', { name: 'Utilisateurs' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('changing a role asks for confirmation then persists', async ({ page }) => {

@@ -26,10 +26,9 @@ async function asStaff(page: Page, role: 'admin' | 'maintainer') {
   });
 }
 
-test('a maintainer lands on Signalements, with the badge and without admin-only tabs', async ({ page }) => {
+test('a maintainer opens Signalements, with the badge and without admin-only tabs', async ({ page }) => {
   await asStaff(page, 'maintainer');
-  await page.goto('/admin');
-  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await page.goto('/admin/signalements');
   await expect(page.getByRole('link', { name: /Signalements/ })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('link', { name: 'Signalements 1 à traiter' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);

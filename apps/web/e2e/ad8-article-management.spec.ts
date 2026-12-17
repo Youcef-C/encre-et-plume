@@ -59,7 +59,11 @@ test('staff write through the toolbar (bold, a video link), preview, publish, an
   await body.click();
   await body.press('ControlOrMeta+a');
   await page.getByRole('button', { name: 'Gras', exact: true }).click();
-  await body.press('End');
+  // Put the caret after the text with the mouse, like a person would. A key pressed by the script right after the
+  // editor takes focus back loses to ProseMirror's own focus handling (it restores the select-all within 20 ms), and
+  // End does not move the caret on macOS.
+  const line = (await body.locator('p').first().boundingBox())!;
+  await page.mouse.click(line.x + line.width - 2, line.y + line.height / 2);
   await page.getByRole('button', { name: 'Vidéo', exact: true }).click();
   await page.getByLabel('Lien de la vidéo').fill('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s');
   await page.getByRole('button', { name: 'Insérer' }).click();
