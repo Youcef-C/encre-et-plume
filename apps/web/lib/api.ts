@@ -470,6 +470,13 @@ export const getMyVitrine = (): Promise<import('@encre-et-plume/shared').EditorV
 export const setMyVitrine = (workIds: string[]): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> =>
   request('/editeur/vitrine', { method: 'PUT', body: JSON.stringify({ workIds }) });
 
+/** Task 24 « À repérer »: the publisher's own picks (newest first, catalogue cards), the work page toggle, add, remove. */
+export const getScoutedWorks = (page = 1): Promise<CatalogResponse> => request<CatalogResponse>(`/editeur/reperees${page > 1 ? `?page=${page}` : ''}`);
+export const getScoutState = (workId: string): Promise<{ scouted: boolean }> => request(`/editeur/reperees/${workId}`);
+export const scoutWork = (workId: string): Promise<{ scouted: true }> =>
+  request('/editeur/reperees', { method: 'POST', body: JSON.stringify({ workId }) });
+export const unscoutWork = (workId: string): Promise<void> => request<void>(`/editeur/reperees/${workId}`, { method: 'DELETE' });
+
 // ─── Work page "Œuvre" (DR-3) ─────────────────────────────────────────────────
 import type { WorkDetail, WorkChaptersResponse, PlancheDto } from '@encre-et-plume/shared';
 

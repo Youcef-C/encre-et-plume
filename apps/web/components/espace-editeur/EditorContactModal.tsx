@@ -25,6 +25,7 @@ import {
   panelStyle,
   sectionLabel,
 } from '../appels/modalShell';
+import './espace-editeur.css'; // `.ed-tap`: the modal also opens from the work page « Éditeur » card (Task 24)
 
 const joinNames = (names: string[]) =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`;

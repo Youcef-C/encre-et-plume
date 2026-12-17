@@ -12,6 +12,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { CATALOG_TRIS, type CatalogWorkCard, type CatalogQuery, type CatalogTri } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { useSession } from '../../lib/session';
+import { useStaffView } from '../../lib/role';
 import { parseFilters, filtersToQuery, EMPTY_FILTERS, TRI_LABELS } from '../../lib/catalog';
 import { useInfiniteScroll } from '../../lib/useInfiniteScroll';
 import { useFetchState } from '../../lib/useFetchState';
@@ -157,7 +158,11 @@ function useCatalogRail() {
 export default function DecouvrirClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const filters = parseFilters(new URLSearchParams(searchParams.toString()));
+  const { account } = useSession();
+  // Task 24: « Repérées » is a publisher / admin filter; anyone else gets the plain catalogue (the API ignores it too).
+  const canScout = useStaffView(account)('editor');
+  const parsed = parseFilters(new URLSearchParams(searchParams.toString()));
+  const filters = canScout ? parsed : { ...parsed, reperees: undefined };
   const facetKey = filtersToQuery({ ...filters, page: 1 }).toString();
 
   const catalog = useFetchState(() => api.getCatalog(new URLSearchParams(facetKey)), [facetKey]);
@@ -179,7 +184,6 @@ export default function DecouvrirClient() {
   // FE-12: "＋ Poster une œuvre" is creator-only. Reuse the D-FE1 gate — the account's profile carries
   // creatorRoles; the button renders nothing for anonymous/loading/non-creator visitors (D25). The
   // publish flow re-enforces the gate server-side, so this is presentation only.
-  const { account } = useSession();
   const [isCreator, setIsCreator] = useState(false);
 
   useEffect(() => {
@@ -221,7 +225,7 @@ export default function DecouvrirClient() {
 
   return (
     <div className="ep-decouvrir" style={{ maxWidth: 1280, margin: '0 auto' }}>
-      <FilterSidebar filters={filters} onChange={navigate} onReset={() => navigate(EMPTY_FILTERS)} />
+      <FilterSidebar filters={filters} onChange={navigate} onReset={() => navigate(EMPTY_FILTERS)} canScout={canScout} />
 
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div className="ep-decouvrir-head" style={{ display: 'flex', alignItems: 'flex-end', gap: 16 }}>

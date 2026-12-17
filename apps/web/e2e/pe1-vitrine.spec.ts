@@ -22,6 +22,7 @@ async function asEditor(page: Page) {
   await page.route(`${API}/catalog/trending`, (r) => r.fulfill({ json: [] }));
   await page.route(`${API}/me/list`, (r) => r.fulfill({ json: [] }));
   await page.route(`${API}/works/**`, (r) => r.fulfill({ status: 404, json: { statusCode: 404, message: 'Introuvable' } }));
+  await page.route(`${API}/editeur/reperees**`, (r) => r.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 12, totalPages: 0 } })); // Task 24
 }
 
 test('the editor replaces a slot from a search and the vitrine shows the saved set', async ({ page }) => {

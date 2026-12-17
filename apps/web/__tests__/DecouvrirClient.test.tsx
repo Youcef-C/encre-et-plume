@@ -292,3 +292,57 @@ describe('DecouvrirClient — "＋ Poster une œuvre" (DR-12 FE-12)', () => {
     expect(push).toHaveBeenCalledWith('/creer');
   });
 });
+
+// Task 24: « Repérées » (`reperees=1`), a publisher's own « À repérer » picks. Verified publishers and admins only.
+describe('DecouvrirClient « Repérées » filter (Task 24)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('') as unknown as ReturnType<typeof useSearchParams>);
+    vi.mocked(useRouter).mockReturnValue({ push: vi.fn() } as unknown as ReturnType<typeof useRouter>);
+    mockApi(catalogPage1);
+  });
+
+  const publisher = { ...creatorAccount, role: 'editor', verified: true } as AccountSummary;
+  const admin = { ...creatorAccount, role: 'admin' } as AccountSummary;
+  const lastQuery = () => vi.mocked(api.getCatalog).mock.calls.at(-1)![0];
+
+  it('a publisher and an admin get the checkbox; ticking it navigates with reperees=1', async () => {
+    const push = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<typeof useRouter>);
+    vi.mocked(api.getProfile).mockResolvedValue({ creatorRoles: [] } as unknown as ProfileResponse);
+    const user = userEvent.setup();
+    const { unmount } = renderWithSession(admin);
+    expect(screen.getByRole('group', { name: 'Éditeur' })).toBeInTheDocument();
+    unmount();
+    renderWithSession(publisher);
+    await user.click(screen.getByRole('checkbox', { name: 'Repérées' }));
+    expect(push).toHaveBeenCalledWith('/decouvrir?reperees=1');
+  });
+
+  it('a member or a visitor never sees it', () => {
+    vi.mocked(api.getProfile).mockResolvedValue({ creatorRoles: [] } as unknown as ProfileResponse);
+    const { unmount } = renderWithSession(creatorAccount);
+    expect(screen.queryByRole('checkbox', { name: 'Repérées' })).toBeNull();
+    unmount();
+    renderWithSession(null);
+    expect(screen.queryByRole('checkbox', { name: 'Repérées' })).toBeNull();
+  });
+
+  it('from the URL: a publisher gets the active chip and the filtered fetch', async () => {
+    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('reperees=1') as unknown as ReturnType<typeof useSearchParams>);
+    vi.mocked(api.getProfile).mockResolvedValue({ creatorRoles: [] } as unknown as ProfileResponse);
+    renderWithSession(publisher);
+    expect(screen.getByRole('button', { name: 'Retirer le filtre Repérées' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Repérées' })).toBeChecked();
+    await waitFor(() => expect(lastQuery().get('reperees')).toBe('1'));
+  });
+
+  it('from the URL: a member gets neither the chip nor the filter (the server ignores it anyway)', async () => {
+    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('reperees=1') as unknown as ReturnType<typeof useSearchParams>);
+    vi.mocked(api.getProfile).mockResolvedValue({ creatorRoles: [] } as unknown as ProfileResponse);
+    renderWithSession(creatorAccount);
+    await waitFor(() => expect(api.getCatalog).toHaveBeenCalled());
+    expect(lastQuery().get('reperees')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retirer le filtre Repérées' })).toBeNull();
+  });
+});

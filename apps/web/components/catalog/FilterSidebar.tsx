@@ -21,7 +21,7 @@ import {
   type CatalogQuery,
   type CatalogStatut,
 } from '@encre-et-plume/shared';
-import { STATUT_LABELS, LONGUEUR_LABELS, PUBLIC_LABELS, PUBLIC_ALL_LABEL } from '../../lib/catalog';
+import { STATUT_LABELS, LONGUEUR_LABELS, PUBLIC_LABELS, PUBLIC_ALL_LABEL, REPEREES_LABEL } from '../../lib/catalog';
 import GenreSuggestInput from '../GenreSuggestInput';
 import GenreChip from '../GenreChip';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
@@ -68,10 +68,13 @@ export default function FilterSidebar({
   filters,
   onChange,
   onReset,
+  canScout = false,
 }: {
   filters: CatalogQuery;
   onChange: (next: CatalogQuery) => void;
   onReset: () => void;
+  /** Task 24: a publisher or an admin also filters on their own « À repérer » picks. */
+  canScout?: boolean;
 }) {
   const [searchText, setSearchText] = useState(filters.q ?? '');
   const filtersRef = useRef(filters);
@@ -132,6 +135,13 @@ export default function FilterSidebar({
       />
 
       <div className="ep-decouvrir-groups" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* Task 24 (induced, not drawn): the publisher's own picks, first so the dashboard link lands on it. */}
+        {canScout && (
+          <Group title="Éditeur">
+            <Check label={REPEREES_LABEL} checked={!!filters.reperees} onToggle={() => apply({ reperees: filters.reperees ? undefined : true })} />
+          </Group>
+        )}
+
         <Group title="Genre">
           {LISTED_GENRES.map((id) => (
             <Check

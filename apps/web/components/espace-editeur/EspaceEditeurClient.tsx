@@ -4,21 +4,23 @@
 // contacter » head, four count tiles, the « À repérer » list (Filtrer ▾ menu, Lire / Contacter per
 // row) and a rail with the vitrine (dark --bar card) and the recent contacts.
 //
-// PE-1 (the editor's own API: comptes de repérage, followed series, per-house vitrine) is not built,
-// so every block reads the closest REAL data and nothing is invented:
+// Every block reads REAL data and nothing is invented:
 //   séries suivies   = the viewer's « Ma liste » (GET /me/list)
 //   nouveaux chap.   = chapters published past the viewer's reading point in those series
-//   à repérer        = GET /catalog (populaires, series formats, Filtrer facets) minus « Ma liste »;
-//                      credits + public come from GET /works/:slug for the 3 rows shown
+//   à repérer        = Task 24: the publisher's own picks first (GET /editeur/reperees, added from a work page's
+//                      « Éditeur » card, « Retirer » here), then « Suggestions »: GET /catalog (populaires, series
+//                      formats, Filtrer facets) minus « Ma liste » and the picks; credits + public come from
+//                      GET /works/:slug for the rows shown
 //   signal           = the week's trending growth (GET /catalog/trending), only for works it ranks
 //   vitrine          = the editor's own three slots in the catalogue's « Sélection éditeur » rail
 //                      (GET /editeur/vitrine), edited from « Modifier la vitrine » (VitrineModal, PUT)
 //   contacts         = the viewer's open conversations (messaging context, already loaded)
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
   isWork18Plus,
   type CatalogFormat,
+  type CatalogWorkCard,
   type CatalogStatut,
   type EditorVitrineSlot,
   type WorkCreatorDto,
@@ -35,6 +37,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import Cover18Overlay from '../age/Cover18Overlay';
 import { CaretDownIcon, CheckIcon } from '../icons';
 import Parts from '../Parts';
+import Toast from '../Toast';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import EditorContactModal from './EditorContactModal';
 import VitrineModal from './VitrineModal';
@@ -57,7 +60,7 @@ const DAY = 86_400_000;
 
 const s = (n: number) => (n > 1 ? 's' : '');
 
-// ponytail: one GET /works/:slug per visible row / vitrine slot (≤ 6, in parallel) — a credits field
+// ponytail: one GET /works/:slug per visible row / vitrine slot (≤ 9, in parallel) — a credits field
 // on the catalogue card would remove them. allSettled: an age-restricted 403 must not blank the rest.
 async function fetchWorks(slugs: string[]): Promise<Map<string, WorkDetail>> {
   const settled = await Promise.allSettled(slugs.map((slug) => api.getWork(slug)));
@@ -99,6 +102,7 @@ function Kpi({ label, value, sub }: { label: string; value: number | null; sub?:
 }
 
 const menuHeading = { ...tileLabel, padding: '8px 13px 4px' } as const;
+const note = { margin: 0, padding: '14px 16px', fontSize: 12, color: 'var(--muted2)', borderBottom: '1px solid var(--line)' } as const;
 
 function CheckItem({ checked, onClick, children }: { checked: boolean; onClick: () => void; children: ReactNode }) {
   return (
@@ -185,6 +189,13 @@ export default function EspaceEditeurClient() {
   const [genres, setGenres] = useState<string[]>([]);
   const [statut, setStatut] = useState<CatalogStatut | undefined>();
   const [contact, setContact] = useState<{ title: string; members: WorkCreatorDto[] } | null>(null);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const query = filtersToQuery({ ...EMPTY_FILTERS, genre: genres, statut, format: SERIES_FORMATS });
   const catalog = useFetchState(() => api.getCatalog(query), [query.toString()]);
@@ -193,12 +204,18 @@ export default function EspaceEditeurClient() {
   const [savedVitrine, setSavedVitrine] = useState<EditorVitrineSlot[] | null>(null);
   const [editingVitrine, setEditingVitrine] = useState(false);
   const trending = useFetchState(api.getCatalogTrending, []);
+  const scouted = useFetchState(() => api.getScoutedWorks(), []);
 
   const followed = (list.data ?? []).filter((w) => w.format !== 'Illustration(s)');
   const followedSlugs = new Set(followed.map((w) => w.slug));
-  const candidates = (catalog.data?.items ?? []).filter((w) => !followedSlugs.has(w.slug)).slice(0, ROWS);
+  // A pick removed here stays out of the suggestions until the next visit (no jump back into the list below).
+  const pickedSlugs = new Set((scouted.data?.items ?? []).map((w) => w.slug));
+  const picks = (scouted.data?.items ?? []).filter((w) => !removed.has(w.id));
+  const pickCount = (scouted.data?.total ?? 0) - removed.size;
+  const shownPicks = picks.slice(0, ROWS);
+  const candidates = (catalog.data?.items ?? []).filter((w) => !followedSlugs.has(w.slug) && !pickedSlugs.has(w.slug)).slice(0, ROWS);
   const vitrine = savedVitrine ?? mine.data?.slots ?? [];
-  const detailSlugs = [...candidates.map((w) => w.slug), ...vitrine.map((p) => p.slug)];
+  const detailSlugs = [...shownPicks.map((w) => w.slug), ...candidates.map((w) => w.slug), ...vitrine.map((p) => p.slug)];
   const details = useFetchState(() => fetchWorks(detailSlugs), [detailSlugs.join(',')]);
   const work = (slug: string) => details.data?.get(slug);
   const growth = new Map((trending.data ?? []).map((t) => [t.id, t.growthPct]));
@@ -212,6 +229,17 @@ export default function EspaceEditeurClient() {
   const awaiting = (c: (typeof threads)[number]) => c.lastMessage?.senderName === account?.displayName;
   const noReply = threads.filter(awaiting).length;
 
+  /** Optimistic « Retirer »: the row leaves at once and comes back with a toast if the API refuses. */
+  async function removePick(id: string) {
+    setRemoved((r) => new Set(r).add(id));
+    try {
+      await api.unscoutWork(id);
+    } catch {
+      setRemoved((r) => new Set([...r].filter((x) => x !== id)));
+      setToast("Impossible de retirer cette série d'À repérer.");
+    }
+  }
+
   function toggleGenre(id: string) {
     setGenres((g) => (g.includes(id) ? g.filter((x) => x !== id) : [...g, id]));
   }
@@ -221,7 +249,8 @@ export default function EspaceEditeurClient() {
     const rows = [
       ['Titre', 'Statut', 'Lien'],
       ...followed.map((w) => [w.title, 'suivie', link(w.slug)]),
-      ...candidates.map((w) => [w.title, 'à repérer', link(w.slug)]),
+      ...picks.map((w) => [w.title, 'repérée', link(w.slug)]),
+      ...candidates.map((w) => [w.title, 'suggestion', link(w.slug)]),
     ];
     const csv = rows.map((r) => r.map((v) => `"${v.replace(/"/g, '""')}"`).join(';')).join('\n');
     const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
@@ -230,6 +259,61 @@ export default function EspaceEditeurClient() {
     a.download = 'veille-encre-et-plume.csv';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  /** One « À repérer » row (redesign p22): cover, title, credits, genre / chapters / public, signal, Lire / Contacter,
+   *  and « Retirer » on a pick. */
+  function row(w: CatalogWorkCard, pick: boolean) {
+    const d = work(w.slug);
+    const members = d ? [...new Map(d.team.filter((m) => m.id !== account?.id).map((m) => [m.id, m])).values()] : [];
+    const g = growth.get(w.id);
+    const action = { fontSize: 11, padding: '7px 11px', minHeight: 0, whiteSpace: 'nowrap' } as const;
+    return (
+      <li key={w.id} className="ed-row">
+        <span style={{ position: 'relative', width: 44, height: 58, flex: '0 0 auto' }}>
+          <span aria-hidden="true" style={{ position: 'absolute', inset: 0, border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(w.id, w.cover) }} />
+          <Cover18Overlay is18plus={w.is18plus} cleared={cleared} label="Œuvre 18+" />
+        </span>
+        <span className="ed-row-text" style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <Link href={`/oeuvre/${w.slug}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+            <b style={{ fontSize: 14 }}>{w.title}</b>
+          </Link>
+          {d && d.team.length > 0 && <span style={{ fontSize: 12, color: 'var(--muted2)' }}>{creditsLine(d.team)}</span>}
+          <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
+            <Parts peers items={[w.genre, <><b>{w.chapterCount}</b> chapitre{s(w.chapterCount)}</>, d ? d.audienceRating : w.is18plus && '18+']} />
+          </span>
+        </span>
+        <span className="ed-signal" style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)', flex: '0 0 auto', width: 110, textAlign: 'right' }}>
+          {g === undefined ? '' : g > 0 ? `＋${g} %` : g < 0 ? `${g} %` : 'stable'}
+        </span>
+        <span className="ed-row-actions" style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
+          <Link
+            href={`/oeuvre/${w.slug}`}
+            aria-label={`Lire, ${w.title}`}
+            className="ep-btn-compact ep-btn-compact--secondary ed-tap"
+            style={{ ...action, textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+          >
+            Lire
+          </Link>
+          <button
+            type="button"
+            aria-label={`Contacter, ${w.title}`}
+            disabled={members.length === 0}
+            onClick={() => setContact({ title: w.title, members })}
+            className="ep-btn-compact ep-btn-compact--dark ed-tap"
+            style={action}
+          >
+            Contacter
+          </button>
+          {pick && (
+            // ponytail: secondary, like un-starring a shortlist row: leaving a private list deletes nothing and is re-added in one click.
+            <button type="button" aria-label={`Retirer d'À repérer, ${w.title}`} onClick={() => void removePick(w.id)} className="ep-btn-compact ep-btn-compact--secondary ed-tap" style={action}>
+              Retirer
+            </button>
+          )}
+        </span>
+      </li>
+    );
   }
 
   return (
@@ -268,6 +352,31 @@ export default function EspaceEditeurClient() {
               <h2 id="ed-scout-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 15, textTransform: 'uppercase', margin: 0 }}>
                 À repérer
               </h2>
+            </div>
+
+            {/* Task 24: the publisher's own picks first. */}
+            {scouted.state !== 'ready' ? (
+              <p style={{ ...note, color: scouted.state === 'error' ? 'var(--red-text)' : 'var(--muted2)' }}>
+                {scouted.state === 'error' ? 'Impossible de charger vos séries repérées.' : 'Chargement…'}
+              </p>
+            ) : shownPicks.length === 0 ? (
+              <p style={note}>Aucune série repérée pour l&apos;instant : ajoutez-en depuis la page d&apos;une œuvre.</p>
+            ) : (
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>{shownPicks.map((w) => row(w, true))}</ul>
+            )}
+            {pickCount > 0 && (
+              <Link
+                href="/decouvrir?reperees=1"
+                className="ed-tap"
+                style={{ display: 'block', padding: '12px 16px', fontSize: 12, fontWeight: 700, color: 'var(--muted2)', textAlign: 'center', textDecoration: 'none', borderBottom: '1px solid var(--line)' }}
+              >
+                {pickCount > 1 ? `Voir les ${pickCount} séries repérées` : 'Voir la série repérée'}
+              </Link>
+            )}
+
+            {/* Then the computed suggestions; the drawn subtitle and « Filtrer » describe this block, so they live here. */}
+            <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <h3 style={{ ...tileLabel, margin: 0 }}>Suggestions</h3>
               <span style={{ fontSize: 11, color: 'var(--muted2)' }}>séries qui montent et qui ne sont pas encore suivies</span>
               <div style={{ flex: 1 }} />
               <Popover
@@ -298,73 +407,13 @@ export default function EspaceEditeurClient() {
             </div>
 
             {catalog.state !== 'ready' ? (
-              <p style={{ margin: 0, padding: '14px 16px', fontSize: 12, color: catalog.state === 'error' ? 'var(--red-text)' : 'var(--muted2)', borderBottom: '1px solid var(--line)' }}>
+              <p style={{ ...note, color: catalog.state === 'error' ? 'var(--red-text)' : 'var(--muted2)' }}>
                 {catalog.state === 'error' ? 'Impossible de charger les séries.' : 'Chargement…'}
               </p>
             ) : candidates.length === 0 ? (
-              <p style={{ margin: 0, padding: '14px 16px', fontSize: 12, color: 'var(--muted2)', borderBottom: '1px solid var(--line)' }}>
-                Aucune série à repérer pour ces filtres.
-              </p>
+              <p style={note}>Aucune série à repérer pour ces filtres.</p>
             ) : (
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {candidates.map((w) => {
-                  const d = work(w.slug);
-                  const members = d ? [...new Map(d.team.filter((m) => m.id !== account?.id).map((m) => [m.id, m])).values()] : [];
-                  const g = growth.get(w.id);
-                  return (
-                    <li key={w.id} className="ed-row">
-                      <span style={{ position: 'relative', width: 44, height: 58, flex: '0 0 auto' }}>
-                        <span aria-hidden="true" style={{ position: 'absolute', inset: 0, border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(w.id, w.cover) }} />
-                        <Cover18Overlay is18plus={w.is18plus} cleared={cleared} label="Œuvre 18+" />
-                      </span>
-                      <span className="ed-row-text" style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                        <Link href={`/oeuvre/${w.slug}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-                          <b style={{ fontSize: 14 }}>{w.title}</b>
-                        </Link>
-                        {d && d.team.length > 0 && <span style={{ fontSize: 12, color: 'var(--muted2)' }}>{creditsLine(d.team)}</span>}
-                        <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
-                          <Parts
-                            peers
-                            items={[w.genre, <><b>{w.chapterCount}</b> chapitre{s(w.chapterCount)}</>, d ? d.audienceRating : w.is18plus && '18+']}
-                          />
-                        </span>
-                      </span>
-                      <span className="ed-signal" style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)', flex: '0 0 auto', width: 110, textAlign: 'right' }}>
-                        {g === undefined ? '' : g > 0 ? `＋${g} %` : g < 0 ? `${g} %` : 'stable'}
-                      </span>
-                      <span className="ed-row-actions" style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
-                        <Link
-                          href={`/oeuvre/${w.slug}`}
-                          aria-label={`Lire, ${w.title}`}
-                          className="ep-btn-compact ep-btn-compact--secondary ed-tap"
-                          style={{ fontSize: 11, padding: '7px 11px', minHeight: 0, textDecoration: 'none', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}
-                        >
-                          Lire
-                        </Link>
-                        <button
-                          type="button"
-                          aria-label={`Contacter, ${w.title}`}
-                          disabled={members.length === 0}
-                          onClick={() => setContact({ title: w.title, members })}
-                          className="ep-btn-compact ep-btn-compact--dark ed-tap"
-                          style={{ fontSize: 11, padding: '7px 11px', minHeight: 0, whiteSpace: 'nowrap' }}
-                        >
-                          Contacter
-                        </button>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {catalog.data && (
-              <Link
-                href={`/decouvrir${query.toString() ? `?${query}` : ''}`}
-                className="ed-tap"
-                style={{ display: 'block', padding: '12px 16px', fontSize: 12, fontWeight: 700, color: 'var(--muted2)', textAlign: 'center', textDecoration: 'none' }}
-              >
-                Voir les {catalog.data.total} séries repérées
-              </Link>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>{candidates.map((w) => row(w, false))}</ul>
             )}
           </section>
         </div>
@@ -453,6 +502,7 @@ export default function EspaceEditeurClient() {
         <VitrineModal initial={vitrine} onClose={() => setEditingVitrine(false)} onSaved={(r) => { setSavedVitrine(r.slots); setEditingVitrine(false); }} />
       )}
       {contact && <EditorContactModal workTitle={contact.title} members={contact.members} onClose={() => setContact(null)} />}
+      <Toast message={toast} />
     </div>
   );
 }
