@@ -22,6 +22,18 @@ export function canReach(required: UserRole | readonly UserRole[], effectiveRole
   return effectiveRole !== 'editor' || effectiveRole !== account.role || account.verified === true;
 }
 
+/** Task 26: /espace-editeur shows the request form instead of the space (EditorGate) to a member or an unverified
+ *  publisher, on their own role (a simulated one keeps the plain gate). */
+export function asksEditorSpace(effectiveRole: UserRole, account: AccountSummary): boolean {
+  return effectiveRole === account.role && (account.role === 'utilisateur' || (account.role === 'editor' && account.verified !== true));
+}
+
+/** Where /espace-editeur leads somewhere (EditorGate): a visitor (login), the request form, or the space itself. The
+ *  moderation gets a 404 there, so a link to it is not shown to them. */
+export function opensEditorSpace(effectiveRole: UserRole, account: AccountSummary | null): boolean {
+  return !account || asksEditorSpace(effectiveRole, account) || canReach('editor', effectiveRole, account);
+}
+
 /** Gender-neutral role labels (inclusive-writing rule); the stored keys stay the F-2 values. */
 export const ROLE_LABELS: Record<UserRole, string> = {
   utilisateur: 'Membre',

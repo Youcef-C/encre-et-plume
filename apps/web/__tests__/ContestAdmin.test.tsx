@@ -262,6 +262,21 @@ const locked = (el: HTMLElement) => {
   expect(el).toHaveAttribute('title', 'Lecture seule');
 };
 
+// Final review B-I4: from 1001px the dashboard's `.ed-body` is a row aligned to the start; a one-column page must
+// stretch its blocks (like Tendances' .tr-body), or the table and cards shrink to their content.
+describe('contest pages use the whole width', () => {
+  it('the admin list and the detail stretch their column', async () => {
+    vi.mocked(api.adminList).mockResolvedValue({ items: [contest()], total: 1, page: 1, size: 25 });
+    const { container, unmount } = render(<ContestsClient staff />);
+    expect(container.querySelector<HTMLElement>('.ed-body')!.style.alignItems).toBe('stretch');
+    unmount();
+    vi.mocked(api.getAdminContest).mockResolvedValue(contest());
+    const detail = render(<ContestDetailClient id="c1" scope="admin" />);
+    await screen.findByRole('button', { name: 'Clôturer' });
+    expect(detail.container.querySelector<HTMLElement>('.ed-body')!.style.alignItems).toBe('stretch');
+  });
+});
+
 describe('contest screens in « Voir en tant que »', () => {
   it('locks « Nouveau concours » and every lifecycle, entry, ranking and jury action, reading stays open', async () => {
     vi.mocked(api.adminList).mockResolvedValue({ items: [contest()], total: 1, page: 1, size: 25 });

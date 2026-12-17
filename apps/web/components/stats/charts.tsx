@@ -138,28 +138,32 @@ export function VBarChart({
   };
   const xTicks = xTickIndexes(n, bars.some((b) => b.label.length > 8) ? 3 : 5);
   const a = tip.active === null ? null : bars[tip.active];
+  // A table ignores `width: 1px` (it is never narrower than its content), so the hidden one sits in a hidden block that
+  // clips it: a bare `table.sr-only` kept its full width and widened the page on a phone.
   const table = (
-    <table className="sr-only">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          {headers.map((h) => (
-            <th key={h} scope="col">
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {bars.map((b) => (
-          <tr key={b.key}>
-            <th scope="row">{b.label}</th>
-            <td>{fmt(b.value)}</td>
-            {withPrev && <td>{b.previous === undefined ? '' : fmt(b.previous)}</td>}
+    <div className="sr-only">
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            {headers.map((h) => (
+              <th key={h} scope="col">
+                {h}
+              </th>
+            ))}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {bars.map((b) => (
+            <tr key={b.key}>
+              <th scope="row">{b.label}</th>
+              <td>{fmt(b.value)}</td>
+              {withPrev && <td>{b.previous === undefined ? '' : fmt(b.previous)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
   // Nothing to draw: say so rather than a bare axis reading « 0 »; the summary and the table stay for screen readers.
   if (bars.every((b) => !b.value && !b.previous)) {
@@ -271,23 +275,25 @@ export function HBarList({ rows, caption, headers }: { rows: HBar[]; caption: st
   };
   const a = tip.active === null ? null : rows[tip.active];
   const table = (
-    <table className="sr-only">
-      <caption>{caption}</caption>
-      <thead>
-        <tr>
-          <th scope="col">{headers[0]}</th>
-          <th scope="col">{headers[1]}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.key}>
-            <th scope="row">{r.name}</th>
-            <td>{r.tip}</td>
+    <div className="sr-only">
+      <table>
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{headers[0]}</th>
+            <th scope="col">{headers[1]}</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <th scope="row">{r.name}</th>
+              <td>{r.tip}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
   if (rows.every((r) => !r.width)) {
     return (

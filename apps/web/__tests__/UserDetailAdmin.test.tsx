@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AdminUserDetail } from '@encre-et-plume/shared';
 import type { AccountSummary } from '@encre-et-plume/shared';
@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   getFinanceUserSummary: vi.fn(),
   getUserSanctions: vi.fn(),
   bulkUsers: vi.fn(),
+  changeUserRole: vi.fn(),
   liftSanction: vi.fn(),
   resendUserVerificationEmail: vi.fn(),
   startViewAs: vi.fn(),
@@ -97,6 +98,28 @@ describe('UserDetailAdmin', () => {
     expect(screen.getByText('Suspendu')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Suspendu jusqu/ })).toBeInTheDocument();
     for (const a of ['Changer le rôle', 'Avertir', 'Suspendre', 'Bannir', 'Lever la sanction']) expect(screen.getByRole('button', { name: a })).toBeInTheDocument();
+  });
+
+  // Final review B-I2: the same safe dialog as the users table row action, never the bulk one (« Membre » preselected).
+  it('« Changer le rôle » preselects the current role, keeps Confirmer disabled until it changes, offers Admin', async () => {
+    api.changeUserRole.mockReset().mockResolvedValue({});
+    api.getAdminUserDetail.mockResolvedValue({ ...USER, role: 'editor' });
+    const user = userEvent.setup();
+    render(<UserDetailAdmin id="u1" />);
+    await user.click(await screen.findByRole('button', { name: 'Changer le rôle' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Changer le rôle' });
+    const select = within(dialog).getByRole('combobox', { name: 'Nouveau rôle de Yuki Moreau' });
+    expect(select).toHaveTextContent('Édition');
+    expect(within(dialog).getByRole('button', { name: 'Confirmer' })).toBeDisabled();
+    expect(within(dialog).queryByText(/de la sélection/)).toBeNull();
+    await user.click(select);
+    expect(await screen.findByRole('option', { name: 'Admin' })).toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'Membre' }));
+    expect(within(dialog).getByRole('button', { name: 'Confirmer' })).toHaveClass('ep-btn-danger'); // lowering
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
+    await waitFor(() => expect(api.changeUserRole).toHaveBeenCalledWith('u1', 'utilisateur'));
+    expect(api.bulkUsers).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.getAdminUserDetail).toHaveBeenCalledTimes(2)); // the page re-reads the person
   });
 
   it('has the seven tabs and moves between them with the arrow keys', async () => {

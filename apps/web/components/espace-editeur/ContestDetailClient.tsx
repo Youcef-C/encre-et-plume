@@ -272,7 +272,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
           {scope !== 'jury' && c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} {...lock} onClick={() => setConfirming(true)}>Publier les résultats</button>}
         </div>
       </div>
-      <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
+      <div className="ed-body" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 16 }}>
         {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>{error}</p>}
         {c.state === 'pending' && (
           <p role="status" className="ep-card" style={{ margin: 0, padding: '12px 16px', fontSize: 13 }}>

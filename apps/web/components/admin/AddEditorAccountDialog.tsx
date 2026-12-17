@@ -97,13 +97,15 @@ function AccountPicker({ onPick, invalid, errorId }: { onPick: (u: AdminUserRow)
               key={u.id}
               id={`${listId}-${u.id}`}
               role="option"
+              className="ep-option"
+              data-active={i === active || undefined}
               aria-selected={i === active}
               onMouseDown={(e) => {
                 e.preventDefault();
                 onPick(u);
               }}
               onMouseEnter={() => setActive(i)}
-              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minHeight: 44, padding: '4px 12px', cursor: 'pointer', background: i === active ? 'var(--surface2)' : 'transparent' }}
+              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minHeight: 44, padding: '4px 12px', cursor: 'pointer' }}
             >
               <b style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{u.displayName}</b>
               <span style={muted}>{u.email}</span>

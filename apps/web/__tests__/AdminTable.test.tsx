@@ -253,6 +253,9 @@ describe('AdminTable', () => {
     const panel = screen.getByRole('dialog', { name: 'Filtres' });
     expect(within(panel).getByRole('button', { name: /Rôle/ })).toBeVisible();
     for (const l of ['E-mail vérifié', 'État', 'Créé', 'Du', 'Au']) expect(within(panel).getAllByText(l)[0]).toBeVisible();
+    // The multi-select's list floats on its own (fixed, top layer): the panel keeps its own clipping, no
+    // `overflow: visible` workaround (the floating-layers rule forbids it).
+    expect(panel.style.overflow).toBe('hidden');
   });
 
   describe('toolbar', () => {
@@ -390,9 +393,11 @@ describe('AdminTable', () => {
 
   it('hovers rows with a theme token, pointer only with rowHref', async () => {
     const css = readFileSync(`${__dirname}/../components/admin/table/admin-table.css`, 'utf8');
-    expect(css).toMatch(/tbody tr:hover > td[^{]*\{ background: var\(--surface2\)/);
-    expect(css).toMatch(/tbody tr:focus-within > td[^{]*\{ background: var\(--surface2\)/);
-    expect(css).toMatch(/td\.adm-act[^{]*\{ background: var\(--surface2\)/);
+    // Final review B-I5: the visible --menu-hover (--surface2 measured 1.07:1 on the --surface cells).
+    expect(css).toMatch(/tbody tr:hover > td[^{]*\{ background: var\(--menu-hover\)/);
+    expect(css).toMatch(/tbody tr:focus-within > td[^{]*\{ background: var\(--menu-hover\)/);
+    expect(css).toMatch(/td\.adm-act[^{]*\{ background: var\(--menu-hover\)/);
+    expect(readFileSync(`${__dirname}/../app/globals.css`, 'utf8')).toMatch(/\.ep-row-hover:focus-within \{ background: var\(--menu-hover\); \}/);
     expect(css).toMatch(/\.adm-clickable tbody tr \{ cursor: pointer/);
     const { container, unmount } = render(ui());
     await screen.findByText('a@x.fr');

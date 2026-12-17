@@ -217,6 +217,11 @@ describe('EditorAccountsAdmin (AD-3)', () => {
       expect(api.adminList).toHaveBeenCalledWith('/admin/users', { q: 'lé', page: 1, size: 25, filters: { role: ['utilisateur', 'editor'] } });
       expect(api.adminList.mock.calls.filter(([p]) => p === '/admin/users')).toHaveLength(1); // one call for the two keystrokes
       expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['Léa Moreaulea@lotus.fr', 'Léon Petitleon@x.fr']);
+      // The keyboard-active option is lit like every listbox row (.ep-option + data-active, the --menu-hover tint).
+      const [first, second] = within(list).getAllByRole('option');
+      expect(first).toHaveClass('ep-option');
+      expect(first).toHaveAttribute('data-active', 'true');
+      expect(second).not.toHaveAttribute('data-active');
       await u.click(within(list).getByRole('option', { name: /Léa Moreau/ }));
       expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument();
       expect(within(dialog).getByText('lea@lotus.fr')).toBeInTheDocument();

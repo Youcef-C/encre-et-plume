@@ -95,10 +95,10 @@ describe('StaffShell', () => {
       </StaffShell>,
     );
     for (const a of within(screen.getByRole('navigation', { name: 'N' })).getAllByRole('link')) expect(a).toHaveClass('adm-nav-link');
-    // jsdom does not apply :hover, so the rule itself is asserted: the tables' --surface2 tint on hover and keyboard
+    // jsdom does not apply :hover, so the rule itself is asserted: the shared --menu-hover row tint on hover and keyboard
     // focus, never on the aria-current row, with the pointer cursor.
     const css = readFileSync(join(__dirname, '../components/staff/staff-shell.css'), 'utf8');
-    expect(css).toMatch(/\.adm-nav-link:not\(\[aria-current="page"\]\):hover,\s*\.adm-nav-link:not\(\[aria-current="page"\]\):focus-visible\s*\{\s*background: var\(--surface2\);/);
+    expect(css).toMatch(/\.adm-nav-link:not\(\[aria-current="page"\]\):hover,\s*\.adm-nav-link:not\(\[aria-current="page"\]\):focus-visible\s*\{\s*background: var\(--menu-hover\);/);
     expect(css).toMatch(/\.adm-nav-link \{[^}]*cursor: pointer;/);
     expect(css).toMatch(/\.adm-nav-link\[aria-current="page"\] \{ background: var\(--ink\); color: var\(--paper\); \}/);
   });

@@ -54,7 +54,7 @@ export default function ContestsClient({ staff = false }: { staff?: boolean }) {
           </button>
         </div>
       </div>
-      <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
+      <div className="ed-body" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 16 }}>
         {staff && (
           <AdminTable<AdminContestDto>
             path="/admin/contests"

@@ -239,7 +239,9 @@ export default function UsersAdmin() {
 // Privilege order for the confirm button intent (editor sits below the rédaction staff).
 const RANK: Record<UserRole, number> = { utilisateur: 0, editor: 1, maintainer: 2, admin: 3 };
 
-function RoleConfirmDialog({ user, saving, onCancel, onConfirm }: {
+/** One person's role change (the users table row action and the user page): current role preselected, Confirmer
+ *  disabled until it changes, danger when lowering. */
+export function RoleConfirmDialog({ user, saving, onCancel, onConfirm }: {
   user: AdminUserRow;
   saving: boolean;
   onCancel: () => void;

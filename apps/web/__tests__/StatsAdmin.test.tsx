@@ -97,7 +97,7 @@ describe('StatsAdmin (AD-7)', () => {
     expect(screen.getByRole('group', { name: '60 lectures sur 30 jours' })).toBeInTheDocument();
     await user.hover(within(visits).getAllByRole('img')[29]!);
     expect(n(screen.getByRole('tooltip').textContent)).toBe('13 déc.10 visites');
-    expect(screen.getByRole('table', { name: 'Visites par jour' })).toHaveClass('sr-only');
+    expect(screen.getByRole('table', { name: 'Visites par jour' }).parentElement).toHaveClass('sr-only');
   });
 
   it('2026-08-05 addendum: top genres, interaction rate per work, publications per day and per type', async () => {

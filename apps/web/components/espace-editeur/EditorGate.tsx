@@ -7,7 +7,7 @@ import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import StaffGate from '../StaffGate';
 import { useSession } from '../../lib/session';
-import { useEffectiveRole } from '../../lib/role';
+import { asksEditorSpace, useEffectiveRole } from '../../lib/role';
 import EditorVerificationGuard from './EditorVerificationGuard';
 
 export default function EditorGate({ children }: { children: React.ReactNode }) {
@@ -22,7 +22,6 @@ export default function EditorGate({ children }: { children: React.ReactNode }) 
 
   if (visitor) return <div aria-busy="true" style={{ minHeight: 300 }} />;
   // A simulated role (demo builds) keeps today's gate: only the account's own role asks.
-  const asking = account && effectiveRole === account.role && (account.role === 'utilisateur' || (account.role === 'editor' && account.verified !== true));
-  if (asking) return <EditorVerificationGuard member={account.role === 'utilisateur'} />;
+  if (account && asksEditorSpace(effectiveRole, account)) return <EditorVerificationGuard member={account.role === 'utilisateur'} />;
   return <StaffGate role="editor">{children}</StaffGate>;
 }

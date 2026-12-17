@@ -5,8 +5,8 @@
 // reports, finances, activity log and messages. Each tab fetches only when opened.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ADMIN_USER_STATUS_LABEL, type AdminBulkResult, type AdminUserDetail } from '@encre-et-plume/shared';
-import { getAdminUserDetail, getFinanceUserSummary, resendUserVerificationEmail } from '../../lib/api';
+import { ADMIN_USER_STATUS_LABEL, type AdminBulkResult, type AdminUserDetail, type UserRole } from '@encre-et-plume/shared';
+import { changeUserRole, getAdminUserDetail, getFinanceUserSummary, resendUserVerificationEmail } from '../../lib/api';
 import { ROLE_LABELS } from '../../lib/role';
 import { useSession } from '../../lib/session';
 import { canViewAs, viewAs } from '../../lib/viewAs';
@@ -20,8 +20,8 @@ import { euros } from './finance/shared';
 import SanctionHistoryDialog from './SanctionHistoryDialog';
 import { bulkSummary } from './users/BulkDialog';
 import LiftDialog from './users/LiftDialog';
-import RoleDialog from './users/RoleDialog';
 import SanctionDialog, { type SanctionAction } from './users/SanctionDialog';
+import { RoleConfirmDialog } from './UsersAdmin';
 
 const TABS = ['Aperçu', 'Sanctions', 'Œuvres et projets', 'Signalements', 'Finances', 'Journal', 'Messages'] as const;
 type Tab = (typeof TABS)[number];
@@ -37,6 +37,7 @@ export default function UserDetailAdmin({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab>('Aperçu');
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [history, setHistory] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -65,6 +66,19 @@ export default function UserDetailAdmin({ id }: { id: string }) {
   };
   const sanctionable = user.id !== me && user.role !== 'admin' && user.status !== 'banned';
   const end = user.status === 'suspended' && user.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(user.suspendedUntil)}` : null;
+  const changeRole = async (next: UserRole) => {
+    setSaving(true);
+    try {
+      await changeUserRole(user.id, next);
+      say(`Rôle de ${user.displayName} : ${ROLE_LABELS[next]}.`);
+      retry();
+    } catch (err) {
+      say((err as { message?: string }).message ?? 'Le changement de rôle a échoué.');
+    } finally {
+      setSaving(false);
+      setDialog(null);
+    }
+  };
   const resend = async () => {
     try {
       await resendUserVerificationEmail(user.id);
@@ -167,7 +181,7 @@ export default function UserDetailAdmin({ id }: { id: string }) {
         )}
       </div>
 
-      {dialog === 'role' && <RoleDialog users={[user]} onClose={() => setDialog(null)} onDone={finished} />}
+      {dialog === 'role' && <RoleConfirmDialog user={user} saving={saving} onCancel={() => setDialog(null)} onConfirm={(r) => void changeRole(r)} />}
       {dialog === 'lift' && <LiftDialog users={[user]} onClose={() => setDialog(null)} onDone={finished} />}
       {(dialog === 'warn' || dialog === 'suspend' || dialog === 'ban') && <SanctionDialog action={dialog} users={[user]} onClose={() => setDialog(null)} onDone={finished} />}
       {history && <SanctionHistoryDialog user={user} onClose={() => setHistory(false)} onChanged={retry} />}

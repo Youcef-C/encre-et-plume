@@ -9,9 +9,9 @@
 .adm-table th.adm-act { white-space: nowrap; }
 .adm-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
 .adm-table tbody tr:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
-/* Row hover: --surface2 is lighter than the header's --paper and distinct from the --surface cells in both themes. */
-.adm-table tbody tr:hover > td, .adm-table tbody tr:focus-within > td { background: var(--surface2); }
-.adm-table tbody tr:hover > td.adm-act, .adm-table tbody tr:focus-within > td.adm-act { background: var(--surface2); }
+/* Row hover: the shared --menu-hover row tint (--surface2 measured 1.07:1 on the --surface cells, barely visible). */
+.adm-table tbody tr:hover > td, .adm-table tbody tr:focus-within > td { background: var(--menu-hover); }
+.adm-table tbody tr:hover > td.adm-act, .adm-table tbody tr:focus-within > td.adm-act { background: var(--menu-hover); }
 .adm-clickable tbody tr { cursor: pointer; }
 .adm-table td .adm-sort { min-height: 0; }
 .adm-table th .adm-sort { align-items: flex-end; }

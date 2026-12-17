@@ -73,7 +73,10 @@ describe('VBarChart', () => {
     expect([...container.querySelectorAll('.st-yaxis text')].map((t) => t.textContent)).toEqual(['0', '50', '100', '150', '200', '250']);
     expect(container.querySelectorAll('.st-grid')).toHaveLength(6);
     expect([...container.querySelectorAll('.st-xaxis text')].map((t) => t.textContent)).toEqual(['11 déc.', '12 déc.', '13 déc.']);
-    const table = within(container.querySelector('table.sr-only') as HTMLElement);
+    // E1 (/admin/statistiques overflowed at 375px): a table ignores `width: 1px`, so the visually hidden one sits in a
+    // hidden BLOCK that clips it; a bare `table.sr-only` kept its full width and widened the page.
+    expect(container.querySelector('table.sr-only')).toBeNull();
+    const table = within(container.querySelector('.sr-only > table') as HTMLElement);
     expect(table.getByText('Lectures par jour').tagName).toBe('CAPTION');
     expect(table.getAllByRole('row').map((r) => n(r.textContent))).toEqual(['JourLecturesPériode précédente', '11 déc.4010', '12 déc.214180', '13 déc.030']);
   });
@@ -138,7 +141,7 @@ describe('VBarChart', () => {
     expect(screen.queryAllByRole('img')).toHaveLength(0);
     expect(container.querySelector('.st-yaxis')).toBeNull();
     expect(screen.getByText('0 lecture sur 3 jours')).toHaveClass('sr-only');
-    expect(within(container.querySelector('table.sr-only') as HTMLElement).getAllByRole('row')).toHaveLength(4);
+    expect(within(container.querySelector('.sr-only > table') as HTMLElement).getAllByRole('row')).toHaveLength(4);
   });
 
   it('keyboard: Tab reaches the chart, arrows move bar to bar with the tooltip, Escape hides it', async () => {
@@ -189,14 +192,14 @@ describe('HBarList', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
     fireEvent.focus(screen.getByRole('listitem', { name: /^Autres/ }));
     expect(n(screen.getByRole('tooltip').textContent)).toBe('Autres40 %, 600 lectures');
-    expect(within(container.querySelector('table.sr-only') as HTMLElement).getAllByRole('row')).toHaveLength(3);
+    expect(within(container.querySelector('.sr-only > table') as HTMLElement).getAllByRole('row')).toHaveLength(3);
   });
 
   it('all zero: the empty line and the table, no bars; the tooltip of a row never covers it', () => {
     const { container, unmount } = render(<HBarList rows={rows.map((r) => ({ ...r, width: 0 }))} caption="Formats" headers={['Format', 'Part']} />);
     expect(screen.getByText('Pas encore assez de données sur cette période.')).toBeInTheDocument();
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
-    expect(container.querySelector('table.sr-only')).not.toBeNull();
+    expect(container.querySelector('.sr-only > table')).not.toBeNull();
     unmount();
     const rect = { left: 0, width: 300, top: 0, height: 44, right: 300, bottom: 44, x: 0, y: 0, toJSON: () => ({}) };
     const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
