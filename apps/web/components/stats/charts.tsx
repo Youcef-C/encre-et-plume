@@ -6,12 +6,21 @@
 // show a tooltip anchored by the shared useAnchoredPopover (fixed, top layer, clamped, gone on scroll). Every chart keeps a
 // visually hidden data table, the text alternative.
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { TrendPeriod } from '@encre-et-plume/shared';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
+import '../espace-editeur/espace-editeur.css'; // `.ed-row`, the bar list's row
 import './stats.css';
 
 const nf = new Intl.NumberFormat('fr-FR');
 const nfCompact = new Intl.NumberFormat('fr-FR', { notation: 'compact', maximumFractionDigits: 1 });
 const fmt = (n: number) => nf.format(n);
+/** A UTC day as read: « 12 déc. », with the year (« 3 janv. 2026 ») when the period crosses one. */
+export const dayLabel = (day: string, year = false) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' });
+/** The period spans two calendar years (every 12-month period does): its dates need the year. */
+export const crossesYear = (p: TrendPeriod) => p.from.slice(0, 4) !== p.to.slice(0, 4);
+const EMPTY = 'Pas encore assez de données sur cette période.';
+
 /** An axis number: plain up to 9 999, compact from 10 000 (« 12 k », « 12,5 k »). */
 export const axisNumber = (n: number) => (n >= 10_000 ? nfCompact.format(n) : nf.format(n));
 
@@ -26,7 +35,7 @@ export function niceTicks(max: number): number[] {
 }
 
 /** The bars that get a date under the axis: the first, the last and evenly spaced ones, never two neighbours (five dates
- *  of about 40 px fit a 375 px screen; under 9 bars, three). */
+ *  of about 40 px fit a 375 px screen; under 9 bars, three; the caller asks three for dates with a year). */
 export function xTickIndexes(n: number, max = 5): number[] {
   const k = n <= max ? n : n < 9 ? 3 : max;
   if (k === n) return Array.from({ length: n }, (_, i) => i);
@@ -46,16 +55,17 @@ const tipStyle = (pos: { top: number; left: number }) => ({
   gap: 2,
 });
 
-/** The tooltip state of one chart: the hovered or focused item and the viewport point the tooltip sits above. */
+/** The tooltip state of one chart: the hovered or focused item, the viewport point the tooltip sits above, and where the
+ *  item ends (a tooltip with no room above goes under that, never over the bar it describes). */
 function useTip() {
   const [active, setActive] = useState<number | null>(null);
-  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  const [point, setPoint] = useState<{ x: number; y: number; bottom: number } | null>(null);
   const pop = useAnchoredPopover(active !== null, () => setActive(null), { width: TIP_W, placement: 'above', point });
   return {
     active,
     pop,
-    show: (i: number, x: number, y: number) => {
-      setPoint({ x, y });
+    show: (i: number, x: number, y: number, bottom: number) => {
+      setPoint({ x, y, bottom });
       setActive(i);
     },
     hide: () => setActive(null),
@@ -108,14 +118,17 @@ export function VBarChart({
   const slot = 100 / n;
   const pct = (v: number) => `${v.toFixed(4)}%`;
   const tip = useTip();
-  const [tab, setTab] = useState(n - 1);
+  // The roving tab stop, remembered for these bars only: a new period puts it back on its most recent day.
+  const id = `${bars[0]?.key}:${n}`;
+  const [stop, setStop] = useState({ id, i: n - 1 });
+  const tab = stop.id === id ? stop.i : n - 1;
   const hits = useRef<(SVGRectElement | null)[]>([]);
   const withPrev = bars.some((b) => b.previous !== undefined);
   const name = (b: VBar) => `${b.label} : ${unit(b.value)}${b.previous !== undefined && previousLabel ? `, ${previousLabel} : ${fmt(b.previous)}` : ''}`;
   const show = (i: number, el: Element) => {
     const r = el.getBoundingClientRect();
     const b = bars[i]!;
-    tip.show(i, r.left + r.width / 2, r.top + PAD + H - hOf(Math.max(b.value, b.previous ?? 0)));
+    tip.show(i, r.left + r.width / 2, r.top + PAD + H - hOf(Math.max(b.value, b.previous ?? 0)), r.top + PAD + H);
   };
   const move = (e: KeyboardEvent, i: number) => {
     const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: n - 1 }[e.key];
@@ -123,8 +136,41 @@ export function VBarChart({
     e.preventDefault();
     hits.current[next]?.focus();
   };
-  const xTicks = xTickIndexes(n);
+  const xTicks = xTickIndexes(n, bars.some((b) => b.label.length > 8) ? 3 : 5);
   const a = tip.active === null ? null : bars[tip.active];
+  const table = (
+    <table className="sr-only">
+      <caption>{caption}</caption>
+      <thead>
+        <tr>
+          {headers.map((h) => (
+            <th key={h} scope="col">
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {bars.map((b) => (
+          <tr key={b.key}>
+            <th scope="row">{b.label}</th>
+            <td>{fmt(b.value)}</td>
+            {withPrev && <td>{b.previous === undefined ? '' : fmt(b.previous)}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  // Nothing to draw: say so rather than a bare axis reading « 0 »; the summary and the table stay for screen readers.
+  if (bars.every((b) => !b.value && !b.previous)) {
+    return (
+      <div>
+        <p className="st-none">{EMPTY}</p>
+        <p className="sr-only">{summary}</p>
+        {table}
+      </div>
+    );
+  }
 
   return (
     <div className="st-vchart">
@@ -160,7 +206,7 @@ export function VBarChart({
                 height={PAD + H}
                 fill="transparent"
                 onFocus={(e) => {
-                  setTab(i);
+                  setStop({ id, i });
                   show(i, e.currentTarget);
                 }}
                 onBlur={tip.hide}
@@ -199,27 +245,7 @@ export function VBarChart({
           {a.previous !== undefined && previousLabel && <span style={{ color: 'var(--muted2)' }}>{`${cap(previousLabel)} : ${fmt(a.previous)}`}</span>}
         </div>
       )}
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            {headers.map((h) => (
-              <th key={h} scope="col">
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {bars.map((b) => (
-            <tr key={b.key}>
-              <th scope="row">{b.label}</th>
-              <td>{fmt(b.value)}</td>
-              {withPrev && <td>{b.previous === undefined ? '' : fmt(b.previous)}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {table}
     </div>
   );
 }
@@ -240,9 +266,37 @@ export function HBarList({ rows, caption, headers }: { rows: HBar[]; caption: st
   const tip = useTip();
   const show = (i: number, li: HTMLElement) => {
     const track = li.querySelector('svg')!.getBoundingClientRect();
-    tip.show(i, track.left + Math.max(8, (track.width * rows[i]!.width) / 100), li.getBoundingClientRect().top);
+    const row = li.getBoundingClientRect();
+    tip.show(i, track.left + Math.max(8, (track.width * rows[i]!.width) / 100), row.top, row.bottom);
   };
   const a = tip.active === null ? null : rows[tip.active];
+  const table = (
+    <table className="sr-only">
+      <caption>{caption}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{headers[0]}</th>
+          <th scope="col">{headers[1]}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.key}>
+            <th scope="row">{r.name}</th>
+            <td>{r.tip}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  if (rows.every((r) => !r.width)) {
+    return (
+      <>
+        <p className="st-none">{EMPTY}</p>
+        {table}
+      </>
+    );
+  }
   return (
     <>
       <ul className="st-hlist">
@@ -272,23 +326,7 @@ export function HBarList({ rows, caption, headers }: { rows: HBar[]; caption: st
           <span>{a.tip}</span>
         </div>
       )}
-      <table className="sr-only">
-        <caption>{caption}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{headers[0]}</th>
-            <th scope="col">{headers[1]}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
-              <th scope="row">{r.name}</th>
-              <td>{r.tip}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {table}
     </>
   );
 }

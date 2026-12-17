@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AdminStats, TrendsResponse } from '@encre-et-plume/shared';
+import { trendPeriod, type AdminStats, type TrendPeriod, type TrendsResponse } from '@encre-et-plume/shared';
 import StatsAdmin from '../components/admin/StatsAdmin';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
@@ -20,7 +20,10 @@ const api = vi.hoisted(() => ({ getAdminStats: vi.fn(), getTrends: vi.fn() }));
 vi.mock('../lib/api', async (orig) => ({ ...(await orig<typeof import('../lib/api')>()), ...api }));
 
 const n = (s: string | null | undefined) => (s ?? '').replace(/\s/g, ' ');
-const period = (days: number, from = '2026-11-14', to = '2026-12-13') => ({ from, to, days, prevFrom: '2026-10-15', prevTo: '2026-11-13' });
+/** A preset ends yesterday (the page reads « sur N jours »); any other range is a custom one (« du … au … »). */
+const period = (days: number, from?: string, to?: string): TrendPeriod =>
+  from && to ? { from, to, days, prevFrom: '2026-10-15', prevTo: '2026-11-13' } : (trendPeriod({ window: String(days) }) as TrendPeriod);
+const EMPTY = 'Pas encore assez de données sur cette période.';
 const days = Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.UTC(2026, 10, 14 + i)).toISOString().slice(0, 10), visits: 10, uniques: 5, reads: 2, signups: 1 }));
 const stats: AdminStats = {
   period: period(30),
@@ -63,6 +66,9 @@ describe('StatsAdmin (AD-7)', () => {
     const kpis = await screen.findByLabelText('Chiffres clés de la plateforme');
     expect(kpis).toHaveClass('tr-kpis'); // one row from 1024px, like Tendances
     expect(within(kpis).getByText('Comptes').nextElementSibling).toHaveTextContent('1 240');
+    // lifetime, a measure of its own: never a second « Lectures » beside the period's
+    expect(within(kpis).getByText('Lectures depuis le lancement').nextElementSibling).toHaveTextContent('52 000');
+    expect(within(kpis).queryByText('Lectures')).toBeNull();
     expect(within(kpis).getByText('Signalements ouverts').nextElementSibling).toHaveTextContent('3');
     expect(within(kpis).getByText('Signalements ouverts').nextElementSibling).toHaveTextContent('11 résolus');
     expect(screen.getByText("Chiffres à ce jour : la période ne s'applique pas.")).toBeInTheDocument();
@@ -103,7 +109,8 @@ describe('StatsAdmin (AD-7)', () => {
     expect(work).toHaveTextContent('30 avis');
     expect(work).toHaveTextContent('80 commentaires');
     expect(work).toHaveTextContent("7 % d'interaction");
-    expect(within(screen.getByRole('region', { name: 'Œuvres les plus lues' })).getByText("Depuis le lancement : la période ne s'applique pas")).toBeInTheDocument();
+    // Task 36 fix: the period's reads and interactions, not lifetime counters
+    expect(within(screen.getByRole('region', { name: 'Œuvres les plus lues sur 30 jours' })).getByText('Lectures et interactions de la période')).toBeInTheDocument();
     const totals = screen.getByLabelText('Publications sur 30 jours', { selector: 'dl' });
     expect(within(totals).getByText('Chapitres').nextElementSibling).toHaveTextContent('5');
     expect(within(totals).getByText('Illustrations').nextElementSibling).toHaveTextContent('4');
@@ -118,7 +125,13 @@ describe('StatsAdmin (AD-7)', () => {
     expect(await screen.findByText('Aucune visite')).toBeInTheDocument();
     expect(screen.getByText('Aucune publication sur 30 jours.')).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Genres les plus lus sur 30 jours' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Œuvres les plus lues')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Œuvres les plus lues/ })).not.toBeInTheDocument();
+    // a series with nothing in it says so instead of a bare axis reading « 0 »; its summary and table stay
+    const audience = within(screen.getByRole('region', { name: 'Audience sur 30 jours' }));
+    expect(audience.getAllByText(EMPTY)).toHaveLength(3);
+    expect(audience.queryAllByRole('img')).toHaveLength(0);
+    expect(audience.getByText('0 visite sur 30 jours')).toHaveClass('sr-only');
+    expect(audience.getByRole('table', { name: 'Visites par jour' })).toBeInTheDocument();
   });
 
   it('shows a skeleton then an error with retry on a terminal failure', async () => {
@@ -158,6 +171,8 @@ describe('StatsAdmin, Task 36: everything Tendances shows, and more', () => {
     api.getAdminStats.mockResolvedValue({ ...stats, period: period(365) });
     const second = render(<StatsAdmin />);
     expect(await screen.findByRole('region', { name: 'Publications sur 12 mois' })).toBeInTheDocument();
+    // a period across two years dates its days with the year
+    expect(within(screen.getByRole('table', { name: 'Les 7 derniers jours' })).getByText(n('13 déc. 2026'))).toBeInTheDocument();
     second.unmount();
 
     sp = new URLSearchParams('from=2026-12-01&to=2026-12-10');
@@ -176,8 +191,9 @@ describe('StatsAdmin, Task 36: everything Tendances shows, and more', () => {
       ['daily', 'genres', 'titles', 'talents', 'rated', 'regions'].map((l) => `/admin/stats/trends/export?list=${l}&window=7&genre=seinen&format=manga`),
     );
     for (const a of links) expect(a).toHaveAttribute('download');
-    // the platform figures are not narrowed by genre or format, and say so
-    expect(screen.getByText("Genre et format ne s'appliquent qu'à la partie Tendances.")).toBeInTheDocument();
+    // the filters reach the platform figures they can narrow (reads, genres and works), and the note names the others
+    expect(api.getAdminStats).toHaveBeenCalledWith(expect.objectContaining({ window: 7, genre: ['seinen'], format: 'manga' }));
+    expect(screen.getByText('Genre et format filtrent les lectures, les genres et les œuvres les plus lus, pas les visites, les inscriptions, les publications ni les comptes.')).toBeInTheDocument();
   });
 
   it('a hand-edited period: one explanation with the reset, no request', async () => {
@@ -188,5 +204,20 @@ describe('StatsAdmin, Task 36: everything Tendances shows, and more', () => {
     expect(screen.getByRole('button', { name: 'Réinitialiser les filtres' })).toBeInTheDocument();
     expect(api.getAdminStats).not.toHaveBeenCalled();
     expect(api.getTrends).not.toHaveBeenCalled();
+  });
+
+  it('headings nest: the page h2, the parts h3, their sections h4, the audience charts h5', async () => {
+    render(<StatsAdmin />);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Statistiques']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Plateforme', 'Tendances']);
+    for (const name of ['Audience sur 30 jours', 'Part des comptes qui publient', ...TENDANCES]) expect(screen.getByRole('heading', { level: 4, name })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 5 }).map((h) => h.textContent)).toEqual(['Visites par jour', 'Visites uniques par jour', 'Lectures par jour']);
+  });
+
+  it('the period label comes from the figures shown, so a loading period never mislabels them', async () => {
+    sp = new URLSearchParams('from=2026-12-01&to=2026-12-10'); // the URL already says custom; the figures are still 30 days
+    render(<StatsAdmin />);
+    expect(await screen.findByRole('region', { name: 'Audience sur 30 jours' })).toBeInTheDocument();
   });
 });

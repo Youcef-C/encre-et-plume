@@ -10,13 +10,13 @@
 // are lifetime figures and say so. The audience per day and the funnel are charts from the shared kit.
 import Link from 'next/link';
 import { useRef, type ReactNode } from 'react';
-import type { AdminStats, TrendPeriod } from '@encre-et-plume/shared';
+import { TREND_WINDOWS, addDays, type AdminStats, type TrendPeriod } from '@encre-et-plume/shared';
 import { getAdminStats, trendsExportUrl } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
-import { HBarList, VBarChart } from '../stats/charts';
-import TrendsSections, { Section, TrendsStatus, dayLabel, plural } from '../stats/TrendsSections';
+import { HBarList, VBarChart, crossesYear, dayLabel } from '../stats/charts';
+import TrendsSections, { Section, TrendsStatus, plural } from '../stats/TrendsSections';
 import TrendsToolbar from '../stats/TrendsToolbar';
-import { useTrends, useTrendsQuery, type TrendsQueryState } from '../stats/useTrendsQuery';
+import { useTrends, useTrendsQuery } from '../stats/useTrendsQuery';
 import '../stats/stats.css';
 
 const nf = new Intl.NumberFormat('fr-FR');
@@ -24,8 +24,12 @@ const nf1 = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
 const pctOf = (n: number, of: number) => (of ? Math.round((n / of) * 100) : 0);
 const sum = (s: AdminStats, k: 'visits' | 'uniques' | 'reads' | 'signups') => s.series.reduce((n, d) => n + d[k], 0);
 const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-/** « sur 30 jours », « sur 12 mois », « du 1 déc. 2026 au 10 déc. 2026 ». */
-const periodLabel = (q: TrendsQueryState, p: TrendPeriod) => (q.custom ? `du ${longDay(p.from)} au ${longDay(p.to)}` : p.days === 365 ? 'sur 12 mois' : `sur ${p.days} jours`);
+/** « sur 30 jours », « sur 12 mois » for a preset (ending yesterday), else « du 1 déc. 2026 au 10 déc. 2026 ». From the
+ *  figures' own period only, so the label always describes the figures under it, even while the next period loads. */
+function periodLabel(p: TrendPeriod) {
+  const preset = (TREND_WINDOWS as readonly number[]).includes(p.days) && p.to === addDays(new Date().toISOString().slice(0, 10), -1);
+  return preset ? (p.days === 365 ? 'sur 12 mois' : `sur ${p.days} jours`) : `du ${longDay(p.from)} au ${longDay(p.to)}`;
+}
 
 function Card({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
@@ -46,7 +50,10 @@ const th = { padding: '10px 14px', textAlign: 'right', fontWeight: 700, fontSize
 const td = { padding: '10px 14px', textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } as const;
 const pad = { padding: 16, display: 'flex', flexDirection: 'column', gap: 16 } as const;
 
-function Platform({ s, label }: { s: AdminStats; label: string }) {
+function Platform({ s, filtered }: { s: AdminStats; filtered: boolean }) {
+  const label = periodLabel(s.period);
+  const year = crossesYear(s.period);
+  const day = (d: string) => dayLabel(d, year);
   const f = s.funnel;
   const step = (key: string, name: string, n: number) => ({
     key,
@@ -57,9 +64,9 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
   });
   const daily = (k: 'visits' | 'uniques' | 'reads', title: string, one: string, many: string) => (
     <div>
-      <h4 style={sub}>{title}</h4>
+      <h5 style={sub}>{title}</h5>
       <VBarChart
-        bars={s.series.map((d) => ({ key: d.day, label: dayLabel(d.day), value: d[k] }))}
+        bars={s.series.map((d) => ({ key: d.day, label: day(d.day), value: d[k] }))}
         unit={(n) => plural(n, one, many)}
         summary={`${plural(sum(s, k), one, many)} ${label}`}
         caption={title}
@@ -75,13 +82,18 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
       <dl aria-label="Chiffres clés de la plateforme" className="tr-kpis">
         <Card label="Comptes" value={nf.format(s.users)} />
         <Card label="Œuvres publiées" value={nf.format(s.works)} />
-        <Card label="Lectures" value={nf.format(s.reads)} />
+        <Card label="Lectures depuis le lancement" value={nf.format(s.reads)} />
         <Card label="Concours actifs" value={nf.format(s.contestsActive)} />
         <Card label="Signalements ouverts" value={nf.format(s.reports.open)} hint={`${nf.format(s.reports.resolved)} résolus`} />
       </dl>
       <p className="st-note" style={{ margin: '-6px 0 0' }}>{"Chiffres à ce jour : la période ne s'applique pas."}</p>
+      {filtered && (
+        <p className="st-note" style={{ margin: 0 }}>
+          Genre et format filtrent les lectures, les genres et les œuvres les plus lus, pas les visites, les inscriptions, les publications ni les comptes.
+        </p>
+      )}
 
-      <Section id="adm-audience" title={`Audience ${label}`}>
+      <Section level={4} id="adm-audience" title={`Audience ${label}`}>
         <div style={{ ...pad, paddingBottom: 0 }}>
           <dl aria-label={`Audience ${label}`} style={grid}>
             <Card label="Visites" value={nf.format(sum(s, 'visits'))} />
@@ -92,7 +104,8 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
         </div>
         {daily('visits', 'Visites par jour', 'visite', 'visites')}
         {daily('uniques', 'Visites uniques par jour', 'visite unique', 'visites uniques')}
-        {daily('reads', 'Lectures par jour sur la plateforme', 'lecture', 'lectures')}
+        {/* The same series as the Tendances « Lectures par jour » (the API reads one source for every « lectures »). */}
+        {daily('reads', 'Lectures par jour', 'lecture', 'lectures')}
         <div style={{ overflowX: 'auto', borderTop: '1px solid var(--line)' }}>
           <table aria-label="Les 7 derniers jours" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead>
@@ -107,7 +120,7 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
             <tbody>
               {s.series.slice(-7).reverse().map((d) => (
                 <tr key={d.day} style={{ borderBottom: '1px solid var(--line)' }}>
-                  <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 500 }}>{dayLabel(d.day)}</th>
+                  <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 500 }}>{day(d.day)}</th>
                   <td style={td}>{nf.format(d.visits)}</td>
                   <td style={td}>{nf.format(d.uniques)}</td>
                   <td style={td}>{nf.format(d.reads)}</td>
@@ -120,7 +133,7 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
       </Section>
 
       <div className="tr-grid">
-        <Section id="adm-funnel" title="Part des comptes qui publient" note="Comptes ouverts sur la période">
+        <Section level={4} id="adm-funnel" title="Part des comptes qui publient" note="Comptes ouverts sur la période">
           <HBarList
             caption="Entonnoir des comptes"
             headers={['Étape', 'Comptes']}
@@ -141,7 +154,7 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
           </dl>
         </Section>
 
-        <Section id="adm-pubs" title={`Publications ${label}`}>
+        <Section level={4} id="adm-pubs" title={`Publications ${label}`}>
           <div style={pad}>
             <dl aria-label={`Publications ${label}`} style={grid}>
               <Card label="Œuvres" value={nf.format(s.publications.reduce((n, d) => n + d.works, 0))} hint="nouvelles œuvres publiées" />
@@ -165,7 +178,7 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
                 <tbody>
                   {active.map((d) => (
                     <tr key={d.day} style={{ borderBottom: '1px solid var(--line)' }}>
-                      <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 500 }}>{dayLabel(d.day)}</th>
+                      <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 500 }}>{day(d.day)}</th>
                       <td style={td}>{nf.format(d.works)}</td>
                       <td style={td}>{nf.format(d.chapters)}</td>
                       <td style={td}>{nf.format(d.illustrations)}</td>
@@ -178,7 +191,7 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
         </Section>
 
         {s.topGenres.length > 0 && (
-          <Section id="adm-genres" title={`Genres les plus lus ${label}`}>
+          <Section level={4} id="adm-genres" title={`Genres les plus lus ${label}`}>
             <div style={{ overflowX: 'auto' }}>
               <table aria-label={`Genres les plus lus ${label}`} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
@@ -203,7 +216,7 @@ function Platform({ s, label }: { s: AdminStats; label: string }) {
         )}
 
         {s.topWorks.length > 0 && (
-          <Section id="adm-top" title="Œuvres les plus lues" note={"Depuis le lancement : la période ne s'applique pas"}>
+          <Section level={4} id="adm-top" title={`Œuvres les plus lues ${label}`} note="Lectures et interactions de la période">
             <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {s.topWorks.map((w) => (
                 <li key={w.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
@@ -231,7 +244,7 @@ export default function StatsAdmin() {
   const q = useTrendsQuery();
   const t = useTrends(q);
   const bad = typeof q.period === 'string';
-  const stats = useFetchState(() => (bad ? Promise.reject({ statusCode: 400 }) : getAdminStats(q.params)), [bad ? q.period : `${(q.period as TrendPeriod).from}:${(q.period as TrendPeriod).to}`]);
+  const stats = useFetchState(() => (bad ? Promise.reject({ statusCode: 400 }) : getAdminStats(q.params)), [bad ? q.period : JSON.stringify(q.params)]);
   // The last figures stay on screen while the next period loads.
   const last = useRef<AdminStats | null>(null);
   if (stats.data) last.current = stats.data;
@@ -250,7 +263,6 @@ export default function StatsAdmin() {
         ) : (
           <>
             <h3 className="ep-page-title" style={part}>Plateforme</h3>
-            {filtered && <p className="st-note" style={{ margin: '-8px 0 0' }}>{"Genre et format ne s'appliquent qu'à la partie Tendances."}</p>}
             {stats.state === 'error' ? (
               <div className="ep-card" role="alert" style={{ padding: 17 }}>
                 <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger les statistiques.</p>
@@ -265,12 +277,12 @@ export default function StatsAdmin() {
                 ))}
               </div>
             ) : (
-              <Platform s={s} label={periodLabel(q, s.period)} />
+              <Platform s={s} filtered={filtered} />
             )}
 
             <h3 className="ep-page-title" style={part}>Tendances</h3>
             <TrendsStatus feed={t.feed} hasData={!!t.data} onReset={q.reset} />
-            {t.data && <TrendsSections data={t.data} shown={t.shown} onMore={t.more} filtered={filtered} exportHref={(list) => trendsExportUrl(list, q.params)} />}
+            {t.data && <TrendsSections headingLevel={4} data={t.data} shown={t.shown} onMore={t.more} filtered={filtered} exportHref={(list) => trendsExportUrl(list, q.params)} />}
           </>
         )}
       </div>

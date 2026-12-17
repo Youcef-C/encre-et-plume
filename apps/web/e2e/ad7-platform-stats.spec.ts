@@ -5,7 +5,9 @@ import { test, expect, type Page } from '@playwright/test';
 
 const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 const DAYS = Array.from({ length: 30 }, (_, i) => ({ day: new Date(Date.UTC(2026, 10, 14 + i)).toISOString().slice(0, 10), visits: 10, uniques: 5, reads: 2, signups: 1 }));
-const PERIOD = { from: '2026-11-14', to: '2026-12-13', days: 30, prevFrom: '2026-10-15', prevTo: '2026-11-13' };
+// A preset ends yesterday, so the page labels it « sur 30 jours ».
+const ago = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const PERIOD = { from: ago(30), to: ago(1), days: 30, prevFrom: ago(60), prevTo: ago(31) };
 const STATS = {
   period: PERIOD,
   users: 1240, works: 87, reads: 52000, contestsActive: 2, reports: { open: 3, resolved: 11 },

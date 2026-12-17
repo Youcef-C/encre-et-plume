@@ -16,7 +16,7 @@ export function useAnchoredPopover(
   open: boolean,
   /** Called on Escape (restoreFocus: true) and on an outside click (false — never steal focus). */
   dismiss: (restoreFocus: boolean) => void,
-  { width, placement = 'below', point, align = 'end' }: { width: number; placement?: AnchorPlacement; point?: { x: number; y: number } | null; /** 'start' hangs the panel from the trigger's left edge instead of its right. */ align?: 'start' | 'end' },
+  { width, placement = 'below', point, align = 'end' }: { width: number; placement?: AnchorPlacement; /** A viewport point instead of the trigger; `bottom` (Task 36 tooltips) is where the anchored thing ends, so a fallback below never covers it. */ point?: { x: number; y: number; bottom?: number } | null; /** 'start' hangs the panel from the trigger's left edge instead of its right. */ align?: 'start' | 'end' },
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -29,7 +29,7 @@ export function useAnchoredPopover(
     if (!open) return;
     const place = () => {
       const t = point
-        ? { top: point.y, bottom: point.y, left: point.x, right: point.x }
+        ? { top: point.y, bottom: point.bottom ?? point.y, left: point.x, right: point.x }
         : triggerRef.current?.getBoundingClientRect();
       if (!t) return;
       const h = panelRef.current?.offsetHeight ?? 0;
@@ -82,7 +82,7 @@ export function useAnchoredPopover(
       window.removeEventListener('resize', onMove);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, width, placement, point?.x, point?.y]);
+  }, [open, width, placement, point?.x, point?.y, point?.bottom]);
 
   useEffect(() => {
     if (!open) return;

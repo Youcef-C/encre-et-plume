@@ -201,7 +201,7 @@ export const getQueueHealth = (): Promise<QueueHealthResponse> =>
 import type { AdminStats, TrendExportList } from '@encre-et-plume/shared';
 
 /** Task 36: the statistics query: a period preset (`window`) or `from`/`to`, the « Genre » ids and « Format » filters, and
- *  the ranked lists' rows. GET /editeur/trends takes all of it, GET /admin/stats only the period, the exports no `limit`. */
+ *  the ranked lists' rows. GET /editeur/trends takes all of it, GET /admin/stats and the exports all but `limit`. */
 export interface TrendsParams {
   window?: number;
   from?: string;
@@ -223,7 +223,7 @@ export function trendsQuery(p: TrendsParams): string {
 }
 
 export const getAdminStats = (p: TrendsParams = {}): Promise<AdminStats> => {
-  const qs = trendsQuery({ window: p.window, from: p.from, to: p.to });
+  const qs = trendsQuery({ ...p, limit: undefined });
   return request<AdminStats>(`/admin/stats${qs ? `?${qs}` : ''}`);
 };
 /** Task 36: the CSV of one Tendances list over the page's period and filters (admin only; a plain download link). */

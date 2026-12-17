@@ -12,7 +12,7 @@ import { ROLE_LABEL } from '../../lib/calls';
 import { ratingLabel } from '../../lib/work';
 import { ArrowUpIcon, BrushIcon, DownloadIcon, PenNibIcon } from '../icons';
 import Parts from '../Parts';
-import { HBarList, VBarChart } from './charts';
+import { HBarList, VBarChart, crossesYear, dayLabel } from './charts';
 import RankTable from './RankTable';
 import type { RankList } from './useTrendsQuery';
 import '../espace-editeur/espace-editeur.css';
@@ -23,7 +23,6 @@ const smallLabel = { fontSize: 10, letterSpacing: '.14em', textTransform: 'upper
 const EMPTY = 'Pas encore assez de données sur cette période.';
 const fmt = (n: number) => n.toLocaleString('fr-FR');
 export const plural = (n: number, one: string, many: string) => `${fmt(n)} ${n > 1 ? many : one}`;
-export const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const reads = (n: number) => plural(n, 'lecture', 'lectures');
 
 const FIGURE_LABEL: Record<TrendFigureKey, string> = {
@@ -46,12 +45,16 @@ function Delta({ pct, isNew, days }: { pct: number; isNew: boolean; days: number
   );
 }
 
+/** The level of the sections' titles: 3 under the Tendances page's h2, 4 under the admin page's h3 parts. */
+export type HeadingLevel = 3 | 4;
+
 /** A card with its title (2px ink rule under it), an optional note and an action (the admin CSV link). */
-export function Section({ id, title, note, action, children }: { id: string; title: string; note?: string; action?: ReactNode; children: ReactNode }) {
+export function Section({ id, title, note, action, level = 3, children }: { id: string; title: string; note?: string; action?: ReactNode; level?: HeadingLevel; children: ReactNode }) {
+  const H = `h${level}` as const;
   return (
     <section className="ep-card ed-main" aria-labelledby={id} style={{ overflow: 'hidden', gap: 0 }}>
       <div className="st-head">
-        <h2 id={id} style={titleStyle}>{title}</h2>
+        <H id={id} style={titleStyle}>{title}</H>
         {note && <span className="st-note">{note}</span>}
         {action}
       </div>
@@ -85,10 +88,11 @@ function Change({ f, days }: { f: TrendFigureDto; days: number }) {
   );
 }
 
-function KeyFigures({ figures, days, filtered }: { figures: TrendFigureDto[]; days: number; filtered: boolean }) {
+function KeyFigures({ figures, days, filtered, level }: { figures: TrendFigureDto[]; days: number; filtered: boolean; level: HeadingLevel }) {
+  const H = `h${level}` as const;
   return (
     <section aria-labelledby="tr-figures" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <h2 id="tr-figures" style={titleStyle}>Chiffres clés</h2>
+      <H id="tr-figures" style={titleStyle}>Chiffres clés</H>
       <dl className="tr-kpis">
         {figures.map((f) => (
           <div key={f.key} className="ep-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
@@ -111,16 +115,17 @@ function KeyFigures({ figures, days, filtered }: { figures: TrendFigureDto[]; da
 function DailyReads({ data }: { data: TrendsResponse }) {
   const days = data.dailyReads;
   const w = data.period.days;
+  const year = crossesYear(data.period);
   const total = days.reduce((n, d) => n + d.reads, 0);
   const before = days.reduce((n, d) => n + d.previous, 0);
-  if (!total && !before) return <p className="st-none">{EMPTY}</p>;
-  const peak = days.reduce((a, b) => (b.reads > a.reads ? b : a));
+  const peak = days.reduce((a, b) => (b.reads > a.reads ? b : a), days[0]!);
   const summary =
     `${reads(total)} sur ${w} jours, contre ${fmt(before)} sur les ${w} jours précédents.` +
-    (total ? ` Jour le plus lu : ${dayLabel(peak.day)} (${reads(peak.reads)}).` : '');
+    (total ? ` Jour le plus lu : ${dayLabel(peak.day, year)} (${reads(peak.reads)}).` : '');
+  // All zero: the chart says « Pas encore assez de données » itself, keeping the summary and the table.
   return (
     <VBarChart
-      bars={days.map((d) => ({ key: d.day, label: dayLabel(d.day), value: d.reads, previous: d.previous }))}
+      bars={days.map((d) => ({ key: d.day, label: dayLabel(d.day, year), value: d.reads, previous: d.previous }))}
       unit={reads}
       previousLabel="période précédente"
       summary={summary}
@@ -169,7 +174,10 @@ export default function TrendsSections({
   onMore,
   filtered,
   exportHref,
+  headingLevel: level = 3,
 }: {
+  /** 3 on the Tendances page (under its h2), 4 on the admin page (under the « Tendances » h3). */
+  headingLevel?: HeadingLevel;
   data: TrendsResponse;
   shown: Record<RankList, number>;
   onMore: (list: RankList) => void;
@@ -187,12 +195,12 @@ export default function TrendsSections({
     );
   return (
     <>
-      <KeyFigures figures={d.keyFigures} days={w} filtered={filtered} />
-      <Section id="tr-daily" title="Lectures par jour" action={exp('daily')}>
+      <KeyFigures figures={d.keyFigures} days={w} filtered={filtered} level={level} />
+      <Section level={level} id="tr-daily" title="Lectures par jour" action={exp('daily')}>
         <DailyReads data={d} />
       </Section>
       <div className="tr-grid">
-        <Section id="tr-shares" title="Part des lectures par genre">
+        <Section level={level} id="tr-shares" title="Part des lectures par genre">
           {d.genreShares.length ? (
             <HBarList
               caption="Part des lectures par genre"
@@ -203,7 +211,7 @@ export default function TrendsSections({
             <p className="st-none">{EMPTY}</p>
           )}
         </Section>
-        <Section id="tr-formats" title="Formats">
+        <Section level={level} id="tr-formats" title="Formats">
           {d.formats.length ? (
             <HBarList
               caption="Formats"
@@ -214,7 +222,7 @@ export default function TrendsSections({
             <p className="st-none">{EMPTY}</p>
           )}
         </Section>
-        <Section id="tr-genres" title="Genres en hausse" action={exp('genres')}>
+        <Section level={level} id="tr-genres" title="Genres en hausse" action={exp('genres')}>
           <RankTable
             label="Genres en hausse"
             rows={d.risingGenres}
@@ -230,7 +238,7 @@ export default function TrendsSections({
             ]}
           />
         </Section>
-        <Section id="tr-titles" title="Titres en accélération" action={exp('titles')}>
+        <Section level={level} id="tr-titles" title="Titres en accélération" action={exp('titles')}>
           <RankTable
             label="Titres en accélération"
             rows={d.acceleratingTitles}
@@ -247,7 +255,7 @@ export default function TrendsSections({
             ]}
           />
         </Section>
-        <Section id="tr-talents" title="Nouveaux talents" action={exp('talents')}>
+        <Section level={level} id="tr-talents" title="Nouveaux talents" action={exp('talents')}>
           <RankTable
             label="Nouveaux talents"
             rows={d.newTalents}
@@ -287,7 +295,7 @@ export default function TrendsSections({
             ]}
           />
         </Section>
-        <Section id="tr-rated" title="Les mieux notées" note="Avis publiés sur la période" action={exp('rated')}>
+        <Section level={level} id="tr-rated" title="Les mieux notées" note="Avis publiés sur la période" action={exp('rated')}>
           <RankTable
             label="Les mieux notées"
             rows={d.topRated}
@@ -305,7 +313,7 @@ export default function TrendsSections({
           />
         </Section>
         {/* A stock (where the creators are today), not a flow: no period to apply. */}
-        <Section id="tr-regions" title="Où sont les talents" note={"En France, à ce jour : la période ne s'applique pas"} action={exp('regions')}>
+        <Section level={level} id="tr-regions" title="Où sont les talents" note={"En France, à ce jour : la période ne s'applique pas"} action={exp('regions')}>
           <RankTable
             label="Où sont les talents"
             rows={d.talentRegions}

@@ -316,4 +316,26 @@ describe('TrendsClient (PE-5)', () => {
     await user.click(screen.getByRole('button', { name: 'Réessayer' }));
     expect(await screen.findByRole('link', { name: 'Les Marées' })).toBeInTheDocument();
   });
+
+  it('Task 36 fix: sections are h3 under the page h2; a period across two years dates its days with the year', async () => {
+    vi.mocked(api.getTrends).mockResolvedValue(
+      data({
+        period: { from: '2025-12-31', to: '2026-01-02', days: 3, prevFrom: '2025-12-28', prevTo: '2025-12-30' },
+        dailyReads: [
+          { day: '2025-12-31', reads: 4, previous: 1 },
+          { day: '2026-01-01', reads: 0, previous: 2 },
+          { day: '2026-01-02', reads: 9, previous: 3 },
+        ],
+      }),
+    );
+    render(<TrendsClient />);
+    expect(await screen.findByRole('heading', { level: 3, name: 'Lectures par jour' })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Tendances']);
+    const chart = within(section('Lectures par jour'));
+    expect(chart.getAllByRole('img').map((b) => b.getAttribute('aria-label'))).toEqual([
+      '31 déc. 2025 : 4 lectures, période précédente : 1',
+      '1 janv. 2026 : 0 lecture, période précédente : 2',
+      '2 janv. 2026 : 9 lectures, période précédente : 3',
+    ]);
+  });
 });

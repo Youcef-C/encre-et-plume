@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { HBarList, VBarChart, axisNumber, niceTicks, xTickIndexes } from '../components/stats/charts';
+import { HBarList, VBarChart, axisNumber, crossesYear, dayLabel, niceTicks, xTickIndexes } from '../components/stats/charts';
 
 const n = (s: string | null | undefined) => (s ?? '').replace(/\s/g, ' '); // fr-FR groups with a narrow no-break space
 const plural = (v: number) => `${v.toLocaleString('fr-FR')} ${v > 1 ? 'lectures' : 'lecture'}`;
@@ -47,6 +47,14 @@ describe('chart kit maths (Task 36)', () => {
     expect(xTickIndexes(7)).toEqual([0, 3, 6]);
     expect(xTickIndexes(3)).toEqual([0, 1, 2]);
     expect(xTickIndexes(1)).toEqual([0]);
+    expect(xTickIndexes(365, 3)).toEqual([0, 182, 364]); // dates with a year are wider: three of them
+  });
+
+  it('dayLabel: the year only when the period crosses one', () => {
+    expect(dayLabel('2026-01-03')).toBe('3 janv.');
+    expect(dayLabel('2026-01-03', true)).toBe('3 janv. 2026');
+    expect(crossesYear({ from: '2025-12-17', to: '2026-12-16', days: 365, prevFrom: '2024-12-17', prevTo: '2025-12-16' })).toBe(true);
+    expect(crossesYear({ from: '2026-11-17', to: '2026-12-16', days: 30, prevFrom: '2026-10-18', prevTo: '2026-11-16' })).toBe(false);
   });
 });
 
@@ -101,6 +109,38 @@ describe('VBarChart', () => {
     spy.mockRestore();
   });
 
+  it('with no room above, the tooltip goes under the bar, never over it', async () => {
+    const rect = { left: 300, width: 10, top: 0, height: 168, right: 310, bottom: 168, x: 300, y: 0, toJSON: () => ({}) };
+    const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+    const tall = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(60);
+    render(chart());
+    fireEvent.mouseEnter(screen.getByRole('img', { name: /^12 déc\./ }).parentElement!);
+    // the bar's top is ~31 px down: 60 px of tooltip do not fit above, so it hangs under the bar's base (8 + 160) + 6
+    expect(parseFloat(screen.getByRole('tooltip').style.top)).toBe(8 + 160 + 6);
+    spy.mockRestore();
+    tall.mockRestore();
+  });
+
+  it('a new period puts the tab stop back on its most recent day', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(chart());
+    await user.tab();
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('img', { name: /^11 déc\./ })).toHaveAttribute('tabindex', '0');
+    const more = [...bars, { key: '2026-12-14', label: '14 déc.', value: 5, previous: 1 }, { key: '2026-12-15', label: '15 déc.', value: 6, previous: 2 }];
+    rerender(chart({ bars: more.map((b, i) => ({ ...b, key: `x${i}` })) }));
+    expect(screen.getAllByRole('img').map((b) => b.getAttribute('tabindex'))).toEqual(['-1', '-1', '-1', '-1', '0']);
+  });
+
+  it('nothing to draw (all zero): the empty line instead of a bare axis, the summary and the table kept', () => {
+    const { container } = render(chart({ bars: bars.map((b) => ({ ...b, value: 0, previous: 0 })), summary: '0 lecture sur 3 jours' }));
+    expect(screen.getByText('Pas encore assez de données sur cette période.')).toBeInTheDocument();
+    expect(screen.queryAllByRole('img')).toHaveLength(0);
+    expect(container.querySelector('.st-yaxis')).toBeNull();
+    expect(screen.getByText('0 lecture sur 3 jours')).toHaveClass('sr-only');
+    expect(within(container.querySelector('table.sr-only') as HTMLElement).getAllByRole('row')).toHaveLength(4);
+  });
+
   it('keyboard: Tab reaches the chart, arrows move bar to bar with the tooltip, Escape hides it', async () => {
     const user = userEvent.setup();
     const { container } = render(chart());
@@ -150,5 +190,21 @@ describe('HBarList', () => {
     fireEvent.focus(screen.getByRole('listitem', { name: /^Autres/ }));
     expect(n(screen.getByRole('tooltip').textContent)).toBe('Autres40 %, 600 lectures');
     expect(within(container.querySelector('table.sr-only') as HTMLElement).getAllByRole('row')).toHaveLength(3);
+  });
+
+  it('all zero: the empty line and the table, no bars; the tooltip of a row never covers it', () => {
+    const { container, unmount } = render(<HBarList rows={rows.map((r) => ({ ...r, width: 0 }))} caption="Formats" headers={['Format', 'Part']} />);
+    expect(screen.getByText('Pas encore assez de données sur cette période.')).toBeInTheDocument();
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    expect(container.querySelector('table.sr-only')).not.toBeNull();
+    unmount();
+    const rect = { left: 0, width: 300, top: 0, height: 44, right: 300, bottom: 44, x: 0, y: 0, toJSON: () => ({}) };
+    const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+    const tall = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+    render(<HBarList rows={rows} caption="Part" headers={['Genre', 'Part']} />);
+    fireEvent.focus(screen.getByRole('listitem', { name: /^Seinen/ }));
+    expect(parseFloat(screen.getByRole('tooltip').style.top)).toBe(44 + 6); // under the row, not over it
+    spy.mockRestore();
+    tall.mockRestore();
   });
 });
