@@ -66,10 +66,20 @@ function Section({ id, title, note, children }: { id: string; title: string; not
   );
 }
 
-/** The change against the previous window: « +12 % », « −8 % », « 0 % » or « Nouveau », never a dash. */
+/** « lectures » and « œuvres » take « aucune ». */
+const FEMININE = new Set<TrendFigureKey>(['reads', 'works']);
+
+/** The change against the previous window: « +12 % », « −8 % », « 0 % »; under 10 before, the previous value in words
+ *  (« contre 4 sur les 7 jours précédents », « contre aucun… »), a percentage on so small a base misleads. Never a dash. */
 function Change({ f, days }: { f: TrendFigureDto; days: TrendWindow }) {
+  if (f.change === null) {
+    return (
+      <span style={{ color: 'var(--muted2)' }}>
+        contre {f.previous ? <b style={{ color: 'var(--ink)' }}>{fmt(f.previous)}</b> : FEMININE.has(f.key) ? 'aucune' : 'aucun'} sur les {days} jours précédents
+      </span>
+    );
+  }
   const since = `par rapport aux ${days} jours précédents`;
-  if (f.isNew) return <Parts lead items={['Nouveau', `rien sur les ${days} jours précédents`]} />;
   const n = fmt(Math.abs(f.change));
   const [sign, word] = f.change > 0 ? ['+', 'Plus '] : f.change < 0 ? ['−', 'Moins '] : ['', ''];
   return (

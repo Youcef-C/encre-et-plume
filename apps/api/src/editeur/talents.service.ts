@@ -30,14 +30,22 @@ export interface TalentScope { shortlistOnly?: boolean }
 /** A credit that counts: current (not retired), on a published, non-18+ work its group did not withdraw from the
  *  editor space (CS-11). */
 const CREDIT_GATE = Prisma.sql`wc."retiredAt" IS NULL AND ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}`;
+/** A live creator account: not tombstoned, not staff, a declared creator role. No viewer, so aggregates use it alone (Task 34). */
+export const CREATOR_ACCOUNT_GATE = Prisma.sql`a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]`;
 /** A live creator account the viewer may see: not tombstoned, not staff, not the viewer, no block or mute either way. */
 const accountGate = (viewerId: string) => Prisma.sql`
-  a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND a."id" <> ${viewerId}::uuid
-  AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]
+  ${CREATOR_ACCOUNT_GATE} AND a."id" <> ${viewerId}::uuid
   AND NOT EXISTS (
     SELECT 1 FROM "UserBlock" b
     WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
        OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))`;
+/** The account holds at least one credit that counts. */
+export const HAS_CREDIT = Prisma.sql`EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${CREDIT_GATE})`;
+/** Everything the radar asks of a talent shown to this viewer, followers included: the eligibility check and the trends
+ *  page's « Nouveaux talents » (Task 34). The ranked page applies the same gates through its CTE joins. */
+export const talentGate = (viewerId: string) => Prisma.sql`${accountGate(viewerId)}
+          AND ${HAS_CREDIT}
+          AND EXISTS (SELECT 1 FROM "Follow" fo WHERE fo."creatorId" = a."id")`;
 
 const norm = (t: string) => t.trim().toLowerCase();
 
@@ -157,9 +165,7 @@ export class TalentsService {
     return Prisma.sql`
       SELECT EXISTS (
         SELECT 1 FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-        WHERE a."id" = ${talentId}::uuid AND ${accountGate(viewerId)}
-          AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${CREDIT_GATE})
-          AND EXISTS (SELECT 1 FROM "Follow" fo WHERE fo."creatorId" = a."id")
+        WHERE a."id" = ${talentId}::uuid AND ${talentGate(viewerId)}
       ) AS ok`;
   }
 

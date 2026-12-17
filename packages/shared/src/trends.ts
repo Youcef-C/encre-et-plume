@@ -47,10 +47,9 @@ export interface TrendFigureDto {
   value: number;
   /** Over the window before it. */
   previous: number;
-  /** In %, against `previous` floored at TREND_MIN_READS (the momentum rule). Negative when it fell. */
-  change: number;
-  /** Nothing in the previous window, something in this one: « Nouveau ». */
-  isNew: boolean;
+  /** The real change in %, negative when it fell; null when `previous` is under TREND_MIN_READS (a percentage on a base
+   *  that small misleads), and the tile then reads « contre <previous> sur les N jours précédents ». */
+  change: number | null;
 }
 
 /** « Lectures par jour »: one finished UTC day of the window, and the same day one window earlier. */

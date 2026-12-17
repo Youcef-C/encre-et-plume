@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   AUDIENCE_RATING_18PLUS,
-  CREATOR_ROLES,
   TOP_RATED_MIN_REVIEWS,
   TREND_FIGURES,
   TREND_MIN_READS,
@@ -28,10 +27,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { publicContentSql } from '../moderation/visibility';
 import { rightsAllowSql } from '../projects/rights';
+import { CREATOR_ACCOUNT_GATE, HAS_CREDIT, talentGate } from './talents.service';
 
-/** The momentum rule (same as the SQL `growth` below), for one figure: the base floored at TREND_MIN_READS. */
-export function changeOf(value: number, previous: number): { change: number; isNew: boolean } {
-  return { change: Math.round(((value - previous) * 100) / Math.max(previous, TREND_MIN_READS)), isNew: previous === 0 && value > 0 };
+/** A key figure's real change in %, or null when the previous window holds under TREND_MIN_READS: on a base that small a
+ *  percentage misleads (4 then 0 is −100 %, 6 then 12 is +100 %), so the tile states the previous value instead. */
+export function changeOf(value: number, previous: number): number | null {
+  return previous < TREND_MIN_READS ? null : Math.round(((value - previous) * 100) / previous);
 }
 
 /** Whole percentages that add up to exactly 100 (largest remainder, ties to the earlier entry); all zeros when nothing. */
@@ -51,13 +52,6 @@ const TODAY = Prisma.sql`(now() AT TIME ZONE 'utc')::date`;
 const COUNTED_WORK = Prisma.sql`${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}
   AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Account" a ON a."id" = wc."accountId"
               WHERE wc."workId" = k."id" AND wc."retiredAt" IS NULL AND a."deletedAt" IS NULL)`;
-// The talent radar's gates (talents.service.ts), restated here so this page stays out of the radar's file: a credit
-// that counts is current, on a public non-18+ work not withdrawn from the editor space; a creator is a live
-// `utilisateur` who declared a creator role (`a` / `p` = Account and Profile).
-const CREDIT_GATE = Prisma.sql`EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId"
-  WHERE wc."accountId" = a."id" AND wc."retiredAt" IS NULL AND ${publicContentSql('k')}
-    AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')})`;
-const CREATOR_GATE = Prisma.sql`a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]`;
 /** `[from, to)` as timestamps, `from`/`to` in days before today (Prisma DateTime columns are UTC `timestamp`). */
 const between = (col: Prisma.Sql, from: number, to: number) =>
   Prisma.sql`${col} >= (${TODAY} - ${from}::int)::timestamp AND ${col} < (${TODAY} - ${to}::int)::timestamp`;
@@ -72,8 +66,10 @@ const counts = (col: Prisma.Sql, w: number) =>
  * visibility fragment), never 18+, and only works that still have a live creator account. Aggregates, so
  * nothing here is per-reader. Task 34 adds the figures around the two lists, each one statement, same windows.
  *
- * ponytail: seven statements per request, uncached (the editor space is low traffic). Ceiling: when the trends page
- * shows in a slow-query log, cache the response per window for a few minutes in Redis.
+ * ponytail: seven statements per request, uncached (the editor space is low traffic); the full scans are the reviews by
+ * date, `topRated` over every visible review, the `first` CTE of `newTalents` over every credit and `regions` over every
+ * creator. Ceiling: when the page shows in a slow-query log, cache everything but `newTalents` per window in Redis (that
+ * list follows the viewer's blocks, so it is never shared), or index `Review.createdAt`.
  */
 @Injectable()
 export class TrendsService {
@@ -112,7 +108,7 @@ export class TrendsService {
       ...lists,
       keyFigures: TREND_FIGURES.map((key): TrendFigureDto => {
         const { recent, prior } = byFigure.get(key) ?? { recent: 0, prior: 0 };
-        return { key, value: recent, previous: prior, ...changeOf(recent, prior) };
+        return { key, value: recent, previous: prior, change: changeOf(recent, prior) };
       }),
       dailyReads: daily,
       genreShares: reads.genres,
@@ -192,7 +188,7 @@ export class TrendsService {
       UNION ALL
       SELECT 'creators', ${counts(Prisma.sql`a."createdAt"`, w)}
       FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE ${between(Prisma.sql`a."createdAt"`, 2 * w, 0)} AND ${CREATOR_GATE}`);
+      WHERE ${between(Prisma.sql`a."createdAt"`, 2 * w, 0)} AND ${CREATOR_ACCOUNT_GATE}`);
   }
 
   /** Reads per finished day over both windows (zero days included), paired day by day: day i and day i - w. */
@@ -211,8 +207,9 @@ export class TrendsService {
   }
 
   /**
-   * Creators whose first published work (any credit, any work ever published) falls inside the window, with a credit
-   * that counts today, ranked by the follows they received inside it. The radar's person gates apply (blocks both ways).
+   * Creators whose first published work (any credit, any work ever published) falls inside the window and whom the radar
+   * would show this viewer (its whole `talentGate`: a counted credit, at least one follower, no block either way),
+   * ranked by the follows they received inside the window.
    */
   private async newTalents(w: number, viewerId: string): Promise<NewTalentDto[]> {
     const rows = await this.prisma.$queryRaw<
@@ -230,11 +227,7 @@ export class TrendsService {
       FROM first fi
       JOIN "Account" a ON a."id" = fi.id
       JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE ${between(Prisma.sql`fi.at`, w, 0)} AND ${CREATOR_GATE} AND ${CREDIT_GATE}
-        AND a."id" <> ${viewerId}::uuid
-        AND NOT EXISTS (SELECT 1 FROM "UserBlock" b
-                        WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
-                           OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))
+      WHERE ${between(Prisma.sql`fi.at`, w, 0)} AND ${talentGate(viewerId)}
       ORDER BY gained DESC, fi.at DESC, a."id"
       LIMIT ${TREND_SHORT_LIMIT}`);
     return rows.map((r) => ({
@@ -261,12 +254,13 @@ export class TrendsService {
       LIMIT ${TREND_SHORT_LIMIT}`);
   }
 
-  /** Creators with a credit that counts, by French region. A stock, not a window: where the talents are today. */
+  /** Creators with a credit that counts, by French region (the radar's creator gates without its viewer part: a count, no
+   *  person shown; no follower asked either, the brief counts creators with a published work). A stock, not a window. */
   private regions(): Promise<TalentRegionDto[]> {
     return this.prisma.$queryRaw(Prisma.sql`
       SELECT p."region", count(*)::int AS creators
       FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE p."country" = 'FR' AND p."region" IS NOT NULL AND ${CREATOR_GATE} AND ${CREDIT_GATE}
+      WHERE p."country" = 'FR' AND p."region" IS NOT NULL AND ${CREATOR_ACCOUNT_GATE} AND ${HAS_CREDIT}
       GROUP BY p."region"
       ORDER BY creators DESC, p."region"
       LIMIT ${TREND_REGIONS_LIMIT}`);

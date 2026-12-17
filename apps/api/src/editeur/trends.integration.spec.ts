@@ -149,6 +149,7 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     await person('b', { region: 'Bretagne', roles: ['scenariste'], created: at(10) });
     await person('c');
     await person('d'); // blocks the viewer
+    await person('e'); // published, but nobody follows them: the radar does not show them
     await person('old', { region: 'Bretagne', created: at(200) });
     await person('ret', { region: 'Bretagne' });
     await person('gone', { region: 'Bretagne', deleted: true });
@@ -163,6 +164,7 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     await work('draft', 'a', null);
     await work('c', 'c', at(3), { format: 'One-shot', genre: G2 });
     await work('d', 'd', at(3));
+    await work('e', 'e', at(3));
     await work('b', 'b', at(10));
     await work('old1', 'old', at(100));
     await work('old2', 'old', at(2));
@@ -232,11 +234,11 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     expect(r.keyFigures.map((f) => f.key)).toEqual(['reads', 'works', 'chapters', 'reviews', 'creators']);
     const delta = (k: TrendFigureKey) => [fig(r, k).value - fig(base7, k).value, fig(r, k).previous - fig(base7, k).previous];
     expect(delta('reads')).toEqual([100 * K + 7 + 50 * K + 30 * K + 20, 40 + 3]);
-    expect(delta('works')).toEqual([6, 1]); // a, roman, illu, c, d, old2; b before
+    expect(delta('works')).toEqual([7, 1]); // a, roman, illu, c, d, e, old2; b before
     expect(delta('chapters')).toEqual([2, 1]);
     expect(delta('reviews')).toEqual([8, 1]); // a 3, c 3, old2 2; a's older one before
-    expect(delta('creators')).toEqual([5, 1]); // a, c, d, ret, adult; b before
-    for (const f of r.keyFigures) expect(f).toMatchObject(changeOf(f.value, f.previous));
+    expect(delta('creators')).toEqual([6, 1]); // a, c, d, e, ret, adult; b before
+    for (const f of r.keyFigures) expect(f.change).toBe(changeOf(f.value, f.previous));
   });
 
   it('lectures par jour: every finished day of the window, oldest first, paired with the same day one window earlier', async () => {
@@ -271,7 +273,8 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     if (!dbAvailable) return;
     const mine = (r: TrendsResponse) => r.newTalents.filter((x) => x.slug.startsWith(`t34-${t}-`));
     const r = await svc().trends(7, A['viewer']!);
-    // old published long ago, b before the window, d blocks the viewer, ret only has a retired credit, gone is deleted, adult only 18+
+    // old published long ago, b before the window, d blocks the viewer, e has no follower, ret only has a retired credit,
+    // gone is deleted, adult only 18+
     expect(mine(r).map((x) => [x.slug, x.followersGained])).toEqual([[s('a'), 3], [s('c'), 1]]);
     expect(mine(r)[0]).toMatchObject({ creatorId: A['a'], name: 'T34 a', role: 'dessinateur', city: 'Rennes', avatar: null });
     const r30 = await svc().trends(30, A['viewer']!);

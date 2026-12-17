@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { editorialCompatibility, TalentsService } from './talents.service';
+import { CREATOR_ACCOUNT_GATE, HAS_CREDIT, editorialCompatibility, talentGate, TalentsService } from './talents.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const row = (over = {}) => ({
@@ -125,5 +125,22 @@ describe('TalentsService shortlist (PE-3)', () => {
     const { service, prisma } = build();
     await service.removeFromShortlist('ed1', 'c1');
     expect(prisma.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { editorId: 'ed1', talentId: 'c1' } });
+  });
+});
+
+describe('the radar gates, shared with the trends page (Task 34)', () => {
+  it('one talent gate: the eligibility check uses it whole, the ranked page its account part', () => {
+    const { service } = build();
+    const gate = talentGate('ed1');
+    expect(service.eligibilityQuery('ed1', 'c1').sql).toContain(gate.sql);
+    for (const part of [CREATOR_ACCOUNT_GATE.sql, HAS_CREDIT.sql, '"UserBlock"', '"Follow"']) expect(gate.sql).toContain(part);
+    expect(gate.values).toContain('ed1');
+    expect(service.buildQuery('ed1', {}, 1, 20).sql).toContain(CREATOR_ACCOUNT_GATE.sql);
+  });
+
+  it('the creator part takes no viewer, so an aggregate can use it alone', () => {
+    expect(CREATOR_ACCOUNT_GATE.sql).not.toContain('"UserBlock"');
+    expect(CREATOR_ACCOUNT_GATE.values).toEqual([['scenariste', 'dessinateur']]);
+    expect(HAS_CREDIT.sql).not.toContain('"UserBlock"');
   });
 });

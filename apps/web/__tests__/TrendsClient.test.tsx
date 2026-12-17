@@ -18,11 +18,11 @@ const data = (over: Partial<TrendsResponse> = {}): TrendsResponse => ({
   risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200, isNew: false }],
   acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340, isNew: false }],
   keyFigures: [
-    { key: 'reads', value: 12345, previous: 11000, change: 12, isNew: false },
-    { key: 'works', value: 8, previous: 10, change: -20, isNew: false },
-    { key: 'chapters', value: 31, previous: 0, change: 310, isNew: true },
-    { key: 'reviews', value: 0, previous: 0, change: 0, isNew: false },
-    { key: 'creators', value: 4, previous: 2, change: 20, isNew: false },
+    { key: 'reads', value: 8800, previous: 11000, change: -20 },
+    { key: 'works', value: 30, previous: 20, change: 50 },
+    { key: 'chapters', value: 3, previous: 0, change: null },
+    { key: 'reviews', value: 0, previous: 4, change: null },
+    { key: 'creators', value: 12, previous: 6, change: null },
   ],
   dailyReads: [
     { day: '2026-12-14', reads: 40, previous: 10 },
@@ -43,7 +43,7 @@ const fr = (n: number) => n.toLocaleString('fr-FR').replace(/\s/g, ' '); // the 
 const section = (name: string) => screen.getByRole('region', { name });
 const EMPTY = 'Pas encore assez de données sur cette période.';
 const noStats = {
-  keyFigures: data().keyFigures.map((f) => ({ ...f, value: 0, previous: 0, change: 0, isNew: false })),
+  keyFigures: data().keyFigures.map((f) => ({ ...f, value: 0, previous: 0, change: null })),
   dailyReads: data().dailyReads.map((d) => ({ ...d, reads: 0, previous: 0 })),
   genreShares: [],
   newTalents: [],
@@ -98,21 +98,26 @@ describe('TrendsClient (PE-5)', () => {
     expect(screen.queryByRole('img')).toBeNull(); // no empty chart
     // the key figures still read 0, never a dash
     expect(within(section('Chiffres clés')).getAllByText('0')).toHaveLength(5);
+    expect(within(section('Chiffres clés')).getAllByText('contre aucune sur les 30 jours précédents')).toHaveLength(2); // lectures, œuvres
+    expect(within(section('Chiffres clés')).getAllByText('contre aucun sur les 30 jours précédents')).toHaveLength(3);
     expect(screen.queryByText('—')).toBeNull();
   });
 
-  it('chiffres clés: each figure over the window with its change against the previous one', async () => {
+  it('chiffres clés: each figure over the window, the real change, the previous value in words under 10', async () => {
     vi.mocked(api.getTrends).mockResolvedValue(data());
     render(<TrendsClient />);
     const band = within(await screen.findByRole('region', { name: 'Chiffres clés' }));
-    const tile = (label: string) => within(band.getByText(label).closest('div') as HTMLElement);
-    expect(tile('Lectures').getByText(fr(12345))).toBeInTheDocument();
-    expect(tile('Lectures').getByLabelText('Plus 12 pour cent par rapport aux 30 jours précédents')).toHaveTextContent('+12 %');
-    expect(tile('Nouvelles œuvres').getByLabelText('Moins 20 pour cent par rapport aux 30 jours précédents')).toHaveTextContent('−20 %');
-    expect(tile('Nouveaux chapitres').getByText('Nouveau')).toBeInTheDocument();
-    expect(tile('Nouveaux chapitres').queryByText(/310/)).toBeNull();
-    expect(tile('Nouveaux avis').getByLabelText('0 pour cent par rapport aux 30 jours précédents')).toHaveTextContent('0 %');
-    expect(tile("Nouveaux comptes d'artistes").getByText('4')).toBeInTheDocument();
+    const tile = (label: string) => band.getByText(label).closest('div') as HTMLElement;
+    expect(within(tile('Lectures')).getByText(fr(8800))).toBeInTheDocument();
+    expect(within(tile('Lectures')).getByLabelText('Moins 20 pour cent par rapport aux 30 jours précédents')).toHaveTextContent('−20 %');
+    // 20 then 30: +50 %
+    expect(within(tile('Nouvelles œuvres')).getByLabelText('Plus 50 pour cent par rapport aux 30 jours précédents')).toHaveTextContent('+50 %');
+    // 0 then 3, 4 then 0, 6 then 12: the previous value in words, no percentage
+    expect(tile('Nouveaux chapitres')).toHaveTextContent('contre aucun sur les 30 jours précédents');
+    expect(tile('Nouveaux avis')).toHaveTextContent('contre 4 sur les 30 jours précédents');
+    expect(tile("Nouveaux comptes d'artistes")).toHaveTextContent('12contre 6 sur les 30 jours précédents');
+    for (const label of ['Nouveaux chapitres', 'Nouveaux avis', "Nouveaux comptes d'artistes"]) expect(tile(label)).not.toHaveTextContent('%');
+    expect(band.queryByText('Nouveau')).toBeNull();
   });
 
   it('lectures par jour: one bar per day, the previous window outlined, a text summary and a hidden table', async () => {

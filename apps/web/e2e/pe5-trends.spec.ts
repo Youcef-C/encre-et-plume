@@ -6,7 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
 const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 
 const figures = (value: number) =>
-  ['reads', 'works', 'chapters', 'reviews', 'creators'].map((key) => ({ key, value, previous: value ? 10 : 0, change: value ? 20 : 0, isNew: false }));
+  ['reads', 'works', 'chapters', 'reviews', 'creators'].map((key) => ({ key, value, previous: value ? 10 : 0, change: value ? 20 : null }));
 const EMPTY_STATS = {
   keyFigures: figures(0),
   dailyReads: [{ day: '2026-12-15', reads: 0, previous: 0 }, { day: '2026-12-16', reads: 0, previous: 0 }],
