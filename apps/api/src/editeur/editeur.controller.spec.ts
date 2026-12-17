@@ -88,6 +88,14 @@ describe('GET /editeur/trends access (PE-5)', () => {
     await expect(guardFor({ role: 'utilisateur', verified: false })()).rejects.toBeInstanceOf(ForbiddenException);
     await expect(guardFor({ role: 'editor', verified: true })()).resolves.toBe(true);
   });
+
+  it('Task 34: passes the window (30 by default) and the session account, for the radar block rule on « Nouveaux talents »', async () => {
+    const trends = { trends: jest.fn().mockResolvedValue({}) };
+    const c = new EditeurController({} as never, {} as never, {} as never, trends as never, {} as never);
+    await c.trendsDashboard({ accountId: 'ed-1' } as never, { window: '7' });
+    await c.trendsDashboard({ accountId: 'ed-1' } as never, {});
+    expect(trends.trends.mock.calls).toEqual([[7, 'ed-1'], [30, 'ed-1']]);
+  });
 });
 
 describe('MyContractsController guard stack (PE-4)', () => {

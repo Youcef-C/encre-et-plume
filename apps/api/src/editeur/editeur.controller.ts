@@ -80,10 +80,10 @@ export class EditeurController {
     await this.service.unscout(req.accountId, workId);
   }
 
-  /** PE-5: rising genres and accelerating titles. Class default applies: verified editors only. */
+  /** PE-5 / Task 34: rising genres, accelerating titles and the statistics around them (the viewer for the radar's block rule). Class default applies: verified editors only. */
   @Get('trends')
-  trendsDashboard(@Query() q: TrendsQueryDto): Promise<TrendsResponse> {
-    return this.trends.trends(q.window ? (Number(q.window) as TrendWindow) : TREND_DEFAULT_WINDOW);
+  trendsDashboard(@Req() req: AuthRequest, @Query() q: TrendsQueryDto): Promise<TrendsResponse> {
+    return this.trends.trends(q.window ? (Number(q.window) as TrendWindow) : TREND_DEFAULT_WINDOW, req.accountId);
   }
 
   @Get('access')
