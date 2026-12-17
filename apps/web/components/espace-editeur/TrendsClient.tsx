@@ -100,7 +100,7 @@ function KeyFigures({ figures, days }: { figures: TrendFigureDto[]; days: TrendW
           <div key={f.key} className="ep-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
             <dt style={smallLabel}>{FIGURE_LABEL[f.key]}</dt>
             <dd style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 30, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{fmt(f.value)}</b>
+              <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 'clamp(24px, 2.4vw, 30px)', lineHeight: 1, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>{fmt(f.value)}</b>
               <span style={{ fontSize: 11 }}>
                 <Change f={f} days={days} />
               </span>
