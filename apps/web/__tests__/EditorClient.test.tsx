@@ -146,6 +146,7 @@ vi.mock('../lib/assetUpload', async (importOriginal) => ({
 
 import * as api from '../lib/api';
 import EditorClient, { EditorLoaded } from '../components/editeur/EditorClient';
+import { CASE_REMOVAL_REFUSED } from '../components/editor/richtext/planche-schema';
 
 // <Parts> lines render each part in its own span: match the whole line by its text content.
 const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
@@ -818,12 +819,16 @@ describe('EditorClient (Éditeur shell)', () => {
   });
 
   // Task 28b — Enter removes an empty non-first case (EmptyCaseEnter), never one a comment or correction is
-  // filed on: the editor tells the extension which cases carry one.
-  it('task 28b: Enter-to-remove is wired in cases mode and spares a case with a comment', async () => {
+  // filed on: the editor tells the extension which cases carry one. Final review I1 — a refused trash-button
+  // removal is told through the editor's toast.
+  it('task 28b: case removal is wired in cases mode with the commented cases and a toast on refusal', async () => {
     await renderEditor(makeDoc({ comments: [mkComment({ caseNo: 2 })] }));
-    const ext = editorOptions.current!.extensions.find((e) => e?.name === 'emptyCaseEnter') as unknown as { options: { isAttached: (no: number) => boolean } };
-    expect(ext.options.isAttached(2)).toBe(true);
-    expect(ext.options.isAttached(3)).toBe(false);
+    const ext = editorOptions.current!.extensions.find((e) => e?.name === 'emptyCaseEnter') as unknown as {
+      options: { commentedCases: () => number[]; onRemovalRefused: (message: string) => void };
+    };
+    expect(ext.options.commentedCases()).toEqual([2]);
+    act(() => ext.options.onRemovalRefused(CASE_REMOVAL_REFUSED));
+    expect(screen.getByText(CASE_REMOVAL_REFUSED)).toHaveClass('ep-ed-toast');
   });
 
   it('CS-15: shows "modifié" + the current text only when the anchored text differs from the quote', async () => {

@@ -291,7 +291,7 @@ export function EditorLoaded({
   const [canWrite, setCanWrite] = useState(true);
   const [peers, setPeers] = useState<Peer[]>([]);
   const [comments, setComments] = useState<CaseCommentDto[]>(initial.comments);
-  // Task 28b — read by EmptyCaseEnter (built once per provider) to spare a case something is filed on.
+  // Task 28b — read by EmptyCaseEnter (built once per provider): no case removal shifts a comment or correction.
   const commentsRef = useRef(comments);
   commentsRef.current = comments;
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);
@@ -413,7 +413,7 @@ export function EditorLoaded({
           placeholder: ({ editor: ed, pos }) => (cases ? casePlaceholder({ editor: ed, pos }) : chapterPlaceholder(ed, pos, !!novel)),
         }),
         ...plancheExtensions,
-        ...(cases ? [AddCaseShortcut, EmptyCaseEnter.configure({ isAttached: (no) => commentsRef.current.some((c) => c.caseNo === no) })] : []),
+        ...(cases ? [AddCaseShortcut, EmptyCaseEnter.configure({ commentedCases: () => commentsRef.current.map((c) => c.caseNo), onRemovalRefused: pushToast })] : []),
         ...(novel ? novelExtensions : []),
         Collaboration.configure({ document: ydoc }),
         ...(provider

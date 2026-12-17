@@ -77,9 +77,12 @@ const CaseBlock = Node.create({
       btn.addEventListener('mousedown', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (typeof getPos !== 'function') return;
+        // Read-only (no « Écriture », view-as): the server refuses the change, the local doc would diverge.
+        if (!editor.isEditable || typeof getPos !== 'function') return;
         const pos = getPos();
         if (pos == null) return;
+        const guard = editor.extensionManager.extensions.find((x) => x.name === 'emptyCaseEnter')?.options as CaseRemovalOptions | undefined;
+        if (guard && shiftsAttachments(guard, editor.state.doc.nodeAt(pos)?.attrs.no)) return guard.onRemovalRefused(CASE_REMOVAL_REFUSED);
         removeCase(editor, pos);
       });
 
@@ -137,16 +140,32 @@ export const AddCaseShortcut = Extension.create({
   },
 });
 
+type CaseRemovalOptions = {
+  /** The case numbers a comment or correction is filed on (live). */
+  commentedCases: () => number[];
+  /** Tells the person why the trash button removed nothing. */
+  onRemovalRefused: (message: string) => void;
+};
+
+export const CASE_REMOVAL_REFUSED = 'Impossible de supprimer cette case : elle ou une case suivante a des commentaires ou des corrections.';
+
+/** The one guard of both removal paths (Enter, the trash button). Comments and corrections point at a case
+ *  by NUMBER and nothing rewrites it on a renumber, so removing case `no` would slide its own and every later
+ *  case's onto the wrong case. Open-ended (`>=`): numbers can have gaps after concurrent removals.
+ *  ponytail: number-keyed, refuses rather than remaps; stable case ids on the comment are the real cure. */
+function shiftsAttachments(options: CaseRemovalOptions, no: number): boolean {
+  return options.commentedCases().some((c) => c >= no);
+}
+
 /** Task 28b (owner) — plain Enter in an EMPTY case that is not the first removes it (removeCase: caret at
  *  the end of the previous case, renumbered, one undoable change). A case with text, the first case, or a
- *  case `isAttached` reports (a comment or correction filed on it) keeps Enter's usual line split. So does
- *  an attached LATER case: comments and corrections point at a case by number and nothing rewrites it on a
- *  renumber, so removing this case would slide theirs onto the wrong case. Cases mode only. */
-export const EmptyCaseEnter = Extension.create<{ isAttached: (caseNo: number) => boolean }>({
+ *  removal `shiftsAttachments` refuses keeps Enter's usual line split. Cases mode only. Its options also
+ *  hold the trash button's guard (the CaseBlock NodeView reads them). */
+export const EmptyCaseEnter = Extension.create<CaseRemovalOptions>({
   name: 'emptyCaseEnter',
   priority: 1000,
   addOptions() {
-    return { isAttached: () => false };
+    return { commentedCases: () => [], onRemovalRefused: () => {} };
   },
   addKeyboardShortcuts() {
     return {
@@ -156,7 +175,7 @@ export const EmptyCaseEnter = Extension.create<{ isAttached: (caseNo: number) =>
         if (!selection.empty || $from.depth < 1 || $from.index(0) === 0) return false;
         const node = $from.node(1);
         if (node.type.name !== 'caseBlock' || !isEmptyCase(node)) return false;
-        for (let no = node.attrs.no as number; no <= this.editor.state.doc.childCount; no++) if (this.options.isAttached(no)) return false;
+        if (shiftsAttachments(this.options, node.attrs.no as number)) return false;
         removeCase(this.editor, $from.before(1));
         return true;
       },

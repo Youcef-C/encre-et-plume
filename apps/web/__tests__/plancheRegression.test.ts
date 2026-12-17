@@ -13,6 +13,7 @@ import {
   emptyCaseJson,
   AddCaseShortcut,
   EmptyCaseEnter,
+  CASE_REMOVAL_REFUSED,
 } from '../components/editor/richtext/planche-schema';
 
 // Item 18 regression — the per-field placeholder ("Description…" / "Dialogue…") must be a
@@ -274,12 +275,13 @@ describe('Enter in an empty case removes it (task 28b)', () => {
       { type: 'caseDialogue', content: [{ type: 'paragraph', content: [{ type: 'text', text: dialogue }] }] },
     ],
   });
-  const make = (cases: unknown[], isAttached?: (no: number) => boolean) => {
+  /** `commented`: the case numbers a comment or correction is filed on. */
+  const make = (cases: unknown[], commented: number[] = [], onRemovalRefused: (message: string) => void = () => {}) => {
     const editor = new Editor({
       extensions: [
         ...buildRichTextExtensions({ collab: true, ownDocument: true, placeholder: casePlaceholder }),
         ...plancheExtensions,
-        EmptyCaseEnter.configure(isAttached ? { isAttached } : {}),
+        EmptyCaseEnter.configure({ commentedCases: () => commented, onRemovalRefused }),
         Collaboration.configure({ document: new Y.Doc() }),
       ],
     });
@@ -337,7 +339,7 @@ describe('Enter in an empty case removes it (task 28b)', () => {
   });
 
   it('an empty case with a comment or correction attached is kept', () => {
-    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2)], (no) => no === 2);
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2)], [2]);
     expect(enterInDescription(editor, 2)).toBe(true);
     expect(nos(editor)).toEqual([1, 2]);
     expect(paragraphsOfDescription(editor, 2)).toBe(2);
@@ -348,10 +350,55 @@ describe('Enter in an empty case removes it (task 28b)', () => {
   // cases renumber: removing case 2 would slide case 3's comment onto the wrong case. A later case with
   // something attached refuses the removal too.
   it('is refused when a later case has a comment or correction attached', () => {
-    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], (no) => no === 3);
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [3]);
     expect(enterInDescription(editor, 2)).toBe(true);
     expect(nos(editor)).toEqual([1, 2, 3]);
     expect(paragraphsOfDescription(editor, 2)).toBe(2); // Enter's usual line split
+    editor.destroy();
+  });
+
+  // Final review M3 — after two concurrent removals the numbers can have gaps ([1, 3, 5]): a case numbered
+  // past childCount must still see a later comment. The check is open-ended, not bounded by the case count.
+  it('is refused when the case numbers have gaps and a later number carries a comment', () => {
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(3), textCase(5, 'Gros plan.', 'KENJI : Désolé.')], [5]);
+    expect(enterInDescription(editor, 2)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(3);
+    editor.destroy();
+  });
+
+  // Final review I1 — the trash button goes through the same guard as Enter: comments and corrections point
+  // at a case by NUMBER, so removing a case before one that carries something is refused, with a toast.
+  const trash = (ed: Editor, n: number) =>
+    ed.view.dom.querySelectorAll('button.ep-case-remove')[n - 1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+  it('the trash button refuses to remove a case before a commented one and says why', () => {
+    const refused: string[] = [];
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), textCase(2, 'Plan moyen.', 'RIN : Oui.'), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [3], (m) => refused.push(m));
+    trash(editor, 2);
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(editor.state.doc.child(1).textContent).toBe('Plan moyen.RIN : Oui.');
+    expect(refused).toEqual(['Impossible de supprimer cette case : elle ou une case suivante a des commentaires ou des corrections.']);
+    expect(CASE_REMOVAL_REFUSED).toBe(refused[0]);
+    editor.destroy();
+  });
+
+  it('the trash button removes a case when only earlier cases carry something', () => {
+    const refused: string[] = [];
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), textCase(2, 'Plan moyen.', 'RIN : Oui.'), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [1], (m) => refused.push(m));
+    trash(editor, 2);
+    expect(nos(editor)).toEqual([1, 2]);
+    expect(editor.state.doc.child(1).textContent).toBe('Gros plan.KENJI : Désolé.');
+    expect(refused).toEqual([]);
+    editor.destroy();
+  });
+
+  it('the trash button does nothing when the editor is read-only', () => {
+    const refused: string[] = [];
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), textCase(2, 'Plan moyen.', 'RIN : Oui.'), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], [], (m) => refused.push(m));
+    editor.setEditable(false);
+    trash(editor, 2);
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(refused).toEqual([]);
     editor.destroy();
   });
 });
