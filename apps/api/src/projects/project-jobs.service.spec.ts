@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
 import { ProjectJobsService, purgeExpiredProjectJobs, purgeOrphanJobMedia } from './project-jobs.service';
+import { requestContext } from '../observability/request-context';
 
 const CH = '0190a000-0000-7000-8000-0000000000c2';
 const JOB = '0190a000-0000-7000-8000-0000000000a1';
@@ -219,6 +220,22 @@ describe('ProjectJobsService.get', () => {
     prisma.projectJob.findUnique.mockResolvedValue(withProject({ createdAt: new Date(Date.now() - 31 * 60_000) }));
     expect(await service.get('acc-me', JOB)).toMatchObject({ status: 'failed', error: expect.stringMatching(/interrompu/i) });
     expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({ where: { id: JOB, status: 'pending' }, data: { status: 'failed', error: expect.any(String) } });
+  });
+
+  it('Task 25 fix 2: an admin viewing the site as the requester sees a ready export without its download link', async () => {
+    const { service, prisma, media } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue(withProject({ status: 'ready', mediaId: 'm-1' }));
+    const job = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-me' } }, () => service.get('acc-me', JOB));
+    expect(job).toMatchObject({ status: 'ready', url: null });
+    expect(media.signedUrl).not.toHaveBeenCalled();
+  });
+
+  it('Task 25: an admin viewing the site as the requester reads it failed without marking it', async () => {
+    const { service, prisma } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue(withProject({ createdAt: new Date(Date.now() - 31 * 60_000) }));
+    const res = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-me' } }, () => service.get('acc-me', JOB));
+    expect(res).toMatchObject({ status: 'failed' });
+    expect(prisma.projectJob.updateMany).not.toHaveBeenCalled();
   });
 
   it('a failed job carries its reason', async () => {

@@ -8,6 +8,7 @@ import type {
   MessagesPage,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
+import { PrivateMessagesGuard } from '../auth/guards/view-as.guard';
 import { MessagesService } from './messages.service';
 import { SendMessageDto } from './dto/send-message.dto';
 import { CreateConversationDto } from './dto/create-conversation.dto';
@@ -33,6 +34,7 @@ export class ConversationsController {
   constructor(private readonly service: MessagesService) {}
 
   @Get()
+  @UseGuards(PrivateMessagesGuard) // Task 25: never in « Voir en tant que » (AD-11)
   list(
     @Req() req: AuthRequest,
     @Query('cursor') cursor?: string,
@@ -47,6 +49,7 @@ export class ConversationsController {
   }
 
   @Get(':id/messages')
+  @UseGuards(PrivateMessagesGuard)
   messages(
     @Req() req: AuthRequest,
     @Param('id') id: string,

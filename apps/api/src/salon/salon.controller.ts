@@ -9,6 +9,7 @@ import type {
   SalonSummary,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
+import { PrivateMessagesGuard } from '../auth/guards/view-as.guard';
 import { SalonService } from './salon.service';
 import { SendSalonMessageDto } from './dto/send-salon-message.dto';
 
@@ -33,6 +34,7 @@ export class SalonController {
   }
 
   @Get('messages')
+  @UseGuards(PrivateMessagesGuard) // Task 25: never in « Voir en tant que »
   messages(
     @Req() req: AuthRequest,
     @Query('cursor') cursor?: string,

@@ -30,7 +30,7 @@ import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SessionStore } from '../security/session-store.service';
 import type { RealtimeNotifier } from '../notifications/notifications.service';
-import { verifySessionToken } from '../auth/session-token';
+import { verifySessionToken, viewAsActive } from '../auth/session-token';
 
 const PRESENCE_TOUCH_INTERVAL_MS = 2 * 60 * 1000; // keep idle-but-connected widget users "en ligne" (MC-8)
 const SALON_ROOM = 'salon'; // MC-11: every authed socket joins this room (previewer + member)
@@ -104,6 +104,8 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     let verified;
     try {
       verified = await verifySessionToken(this.jwt, this.redis, token);
+      // Task 25: a session viewing the site as someone gets no socket (read-only, and nothing may act as the person).
+      if (verified && (await viewAsActive(this.redis, verified.jti))) verified = null;
     } catch {
       // Redis outage during the security checks → fail closed (never authenticate an unverifiable socket).
       return void socket.disconnect(true);

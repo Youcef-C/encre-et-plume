@@ -51,7 +51,7 @@ export async function runAdminExport(
   const cap = x.maxRows ?? CSV_EXPORT_MAX_ROWS;
   // Same rule as AuthController.rateLimit: never honored in production.
   if (!(process.env['DISABLE_RATE_LIMIT'] === 'true' && process.env['NODE_ENV'] !== 'production')) {
-    const key = `rl:admin-export:${req.accountId}`;
+    const key = `rl:admin-export:${req.realAccountId ?? req.accountId}`; // Task 25: the signed-in admin's budget in « Voir en tant que »
     let count: number;
     try {
       count = await deps.redis.incrOrThrow(key); // fail closed

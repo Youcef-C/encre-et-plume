@@ -8,11 +8,13 @@
 
 import { useSyncExternalStore } from 'react';
 import Toast from './Toast';
-import { subscribe, getFailingCount, getServerCount, retryAll } from '../lib/toastBus';
+import { subscribe, getFailingCount, getServerCount, retryAll, getNotice, getServerNotice } from '../lib/toastBus';
 
 export default function ToastHost() {
   // The third argument is the SSR snapshot — without it this throws during server render.
   const failing = useSyncExternalStore(subscribe, getFailingCount, getServerCount);
+  const notice = useSyncExternalStore(subscribe, getNotice, getServerNotice);
+  if (notice) return <Toast message={notice} />; // Task 25: brief, so it goes first; the retry toast comes back after
   if (failing === 0) return null;
   return (
     <Toast

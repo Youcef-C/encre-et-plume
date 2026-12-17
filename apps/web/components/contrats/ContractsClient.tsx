@@ -33,6 +33,7 @@ import { dotAvatar } from '../oeuvre/Sidebar';
 import Parts from '../Parts';
 import { CheckIcon } from '../icons';
 import '../espace-editeur/espace-editeur.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 type Move = { label: string; cls: string; confirm?: { label: string; cls: string; note?: string } };
 
@@ -57,6 +58,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: '
 function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: ContractSide; viewerId: string | null; onMoved: (c: ContractDto) => void }) {
   const [confirming, setConfirming] = useState<ContractStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const { lock } = useReadOnly(); // Task 25
   const [error, setError] = useState<string | null>(null);
   // CS-11: on the talent side the viewer may be a co-author of the bound title rather than the addressee.
   const coauthor = side === 'talent' && viewerId !== c.talent.id;
@@ -181,7 +183,7 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
           {pending ? (
             <>
               {pending.note && <span style={{ fontSize: 12, fontWeight: 700 }}>{pending.note}</span>}
-              <button type="button" className={`${pending.cls} ed-tap`} disabled={busy} onClick={() => void move(confirming!)}>
+              <button type="button" className={`${pending.cls} ed-tap`} disabled={busy} {...lock} onClick={() => void move(confirming!)}>
                 {pending.label}
               </button>
               <button type="button" className="ep-btn-secondary ed-tap" disabled={busy} onClick={() => setConfirming(null)}>
@@ -194,8 +196,8 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
                 key={to}
                 type="button"
                 className={`${m.cls} ed-tap`}
-               
                 disabled={busy}
+                {...lock}
                 onClick={() => (m.confirm ? setConfirming(to) : void move(to))}
               >
                 {m.label}

@@ -9,6 +9,7 @@ import { assertChapterUnlocked } from './chapter-access';
 import { chapterTotalPages } from './chapter-pagination';
 import { S3StorageService } from '../media/s3-storage.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { viewingAs } from '../observability/request-context';
 
 /** F-23 B10: one read per visitor per chapter per 30 minutes. */
 const READ_DEDUPE_S = 1800;
@@ -64,10 +65,11 @@ export class ReaderService {
     // drift, and the counter's refresh-inflation is fixed at its single writer as a by-product.
     // No visitorId (Redis down, or no salt) → today's behaviour: bump, no dedupe, no event. A
     // Redis outage must not silently stop the counter.
-    const visitorId = await this.analytics.visitorId(client?.ip, client?.userAgent);
+    // Task 25: an admin viewing the site as the reader counts nothing.
+    const counts = !viewingAs();
+    const visitorId = counts ? await this.analytics.visitorId(client?.ip, client?.userAgent) : null;
     const firstReadInWindow =
-      visitorId === null ||
-      (await this.redis.setNx(`read:${visitorId}:${chapter.id}`, '1', READ_DEDUPE_S));
+      counts && (visitorId === null || (await this.redis.setNx(`read:${visitorId}:${chapter.id}`, '1', READ_DEDUPE_S)));
 
     if (firstReadInWindow) {
       await this.prisma.work.update({ where: { id: work.id }, data: { readCount: { increment: 1 } } });

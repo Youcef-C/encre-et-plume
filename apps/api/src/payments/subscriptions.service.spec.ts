@@ -11,6 +11,7 @@ import {
 import { SubscriptionsService } from './subscriptions.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { renewLapsedSimulated } from './ledger';
+import { requestContext } from '../observability/request-context';
 
 // The fake's renewals are ledger.ts's (tested with the stripe-events processor); here only that they run.
 jest.mock('./ledger', () => ({ ...jest.requireActual('./ledger'), renewLapsedSimulated: jest.fn().mockResolvedValue(0) }));
@@ -378,6 +379,13 @@ describe('SubscriptionsService', () => {
         jest.mocked(renewLapsedSimulated).mockClear();
         await service.listMine('acc-fan');
         expect(renewLapsedSimulated).toHaveBeenCalledWith(prisma, { supporterId: 'acc-fan' });
+      });
+
+      it('Task 25: an admin viewing the site as the supporter triggers no renewal (no money moves on a read)', async () => {
+        const { service } = makeDeps();
+        jest.mocked(renewLapsedSimulated).mockClear();
+        await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-fan' } }, () => service.listMine('acc-fan'));
+        expect(renewLapsedSimulated).not.toHaveBeenCalled();
       });
     });
 

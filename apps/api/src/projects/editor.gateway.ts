@@ -14,7 +14,7 @@ import type { CaseCommentDto, WsEditorJoin, WsEditorUpdate, WsEditorAwareness, W
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { addScenarioContributor } from './scenario-compaction';
-import { verifySessionToken } from '../auth/session-token';
+import { verifySessionToken, viewAsActive } from '../auth/session-token';
 import { suspendedKey } from '../accounts/sanction';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, hasGroupPermission } from './members.service';
@@ -84,6 +84,8 @@ export class EditorGateway implements OnGatewayInit {
     let verified;
     try {
       verified = await verifySessionToken(this.jwt, this.redis, token);
+      // Task 25: a session viewing the site as someone gets no socket (no update or awareness as the person).
+      if (verified && (await viewAsActive(this.redis, verified.jti))) verified = null;
     } catch {
       return next(new Error('unauthorized')); // Redis outage → fail closed
     }

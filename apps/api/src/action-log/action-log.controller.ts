@@ -21,8 +21,10 @@ export class ActionLogController {
 
   /** The caller's own log: the actor is the session, there is no id to tamper with. */
   @Get('me/action-log')
-  mine(@Req() req: AuthRequest, @Query() q: ActionLogQueryDto): Promise<ActionLogPage> {
-    return this.log.page(req.accountId, toQuery(q), true);
+  async mine(@Req() req: AuthRequest, @Query() q: ActionLogQueryDto): Promise<ActionLogPage> {
+    const page = await this.log.page(req.accountId, toQuery(q), true);
+    // Task 25: the person's activity shows in « Voir en tant que », their IP addresses and browsers do not.
+    return req.viewAs ? { ...page, items: page.items.map((i) => ({ ...i, ip: null, userAgent: null })) } : page;
   }
 
   @Get('admin/users/:id/action-log')

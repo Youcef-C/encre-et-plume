@@ -16,6 +16,7 @@ import {
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { dateRange, oneOf, pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
+import { viewingAs } from '../observability/request-context';
 
 const USER_AGENT_MAX = 300;
 
@@ -75,6 +76,9 @@ export class ActionLogService {
    * or rolls back with the decision it records (Task 35 house name decisions).
    */
   async recordOrFail(e: ActionLogEntry, db: Pick<Prisma.TransactionClient, 'userActionLog'> = this.prisma): Promise<void> {
+    // Task 25: an admin viewing the site as someone did the logged read (oversight, an export...), not that person.
+    const va = viewingAs();
+    if (va && e.actorId === va.targetId) e = { ...e, actorId: va.adminId, metadata: { ...e.metadata, viewAs: va.targetId } };
     await db.userActionLog.create({
       data: {
         actorId: e.actorId,

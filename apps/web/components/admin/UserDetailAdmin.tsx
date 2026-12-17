@@ -9,6 +9,7 @@ import { ADMIN_USER_STATUS_LABEL, type AdminBulkResult, type AdminUserDetail } f
 import { getAdminUserDetail, getFinanceUserSummary, resendUserVerificationEmail } from '../../lib/api';
 import { ROLE_LABELS } from '../../lib/role';
 import { useSession } from '../../lib/session';
+import { canViewAs, viewAs } from '../../lib/viewAs';
 import { fmtDateTime } from '../../lib/sanctions';
 import { useFetchState } from '../../lib/useFetchState';
 import InfoTip from '../InfoTip';
@@ -31,7 +32,8 @@ const link = { minHeight: 44, display: 'inline-flex', alignItems: 'center' } as 
 
 export default function UserDetailAdmin({ id }: { id: string }) {
   const { state, data: user, retry } = useFetchState(() => getAdminUserDetail(id), [id]);
-  const me = useSession().account?.id;
+  const account = useSession().account;
+  const me = account?.id;
   const [tab, setTab] = useState<Tab>('Aperçu');
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [history, setHistory] = useState(false);
@@ -106,6 +108,16 @@ export default function UserDetailAdmin({ id }: { id: string }) {
           </p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {canViewAs(account, user) && (
+            <button
+              type="button"
+              className="ep-btn-compact ep-btn-compact--dark"
+              onClick={() => void viewAs(user, say)}
+              style={{ minHeight: 44, padding: '0 14px' }}
+            >
+              Voir en tant que
+            </button>
+          )}
           {btn('role', 'Changer le rôle')}
           {sanctionable && (
             <>

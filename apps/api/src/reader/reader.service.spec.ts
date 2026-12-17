@@ -7,6 +7,7 @@ import { RedisService } from '../redis/redis.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { requestContext } from '../observability/request-context';
 
 const WORK_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'w1',
@@ -247,6 +248,15 @@ describe('ReaderService', () => {
 
       await service.getPages('lames-de-brume', 1, undefined, CLIENT);
 
+      expect(prisma.work.update).not.toHaveBeenCalled();
+      expect(analytics.track).not.toHaveBeenCalled();
+    });
+
+    it('Task 25: an admin viewing the site as the reader counts nothing (no bump, no dedupe key, no read event)', async () => {
+      await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-1' } }, () =>
+        service.getPages('lames-de-brume', 1, 'acc-1', CLIENT),
+      );
+      expect(redis.setNx).not.toHaveBeenCalled();
       expect(prisma.work.update).not.toHaveBeenCalled();
       expect(analytics.track).not.toHaveBeenCalled();
     });

@@ -13,6 +13,7 @@ import { EmailVerificationService } from './email-verification.service';
 import { PasswordResetService } from './password-reset.service';
 import { EMAIL_NOT_VERIFIED } from '@encre-et-plume/shared';
 import { ActionLogService } from '../action-log/action-log.service';
+import { ViewAsService } from './view-as.service';
 
 const JWT_SECRET = 'test-secret';
 
@@ -78,6 +79,7 @@ describe('Auth API (e2e)', () => {
         { provide: EmailVerificationService, useValue: emailVerificationServiceMock },
         { provide: PasswordResetService, useValue: passwordResetServiceMock },
         { provide: ActionLogService, useValue: actionLog },
+        { provide: ViewAsService, useValue: { stop: jest.fn().mockResolvedValue(undefined) } }, // Task 25 (covered by view-as.spec)
         SessionGuard,
       ],
     }).compile();

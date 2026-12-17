@@ -100,6 +100,16 @@ describe('EditorGateway.authenticate (Socket.IO connection middleware, fail clos
     expect((socket as unknown as { join: jest.Mock }).join).toHaveBeenCalledWith('user:acc-me');
   });
 
+  it('Task 25: refuses a socket opened in the « Voir en tant que » mode (read-only: no update, no awareness as anyone)', async () => {
+    const redis = { getOrThrow: jest.fn((k: string) => Promise.resolve(k === 'view-as:tok-1' ? '{}' : null)) };
+    const { gateway } = build({ redis });
+    const socket = makeSocket('ep_session=good');
+    const next = jest.fn();
+    await gateway.authenticate(socket as never, next);
+    expect(next).toHaveBeenCalledWith(expect.any(Error));
+    expect(socket.data['accountId']).toBeUndefined();
+  });
+
   it('AD-6: a banned account never gets a socket (the shared session check refuses it)', async () => {
     const redis = { getOrThrow: jest.fn((k: string) => Promise.resolve(k.startsWith('banned:') ? '1' : null)) };
     const { gateway } = build({ redis });

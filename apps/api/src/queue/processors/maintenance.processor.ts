@@ -21,6 +21,8 @@ import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '..
 import { publishDueArticles } from '../../news/articles-admin.service';
 import { reconcileSuspensionFlags } from '../../accounts/sanction';
 import { ACTIVITY_DIGEST_JOB, sendActivityDigestPage, type ActivityDigestJob } from '../../notifications/activity-digest';
+import { ActionLogService } from '../../action-log/action-log.service';
+import { VIEW_AS_END_JOB, closeViewAsSession, type ViewAsEndJob } from '../../auth/view-as.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -62,6 +64,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     private readonly blocks: BlocksService,
     @Optional() private readonly redis?: RedisService, // AD-6: the ban-flag reconciliation (absent in unit specs that predate it)
     @Optional() private readonly email?: EmailService, // AD-14: pending support replies
+    @Optional() private readonly actionLog?: ActionLogService, // Task 25: the « Voir en tant que » end row
   ) {}
 
   /** PE-6: results published (and the fan-out had time to run) but never announced: queue the fan-out again. */
@@ -109,6 +112,12 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // ponytail: a name branch beats a second queue + processor + registration. If the nightly GC ever
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
+    if (job?.name === VIEW_AS_END_JOB) {
+      // Task 25: same loud wiring check: a lost end row must fail the job, never be skipped.
+      if (!this.redis || !this.actionLog) throw new Error('view-as-end: RedisService or ActionLogService is not wired into MaintenanceProcessor');
+      await closeViewAsSession({ prisma: this.prisma, redis: this.redis, actionLog: this.actionLog }, data as unknown as ViewAsEndJob);
+      return;
+    }
     if (job?.name === SUPPORT_REPLY_SWEEP_JOB) {
       // Optional only because older unit specs build the processor without it: a wiring gap must fail the job loudly, never skip it.
       if (!this.email) throw new Error('support-reply-sweep: EmailService is not wired into MaintenanceProcessor');

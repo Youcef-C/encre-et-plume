@@ -9,6 +9,7 @@ import { QueueService } from '../queue/queue.service';
 import { AssetsService } from './assets.service';
 import { EditorGateway } from './editor.gateway';
 import * as Y from 'yjs';
+import { requestContext } from '../observability/request-context';
 
 /** CS-21 — a real Yjs update blob; compaction merges these for real, so fake bytes would not do. */
 function yUpdate(text: string): Uint8Array {
@@ -1074,6 +1075,16 @@ describe('ScenarioDocumentsService — chapter scenario (Studio 2B)', () => {
     expect(res.asset).toEqual({ id: 'asset-ch', filename: 'scenario-chapitre-2.html', currentVersion: 1 });
     expect(res.chapter).toEqual({ id: 'chap-2', number: 2, title: 'La rencontre' });
     expect(res.project).toEqual({ slug: 'lames-de-brume', title: 'Lames de brume' });
+  });
+
+  it('Task 25: an admin viewing the site as a writer creates nothing on first open (asset:null, no media, no version, no notification)', async () => {
+    const prisma = buildChapterPrisma(null);
+    const { service, assets, media } = makeService(prisma);
+    const res = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc-me' } }, () => service.getChapterScenario('acc-me', 'chap-2'));
+    expect(res.asset).toBeNull();
+    expect(media.ingestAsset).not.toHaveBeenCalled();
+    expect(assets.createAsset).not.toHaveBeenCalled();
+    expect(prisma.scenarioDocument.create).not.toHaveBeenCalled();
   });
 
   it('a member without « Écriture » opening a never-written chapter gets asset:null and nothing is created', async () => {

@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { MessageDto, MessageLikesPage } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
+import { PrivateMessagesGuard } from '../auth/guards/view-as.guard';
 import { MessagesService } from './messages.service';
 import { EditMessageDto } from './dto/edit-message.dto';
 
@@ -49,6 +50,7 @@ export class MessagesController {
    * would make every thread page carry likers nobody asked for). Paginated; blocked accounts excluded.
    */
   @Get(':id/likes')
+  @UseGuards(PrivateMessagesGuard) // Task 25: never in « Voir en tant que » (AD-11)
   likes(
     @Req() req: AuthRequest,
     @Param('id') id: string,

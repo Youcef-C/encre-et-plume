@@ -16,6 +16,7 @@ import { useScrollLock } from '../../lib/useScrollLock';
 import { CheckIcon } from '../icons';
 import Parts from '../Parts';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle, sectionLabel } from '../appels/modalShell';
+import { useReadOnly } from '../../lib/viewAs';
 
 const ORDINALS = ['1ᵉʳ', '2ᵉ', '3ᵉ'];
 const RESULTS = 8;
@@ -24,6 +25,7 @@ const hint = { margin: 0, fontSize: 12, color: 'var(--muted)' } as const;
 
 export default function VitrineModal({ initial, onClose, onSaved }: { initial: EditorVitrineSlot[]; onClose: () => void; onSaved: (r: EditorVitrineResponse) => void }) {
   useScrollLock();
+  const { lock } = useReadOnly(); // Task 25
   const id = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<(EditorVitrineSlot | null)[]>(Array.from({ length: EDITOR_VITRINE_SLOTS }, (_, i) => initial[i] ?? null));
@@ -160,7 +162,7 @@ export default function VitrineModal({ initial, onClose, onSaved }: { initial: E
         <div style={footerStyle}>
           {error && <p role="alert" style={{ ...errText, margin: 0, flex: '1 1 100%' }}>{error}</p>}
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>Annuler</button>
-          <button type="button" onClick={() => void save()} disabled={pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
+          <button type="button" onClick={() => void save()} disabled={pending} {...lock} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
             {pending ? 'Enregistrement…' : 'Enregistrer'}
           </button>
         </div>

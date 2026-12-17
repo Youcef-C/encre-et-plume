@@ -13,6 +13,7 @@ import type {
   WorkspacePage,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
+import { PrivateMessagesGuard } from '../auth/guards/view-as.guard';
 import { ProjectsService } from './projects.service';
 import { PagesService } from './pages.service';
 import { ProjectChatService } from './project-chat.service';
@@ -114,6 +115,7 @@ export class ProjectsController {
   // CS-8 « Discussion » — the project's team thread. Member-only (the gate lives in the service);
   // the thread itself is MC-9's conversation reached through `Conversation.projectId`.
   @Get(':slug/messages')
+  @UseGuards(PrivateMessagesGuard) // Task 25: never in « Voir en tant que » (AD-11)
   messages(
     @Req() req: AuthRequest,
     @Param('slug') slug: string,

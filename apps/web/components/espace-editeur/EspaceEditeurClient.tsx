@@ -42,6 +42,7 @@ import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import EditorContactModal from './EditorContactModal';
 import VitrineModal from './VitrineModal';
 import './espace-editeur.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 // Illustration collections are not « séries »: the catalogue's other formats only.
 const SERIES_FORMATS: CatalogFormat[] = ['Manga', 'One-shot', 'Roman'];
@@ -184,6 +185,7 @@ function Popover({
 
 export default function EspaceEditeurClient() {
   const { account } = useSession();
+  const { lock } = useReadOnly(); // Task 25
   const cleared = useAgeCleared(account);
   const { conversations } = useMessaging();
   const [genres, setGenres] = useState<string[]>([]);
@@ -307,7 +309,7 @@ export default function EspaceEditeurClient() {
           </button>
           {pick && (
             // ponytail: secondary, like un-starring a shortlist row: leaving a private list deletes nothing and is re-added in one click.
-            <button type="button" aria-label={`Retirer d'À repérer, ${w.title}`} onClick={() => void removePick(w.id)} className="ep-btn-compact ep-btn-compact--secondary ed-tap" style={action}>
+            <button type="button" aria-label={`Retirer d'À repérer, ${w.title}`} onClick={() => void removePick(w.id)} {...lock} className="ep-btn-compact ep-btn-compact--secondary ed-tap" style={action}>
               Retirer
             </button>
           )}
@@ -460,10 +462,10 @@ export default function EspaceEditeurClient() {
                 </Link>
               ))}
               <div aria-hidden="true" style={{ height: 1, background: 'var(--line)', margin: '5px 0' }} />
-              <button type="button" role="menuitem" className="ep-menu-item ed-tap" onClick={() => setEditingVitrine(true)} style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left' }}>
+              <button type="button" role="menuitem" className="ep-menu-item ed-tap" onClick={() => setEditingVitrine(true)} {...lock} style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left' }}>
                 Remplacer un emplacement
               </button>
-              <button type="button" role="menuitem" className="ep-menu-item ed-tap" disabled={vitrine.length === 0} onClick={() => setEditingVitrine(true)} style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left' }}>
+              <button type="button" role="menuitem" className="ep-menu-item ed-tap" disabled={vitrine.length === 0} onClick={() => setEditingVitrine(true)} {...lock} style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left' }}>
                 Retirer de la vitrine
               </button>
               <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--muted)', lineHeight: 1.45, marginTop: 5 }}>

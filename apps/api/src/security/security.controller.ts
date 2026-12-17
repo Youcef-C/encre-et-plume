@@ -39,6 +39,7 @@ import {
   TwoFactorConfirmDto,
   TwoFactorDisableDto,
 } from './dto/security.dto';
+import { refuseInViewAs } from '../auth/guards/view-as.guard';
 
 const COOKIE_NAME = 'ep_session';
 const SESSION_COOKIE_OPTS = {
@@ -96,9 +97,11 @@ export class SecurityController {
   /** GET /me/sessions — list active sessions. */
   @Get('sessions')
   async listSessions(@Req() req: AuthRequest): Promise<SessionListResponse> {
+    refuseInViewAs('security', req); // Task 25: IPs, browsers and devices are never shown in « Voir en tant que »
     // Awaited touch: the guard's fire-and-forget touch loses the race with this read,
     // so the caller's own session would be missing on the first call.
-    if (req.jti) {
+    // Task 25: never while an admin views this account (it would add the admin's browser to the person's sessions).
+    if (req.jti && !req.realAccountId) {
       await this.sessionStore.touch(
         req.accountId,
         req.jti,
@@ -177,6 +180,7 @@ export class SecurityController {
   /** GET /me/security/overview — aggregated security status for the settings page. */
   @Get('security/overview')
   async securityOverview(@Req() req: AuthRequest): Promise<SecurityOverviewResponse> {
+    refuseInViewAs('security', req); // Task 25: nor a pending e-mail change
     const [twoFactorEnabled, pendingEmail] = await Promise.all([
       this.twoFactor.isEnabled(req.accountId),
       this.emailChange.pendingEmailFor(req.accountId),

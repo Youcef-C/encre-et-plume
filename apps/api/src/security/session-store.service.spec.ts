@@ -6,6 +6,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { SessionStore } from './session-store.service';
 import { RedisService } from '../redis/redis.service';
 import { SESSION_NOT_FOUND } from '@encre-et-plume/shared';
+import { requestContext } from '../observability/request-context';
 
 const NOW_MS = 1700000000000; // fixed "now" for deterministic tests
 
@@ -106,6 +107,16 @@ describe('SessionStore', () => {
       const sessions = await service.list('acc1', 'jti-fresh');
       expect(sessions.some((s) => s.id === 'jti-stale')).toBe(false);
       expect(sessions.some((s) => s.id === 'jti-fresh')).toBe(true);
+    });
+
+    it('Task 25: an admin viewing the account never prunes its index (the read stays a read)', async () => {
+      const OLD_MS = NOW_MS - 7 * 24 * 60 * 60 * 1000 - 1;
+      redis._store['sessions:acc1'] = {
+        'jti-stale': JSON.stringify({ userAgent: 'UA', ip: '1.1.1.1', lastSeenAt: new Date(OLD_MS).toISOString(), createdAt: new Date(OLD_MS).toISOString() }),
+      };
+      const sessions = await requestContext.run({ requestId: 'r', viewAs: { adminId: 'admin-1', targetId: 'acc1' } }, () => service.list('acc1', 'x'));
+      expect(sessions).toEqual([]);
+      expect(redis.hdel).not.toHaveBeenCalled();
     });
   });
 

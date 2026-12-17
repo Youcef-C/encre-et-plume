@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountSummary, AdminUsersResponse, UserRole } from '@encre-et-plume/shared';
@@ -11,7 +11,7 @@ import StaffSpaceShell from '../components/staff/StaffSpaceShell';
 const AdminNav = () => <StaffSpaceShell space="admin">{null}</StaffSpaceShell>;
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ adminList: vi.fn(), adminExportUrl: (path: string) => `http://api.test${path}/export?`, changeUserRole: vi.fn(), bulkUsers: vi.fn(), getUserSanctions: vi.fn(), liftSanction: vi.fn(), resendUserVerificationEmail: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminExportUrl: (path: string) => `http://api.test${path}/export?`, changeUserRole: vi.fn(), bulkUsers: vi.fn(), getUserSanctions: vi.fn(), liftSanction: vi.fn(), resendUserVerificationEmail: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn(), startViewAs: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -84,6 +84,52 @@ const pickRole = async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLEl
   await user.click(within(dialog).getByRole('combobox', { name: `Nouveau rôle de ${who}` }));
   await user.click(await screen.findByRole('option', { name: label }));
 };
+
+describe('Task 25: « Voir en tant que » from the users table', () => {
+  const asAdmin = () =>
+    render(
+      <SessionContext.Provider value={{ account: { id: 'a', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <UsersAdmin />
+      </SessionContext.Provider>,
+    );
+  const realLocation = window.location;
+  const assign = vi.fn();
+  beforeEach(() => {
+    api.startViewAs.mockReset().mockResolvedValue(undefined);
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+  });
+  afterEach(() => Object.defineProperty(window, 'location', { configurable: true, value: realLocation }));
+
+  it('an admin starts it on a member from the row menu, then lands on the home page as that member', async () => {
+    const user = userEvent.setup();
+    asAdmin();
+    await screen.findByText('Yuki Moreau');
+    await menu(user, 0);
+    await user.click(screen.getByRole('menuitem', { name: 'Voir en tant que Yuki Moreau' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/'));
+    expect(api.startViewAs).toHaveBeenCalledWith('u1');
+  });
+
+  it('is never offered on an admin account', async () => {
+    const user = userEvent.setup();
+    asAdmin();
+    await screen.findByText('Sam Roche');
+    await menu(user, 1);
+    expect(screen.queryByRole('menuitem', { name: /Voir en tant que/ })).not.toBeInTheDocument();
+  });
+
+  it('is admin only', async () => {
+    const user = userEvent.setup();
+    render(
+      <SessionContext.Provider value={{ account: { id: 'm', role: 'maintainer' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <UsersAdmin />
+      </SessionContext.Provider>,
+    );
+    await screen.findByText('Yuki Moreau');
+    await menu(user, 0);
+    expect(screen.queryByRole('menuitem', { name: /Voir en tant que/ })).not.toBeInTheDocument();
+  });
+});
 
 describe('UsersAdmin (AD-1)', () => {
   it('lists users on the shared table: sortable headers, counts, export, link to the user page', async () => {

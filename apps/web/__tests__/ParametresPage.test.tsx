@@ -70,6 +70,14 @@ describe('ParametresPage', () => {
     sessionState.loading = false;
   });
 
+  it('Task 25 fix round 2: in « Voir en tant que » the security data is replaced by one line (no sessions, IPs, pending e-mail)', () => {
+    sessionState.account = { ...mockAccount, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } };
+    render(<ParametresPage />);
+    const section = document.getElementById('securite')!;
+    expect(within(section).getByText('Données de sécurité : non visibles en lecture seule.')).toBeInTheDocument();
+    for (const stub of ['SecurityIdentifiants stub', 'SecurityTwoFactor stub', 'SecuritySessions stub']) expect(within(section).queryByText(stub)).not.toBeInTheDocument();
+  });
+
   it('renders exactly one h1 "Paramètres"', () => {
     render(<ParametresPage />);
     const h1s = screen.getAllByRole('heading', { level: 1 });

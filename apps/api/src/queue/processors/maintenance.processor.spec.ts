@@ -7,6 +7,7 @@ import { MaintenanceProcessor, SUPPORT_REPLY_SWEEP_JOB } from './maintenance.pro
 import { ACTIVITY_DIGEST_JOB } from '../../notifications/activity-digest';
 import { SWEEP_PAGE, SWEEP_RUN_CAP } from '../../maintenance/sweep';
 import * as Y from 'yjs';
+import { VIEW_AS_END_JOB } from '../../auth/view-as.service';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -142,6 +143,19 @@ describe('MaintenanceProcessor (F-25)', () => {
     await processor.process({}, {} as Job);
     expect(prisma.supportTicketEvent.findMany).not.toHaveBeenCalled();
     expect(prisma.supportTicket.findMany).toHaveBeenCalled();
+  });
+
+  it('Task 25 · the delayed view-as-end job writes the end row of a session nobody ended (through ActionLogService)', async () => {
+    const redis = { getOrThrow: jest.fn().mockResolvedValue(null), delIfEquals: jest.fn() };
+    const actionLog = { recordOrFail: jest.fn().mockResolvedValue(undefined) };
+    (prisma as Record<string, unknown>).userActionLog = { findFirst: jest.fn().mockResolvedValue(null) };
+    (prisma as Record<string, unknown>).account = { findUnique: jest.fn().mockResolvedValue({ role: 'admin', deletedAt: null }) };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never, redis as never, undefined, actionLog as never);
+    await p.process({ jti: 'j1', sid: 's1', adminId: 'a1', targetId: 't1', startedAt: 1, expiresAt: 2 }, { name: VIEW_AS_END_JOB } as Job);
+    expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ actorId: 'a1', action: 'admin_view_as_end', metadata: expect.objectContaining({ reason: 'expired', sessionId: 's1' }) }));
+    // A wiring gap fails the job loudly instead of skipping the row.
+    const bare = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never);
+    await expect(bare.process({}, { name: VIEW_AS_END_JOB } as Job)).rejects.toThrow(/view-as-end/);
   });
 
   it('F-16 · the weekly digest job runs one digest page through EmailService, never inside the nightly gc', async () => {

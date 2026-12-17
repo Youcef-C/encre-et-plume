@@ -37,6 +37,7 @@ import { syncRightsOptOuts } from './rights';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isMemberOf } from './projects.service';
 import { setProjectConversationMember } from './project-conversation';
+import { viewingAs } from '../observability/request-context';
 
 const ROLES = new Set<string>(GROUP_ROLES);
 const PERMS = new Set<string>(GROUP_PERMISSIONS);
@@ -469,6 +470,7 @@ export class MembersService {
   private async ensureOwnerMembership(project: GroupProject, accountId: string, slug: string): Promise<GroupProject> {
     const creators = project.work?.creators ?? [];
     if (creators.some((c) => c.accountId === project.ownerId)) return project;
+    if (viewingAs()) return project; // Task 25: an admin viewing the site as a member only reads
 
     const owner = await this.prisma.account.findUnique({
       where: { id: project.ownerId },

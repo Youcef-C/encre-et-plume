@@ -9,6 +9,7 @@ import SalonDock from '../components/salon/SalonDock';
 import HideInStudio from '../components/HideInStudio';
 import { NavHistory } from '../lib/nav-history';
 import RoleBanner from '../components/RoleBanner';
+import ViewAsBanner from '../components/ViewAsBanner';
 import SanctionBanner from '../components/SanctionBanner';
 import LegalFooter from '../components/LegalFooter';
 import CookieBanner from '../components/CookieBanner';
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   <RoleSimulationProvider>
                     <NavHistory />
                     <Header />
+                    <ViewAsBanner />
                     <RoleBanner />
                     <SanctionBanner />
                     <main>{children}</main>
