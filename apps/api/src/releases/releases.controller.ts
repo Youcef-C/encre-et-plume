@@ -16,10 +16,10 @@ export class ReleasesController {
   @Get('releases')
   @UseGuards(OptionalSessionGuard)
   async list(@Query() q: ReleasesQuery, @Req() req: AuthRequest): Promise<ReleasesResponse> {
-    const { items, truncated } = await this.releases.list(q, req.accountId);
+    const { items, contests, truncated } = await this.releases.list(q, req.accountId);
     // MC-10: a blocked pair's works are hidden, as in the catalog; DR-3: so are the series the viewer hid.
     const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
-    return { items: hc ? items.filter((i) => !hc.workIds.has(i.workId)) : items, truncated };
+    return { items: hc ? items.filter((i) => !hc.workIds.has(i.workId)) : items, contests, truncated };
   }
 
   @Get('works/:slug/release-follow')

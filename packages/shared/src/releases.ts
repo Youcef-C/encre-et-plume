@@ -22,8 +22,18 @@ export interface ReleaseItem {
   isFollowed: boolean;
 }
 
+/** DR-15: a public contest running in the window, drawn as a band from `startAt` to `endsAt` (ISO). */
+export interface ReleaseContest {
+  id: string;
+  title: string;
+  startAt: string;
+  endsAt: string;
+}
+
 export interface ReleasesResponse {
   items: ReleaseItem[];
+  /** Published (approved) contests overlapping the window, whatever the genre/format filters or scope. */
+  contests: ReleaseContest[];
   /** The window held more than the cap: the list is cut, narrow the period or the filters. */
   truncated: boolean;
 }

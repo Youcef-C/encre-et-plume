@@ -13,6 +13,7 @@ describe('ReleasesService.list', () => {
     prisma = {
       chapter: { findMany: jest.fn().mockResolvedValue([row()]) },
       releaseFollow: { findMany: jest.fn().mockResolvedValue([{ workId: 'w-1' }]), createMany: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn() },
+      contest: { findMany: jest.fn().mockResolvedValue([{ id: 'k1', title: 'Encrage', startAt: null, publishedAt: new Date('2026-12-10T00:00:00Z'), endsAt: new Date('2026-12-30T00:00:00Z') }]) },
       work: { findFirst: jest.fn().mockResolvedValue({ id: 'w-1' }) },
     };
     svc = new ReleasesService(prisma);
@@ -55,11 +56,20 @@ describe('ReleasesService.list', () => {
     await expect(svc.list({ from: q.from, to: '2027-02-01T00:00:00Z' })).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('scope=mine is the viewer follows; nothing when signed out; genre/format filters apply (unknown format ignored)', async () => {
+  it('scope=mine is the works in Ma liste of the viewer; nothing when signed out; genre/format filters apply (unknown format ignored)', async () => {
     expect((await svc.list({ ...q, scope: 'mine' })).items).toEqual([]);
     await svc.list({ ...q, scope: 'mine', genre: 'Shōnen,Seinen', format: 'Roman,Nope' }, 'me');
     expect(prisma.chapter.findMany.mock.calls[0][0].where.work).toMatchObject({
-      releaseFollows: { some: { accountId: 'me' } }, genre: { in: ['Shōnen', 'Seinen'] }, format: { in: ['Roman'] },
+      watchlistedBy: { some: { accountId: 'me' } }, genre: { in: ['Shōnen', 'Seinen'] }, format: { in: ['Roman'] },
+    });
+  });
+
+  it('returns the published contests overlapping the window, start falling back to publishedAt', async () => {
+    const r = await svc.list(q);
+    expect(r.contests).toEqual([{ id: 'k1', title: 'Encrage', startAt: '2026-12-10T00:00:00.000Z', endsAt: '2026-12-30T00:00:00.000Z' }]);
+    expect(prisma.contest.findMany.mock.calls[0][0].where).toMatchObject({
+      publishedAt: { not: null }, endsAt: { gte: new Date(q.from) },
+      OR: [{ startAt: { lt: new Date(q.to) } }, { startAt: null, publishedAt: { lt: new Date(q.to) } }],
     });
   });
 
