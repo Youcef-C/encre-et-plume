@@ -106,3 +106,37 @@ describe('ContestOrganizerController guard stack (PE-6)', () => {
     }
   });
 });
+
+describe('Task 23: every publisher-space and moderation-desk route admits an admin and a verified publisher', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ContestOrganizerController } = require('./contest-organizer.controller');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { RedactionController } = require('../redaction/redaction.controller');
+  const handlers = (ctrl: { prototype: object }) =>
+    Object.getOwnPropertyNames(ctrl.prototype)
+      .filter((n) => n !== 'constructor' && n !== 'actor')
+      .map((n) => [n, (ctrl.prototype as Record<string, unknown>)[n]] as const);
+  const pass = (ctrl: object, handler: unknown, account: { role: string; verified: boolean }) => {
+    const prisma = { account: { findUniqueOrThrow: jest.fn().mockResolvedValue(account) } };
+    const ctx = { switchToHttp: () => ({ getRequest: () => ({ accountId: 'a1' }) }), getHandler: () => handler, getClass: () => ctrl } as unknown as ExecutionContext;
+    return new RolesGuard(new Reflector(), prisma as never).canActivate(ctx);
+  };
+  const publisherSpace = [
+    ...handlers(EditeurController).filter(([n]) => n !== 'access' && n !== 'request').map(([n, h]) => [EditeurController, n, h] as const),
+    ...handlers(ContestOrganizerController).map(([n, h]) => [ContestOrganizerController, n, h] as const),
+  ];
+
+  it.each(publisherSpace.map(([c, n, h]) => [n, c, h]))('%s: admin and verified publisher pass, an unverified publisher and a member do not', async (_n, ctrl, h) => {
+    await expect(pass(ctrl, h, { role: 'admin', verified: false })).resolves.toBe(true);
+    await expect(pass(ctrl, h, { role: 'editor', verified: true })).resolves.toBe(true);
+    await expect(pass(ctrl, h, { role: 'editor', verified: false })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(pass(ctrl, h, { role: 'utilisateur', verified: false })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('the moderation desk overview admits an admin and a maintainer, not a publisher', async () => {
+    const h = RedactionController.prototype.overview;
+    await expect(pass(RedactionController, h, { role: 'admin', verified: false })).resolves.toBe(true);
+    await expect(pass(RedactionController, h, { role: 'maintainer', verified: false })).resolves.toBe(true);
+    await expect(pass(RedactionController, h, { role: 'editor', verified: true })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
