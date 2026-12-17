@@ -34,7 +34,7 @@ type State = 'loading' | 'ready' | 'notfound' | 'error' | 'age-refused';
 export default function OeuvreClient({ slug, initialWork = null }: { slug: string; initialWork?: WorkDetail | null }) {
   const { account } = useSession();
   const router = useRouter();
-  // Task 24: the « Éditeur » card, for verified publishers and admins (the viewed role).
+  // Task 24: the « Édition » card, for verified publishers and admins (the viewed role).
   const publisherTools = useStaffView(account)('editor');
   const cleared = useAgeCleared(account);
   // DR-14: the shared hook owns the loop — a transient failure keeps the skeleton above and retries,

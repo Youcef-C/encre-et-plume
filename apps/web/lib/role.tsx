@@ -58,7 +58,7 @@ export function RoleSimulationProvider({ children }: { children: ReactNode }) {
 
 export const useEffectiveRole = () => useContext(RoleSimContext);
 
-/** Task 24: staff controls on public pages (the moderation band, the sanction entry points, the work page « Éditeur »
+/** Task 24: staff controls on public pages (the moderation band, the sanction entry points, the work page « Édition »
  *  section) follow the viewed role. `can(required)` holds only when BOTH the account's own role and the viewed one reach
  *  it: a simulated role hides a control, never reveals one the account lacks (a real publisher never sees moderation).
  *  Takes the page's account, so outside the provider the account's role decides. The API stays the authority. */

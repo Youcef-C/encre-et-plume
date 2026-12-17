@@ -8,7 +8,7 @@
 //   séries suivies   = the viewer's « Ma liste » (GET /me/list)
 //   nouveaux chap.   = chapters published past the viewer's reading point in those series
 //   à repérer        = Task 24: the publisher's own picks first (GET /editeur/reperees, added from a work page's
-//                      « Éditeur » card, « Retirer » here), then « Suggestions »: GET /catalog (populaires, series
+//                      « Édition » card, « Retirer » here), then « Suggestions »: GET /catalog (populaires, series
 //                      formats, Filtrer facets) minus « Ma liste » and the picks; credits + public come from
 //                      GET /works/:slug for the rows shown
 //   signal           = the week's trending growth (GET /catalog/trending), only for works it ranks

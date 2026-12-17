@@ -312,7 +312,7 @@ describe('DecouvrirClient « Repérées » filter (Task 24)', () => {
     vi.mocked(api.getProfile).mockResolvedValue({ creatorRoles: [] } as unknown as ProfileResponse);
     const user = userEvent.setup();
     const { unmount } = renderWithSession(admin);
-    expect(screen.getByRole('group', { name: 'Éditeur' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Édition' })).toBeInTheDocument();
     unmount();
     renderWithSession(publisher);
     await user.click(screen.getByRole('checkbox', { name: 'Repérées' }));

@@ -137,7 +137,7 @@ export default function FilterSidebar({
       <div className="ep-decouvrir-groups" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Task 24 (induced, not drawn): the publisher's own picks, first so the dashboard link lands on it. */}
         {canScout && (
-          <Group title="Éditeur">
+          <Group title="Édition">
             <Check label={REPEREES_LABEL} checked={!!filters.reperees} onToggle={() => apply({ reperees: filters.reperees ? undefined : true })} />
           </Group>
         )}

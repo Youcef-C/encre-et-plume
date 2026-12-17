@@ -1,4 +1,4 @@
-// Task 24: the work page « Éditeur » section (verified publishers and admins, from the viewed role), its « À repérer »
+// Task 24: the work page « Édition » section (verified publishers and admins, from the viewed role), its « À repérer »
 // toggle and « Contacter les artistes », and the moderation band following the viewed role.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -78,9 +78,9 @@ function renderPage(account: AccountSummary | null) {
   );
 }
 
-const section = () => screen.queryByRole('region', { name: 'Éditeur' });
+const section = () => screen.queryByRole('region', { name: 'Édition' });
 
-describe('work page « Éditeur » section (Task 24)', () => {
+describe('work page « Édition » section (Task 24)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getWork).mockResolvedValue(work);
@@ -89,10 +89,10 @@ describe('work page « Éditeur » section (Task 24)', () => {
 
   it('shows for a verified publisher and an admin', async () => {
     const { unmount } = renderPage(as('editor'));
-    expect(await screen.findByRole('region', { name: 'Éditeur' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Édition' })).toBeInTheDocument();
     unmount();
     renderPage(as('admin'));
-    expect(await screen.findByRole('region', { name: 'Éditeur' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Édition' })).toBeInTheDocument();
   });
 
   it('does not show for a member, an unverified publisher, the moderation, or a visitor', async () => {
@@ -108,7 +108,7 @@ describe('work page « Éditeur » section (Task 24)', () => {
   it('follows the viewed role: an admin viewing as « Membre » loses it, as « Édition » keeps it', async () => {
     const user = userEvent.setup();
     renderPage(as('admin'));
-    await screen.findByRole('region', { name: 'Éditeur' });
+    await screen.findByRole('region', { name: 'Édition' });
     await user.click(screen.getByRole('button', { name: 'simuler utilisateur' }));
     expect(section()).toBeNull();
     await user.click(screen.getByRole('button', { name: 'simuler editor' }));
@@ -120,7 +120,7 @@ describe('work page « Éditeur » section (Task 24)', () => {
     vi.mocked(api.scoutWork).mockResolvedValue({ scouted: true });
     vi.mocked(api.unscoutWork).mockResolvedValue(undefined);
     renderPage(as('editor'));
-    const region = await screen.findByRole('region', { name: 'Éditeur' });
+    const region = await screen.findByRole('region', { name: 'Édition' });
     const toggle = await within(region).findByRole('button', { name: 'Ajouter à À repérer' });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(api.getScoutState).toHaveBeenCalledWith('w1');
@@ -140,7 +140,7 @@ describe('work page « Éditeur » section (Task 24)', () => {
     const user = userEvent.setup();
     vi.mocked(api.scoutWork).mockRejectedValue({ statusCode: 404, error: 'Not Found', message: 'Cette série ne peut pas être ajoutée à À repérer.' });
     renderPage(as('admin'));
-    const region = await screen.findByRole('region', { name: 'Éditeur' });
+    const region = await screen.findByRole('region', { name: 'Édition' });
     const toggle = await within(region).findByRole('button', { name: 'Ajouter à À repérer' });
     await waitFor(() => expect(toggle).toBeEnabled());
     await user.click(toggle);
@@ -153,7 +153,7 @@ describe('work page « Éditeur » section (Task 24)', () => {
     vi.mocked(api.createConversation).mockResolvedValue({ id: 'conv-1' } as ConversationItem);
     vi.mocked(api.sendMessage).mockResolvedValue({} as never);
     renderPage(as('editor'));
-    const region = await screen.findByRole('region', { name: 'Éditeur' });
+    const region = await screen.findByRole('region', { name: 'Édition' });
     await user.click(within(region).getByRole('button', { name: 'Contacter les artistes' }));
     const dialog = screen.getByRole('dialog', { name: 'Contacter le groupe' });
     expect(within(dialog).getByText('Yuki Moreau et Sam Roche')).toBeInTheDocument();
@@ -194,7 +194,7 @@ describe('moderation band follows the viewed role (Task 24)', () => {
   it('a real publisher never sees it, even simulating « Modération »', async () => {
     const user = userEvent.setup();
     renderPage(as('editor'));
-    await screen.findByRole('region', { name: 'Éditeur' });
+    await screen.findByRole('region', { name: 'Édition' });
     expect(screen.queryByText('MODÉRATION')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'simuler maintainer' }));
     expect(screen.queryByText('MODÉRATION')).toBeNull();

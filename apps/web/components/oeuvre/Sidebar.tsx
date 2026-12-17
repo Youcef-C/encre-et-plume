@@ -4,7 +4,7 @@
 // « Détails », then (ShareReportBox) « Avertissements ». Funding goals are real data the redesign
 // does not draw — kept as one more surface card in the same idiom. One file for the small,
 // always-co-rendered sections (ponytail). The creative team moved to the hero credits.
-// Task 24: the « Éditeur » card (EditorCard), the publisher tools, is one more card in the same idiom.
+// Task 24: the « Édition » card (EditorCard), the publisher tools, is one more card in the same idiom.
 import { useEffect, useState } from 'react';
 import type { AccountSummary, FundingGoalDto, WorkDetail } from '@encre-et-plume/shared';
 import { getScoutState, getSupportTiers, scoutWork, unscoutWork } from '../../lib/api';
@@ -126,7 +126,7 @@ export function FundingGoals({ goals }: { goals: FundingGoalDto[] }) {
   );
 }
 
-/** Task 24 « Éditeur »: the publisher tools on a work page. The page shows it to verified publishers and admins only
+/** Task 24 « Édition »: the publisher tools on a work page. The page shows it to verified publishers and admins only
  *  (`useStaffView`, the viewed role); the API re-checks. « Ajouter à À repérer » is optimistic and rolls back with a
  *  toast; « Contacter les artistes » opens the publisher space's contact flow, addressed to the credited creators. */
 export function EditorCard({ work, account }: { work: Pick<WorkDetail, 'id' | 'title' | 'team'>; account: AccountSummary | null }) {
@@ -168,7 +168,7 @@ export function EditorCard({ work, account }: { work: Pick<WorkDetail, 'id' | 't
   return (
     <section aria-labelledby="oeuvre-editor-title" style={{ ...asideCard, display: 'flex', flexDirection: 'column', gap: 11 }}>
       <div id="oeuvre-editor-title" style={asideEyebrow}>
-        Éditeur
+        Édition
       </div>
       <button
         type="button"
