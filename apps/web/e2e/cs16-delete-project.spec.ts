@@ -1,7 +1,8 @@
 /**
  * CS-16 « Supprimer le projet »: a leader deletes by typing the exact title, the project leaves the
  * active list and shows under « Supprimés » with its purge date, with no restore (owner decision
- * 2026-12-15, « No restore for now »: the route is gone); a non-member's forged DELETE is refused.
+ * 2026-12-15, « No restore for now »: the route is gone); a non-member's forged DELETE is refused, and so is
+ * a leader's DELETE that does not carry the exact title (the server re-checks the dialog, owner 2026-12-17).
  * Real backend + seeded e2e DB; a fresh Manga per run (same wizard path as cs14).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -31,8 +32,16 @@ test('CS16-E1: delete by typing the title, see it under Supprimés with its purg
   await login(page, OWNER_EMAIL);
   const title = `Suppression ${Date.now()}`;
   const slug = await createManga(page, title);
+  // A forged DELETE without the typed title (or with a wrong one) is a 400: nothing is deleted.
+  expect((await page.request.delete(`${API}/projects/${slug}`)).status()).toBe(400);
+  expect((await page.request.delete(`${API}/projects/${slug}`, { data: { title: title.toLowerCase() } })).status()).toBe(400);
   await page.goto(`/projet/${slug}?tab=infos`);
   await page.getByRole('button', { name: 'Supprimer le projet' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Supprimer le projet' });
+  // Nothing online: the consequences from the server, and no readers acknowledgement to give.
+  await expect(dialog).toContainText('Personne d’autre n’a accès au projet.');
+  await expect(dialog).toContainText(/supprimé définitivement le \d+ \S+ \d{4}/);
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   const confirm = page.getByRole('button', { name: 'Supprimer définitivement' });
   await expect(confirm).toBeDisabled();
   await page.getByLabel(/Tapez le titre exact/).fill(title);

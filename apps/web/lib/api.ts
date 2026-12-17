@@ -695,7 +695,9 @@ import type {
   MyProjectsResponse,
   MyProjectsQuery,
   ArchiveProjectResponse,
+  DeleteProjectRequest,
   DeleteProjectResponse,
+  ProjectDeletionPreview,
   CreateInvitationRequest,
   CreateInvitationsResponse,
   InvitationDto,
@@ -735,8 +737,11 @@ export const updateProjectInfo = (
 export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
 // CS-16 « Supprimer le projet » (soft delete, purged after 30 days, no restore) — leader-only, gated server-side.
-export const deleteProject = (slug: string): Promise<DeleteProjectResponse> =>
-  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+// The body (typed title, readers acknowledgement) is re-checked by the server; the preview feeds the confirm dialog.
+export const deleteProject = (slug: string, body: DeleteProjectRequest): Promise<DeleteProjectResponse> =>
+  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE', body: JSON.stringify(body) });
+export const getProjectDeletionPreview = (slug: string): Promise<ProjectDeletionPreview> =>
+  request<ProjectDeletionPreview>(`/projects/${encodeURIComponent(slug)}/deletion`);
 export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
 
