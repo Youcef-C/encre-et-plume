@@ -117,6 +117,16 @@ beforeEach(() => {
   vi.mocked(api.markSalonRead).mockResolvedValue({ unreadCount: 0 });
 });
 
+describe('Task 25: SalonDock in « Voir en tant que »', () => {
+  it('is not there (its messages are never served in the mode) and asks nothing of the API', () => {
+    const { container } = renderDock({ ...account, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } });
+    expect(container).toBeEmptyDOMElement();
+    expect(api.getSalon).not.toHaveBeenCalled();
+    expect(api.getSalonMessages).not.toHaveBeenCalled();
+    expect(api.markSalonRead).not.toHaveBeenCalled();
+  });
+});
+
 describe('SalonDock', () => {
   it('renders nothing when logged out', () => {
     const { container } = renderDock(null);

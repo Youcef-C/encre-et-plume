@@ -175,6 +175,20 @@ beforeEach(() => {
   (api.getPresence as ReturnType<typeof vi.fn>).mockResolvedValue({ items: [] });
 });
 
+describe('Task 25: MessagingWidget in « Voir en tant que »', () => {
+  it('never loads the private messages: the panel says to use « Surveillance des messages », linked to /admin/messages', async () => {
+    renderWidget({ ...account, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } });
+    await userEvent.click(await screen.findByRole('button', { name: 'Messages' }));
+    const dialog = screen.getByRole('dialog', { name: 'Messages' });
+    expect(within(dialog).getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Messages privés : utilisez la Surveillance des messages.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Surveillance des messages' })).toHaveAttribute('href', '/admin/messages');
+    expect(within(dialog).queryByRole('button', { name: 'Nouveau' })).not.toBeInTheDocument();
+    expect(api.getConversations).not.toHaveBeenCalled();
+    expect(api.getMessages).not.toHaveBeenCalled();
+    expect(api.markConversationRead).not.toHaveBeenCalled();
+  });
+});
+
 describe('MessagingWidget — launcher', () => {
   it('renders no FAB for a logged-out visitor', () => {
     renderWidget(null);

@@ -90,6 +90,16 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     expect(pill(rows[3], 'Remboursé')).not.toContain('ep-pay-status--failed');
   });
 
+  it('Task 25: in « Voir en tant que » the payments show, the receipts (private documents) cannot be downloaded', async () => {
+    session.account = { id: 'acc-fan', displayName: 'Théo Lambert', slug: 'theo', viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } } as AccountSummary;
+    render(<MesPaiementsClient />);
+    const table = await screen.findByRole('table', { name: 'Paiements' });
+    const receipt = within(within(table).getAllByRole('row')[1]).getByRole('button', { name: /Reçu \(PDF\)/ });
+    expect(receipt).toBeDisabled();
+    await userEvent.click(receipt);
+    expect(api.downloadReceipt).not.toHaveBeenCalled();
+  });
+
   it('« Reçu (PDF) » per paid payment, named after it, downloads the receipt; a failed payment has none', async () => {
     let finish: () => void = () => undefined;
     vi.mocked(api.downloadReceipt).mockReturnValue(new Promise<void>((r) => (finish = r)));

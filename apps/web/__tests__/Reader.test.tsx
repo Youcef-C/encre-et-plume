@@ -455,6 +455,18 @@ describe('Reader (DR-4 FE-1)', () => {
     expect(api.putReadingProgress).toHaveBeenCalledWith({ workSlug: 'lames-de-brume', chapterNumber: 1, page: 1 });
   });
 
+  it('Task 25: in « Voir en tant que » it reads without saving the progress (no write, no « Lecture seule » toast per page)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    sessionAccount = { ...account, viewAs: { by: 'Awa Admin', until: '2099-01-01T00:00:00.000Z' } };
+    mockReady();
+    render(<Reader slug="lames-de-brume" />);
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    expect(api.putReadingProgress).not.toHaveBeenCalled();
+  });
+
   it('does not persist reading progress for a signed-out reader', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     sessionAccount = null;

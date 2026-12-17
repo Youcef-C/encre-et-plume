@@ -71,6 +71,9 @@ const BASE = API_ORIGIN;
 // F-9/F-21: the last API response's correlation id, read from the x-request-id header
 // (needs CORS `exposedHeaders: ['x-request-id']`). Enriches the bug-report context.
 let lastRequestId: string | null = null;
+
+/** Task 25: asks SessionProvider to read /auth/me again (the « Voir en tant que » mode may have started or ended). */
+export const SESSION_CHECK_EVENT = 'ep:session-check';
 export const getLastRequestId = (): string | null => lastRequestId;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -85,8 +88,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const err: ApiError = await res
       .json()
       .catch(() => ({ statusCode: res.status, message: 'Erreur réseau', error: 'NETWORK_ERROR' }));
-    // Task 25: a write control the « Voir en tant que » lock missed still fails safely, and says why.
-    if (err.error === VIEW_AS_READ_ONLY) showNotice(err.message);
+    // Task 25: a write control the « Voir en tant que » lock missed still fails safely, and says why; the session is
+    // read again (a mode started in another tab turns the banner on).
+    if (err.error === VIEW_AS_READ_ONLY) {
+      showNotice(err.message);
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_CHECK_EVENT));
+    }
     throw err;
   }
   // 204 No Content (logout) has no body

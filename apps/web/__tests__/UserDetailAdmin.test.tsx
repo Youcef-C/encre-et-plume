@@ -65,12 +65,15 @@ describe('Task 25: « Voir en tant que » from the user page header', () => {
     const realLocation = window.location;
     const assign = vi.fn();
     Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
-    api.startViewAs.mockReset().mockResolvedValue(undefined);
-    as({ id: 'a', role: 'admin' });
-    await userEvent.click(await screen.findByRole('button', { name: 'Voir en tant que' }));
-    expect(api.startViewAs).toHaveBeenCalledWith('u1');
-    expect(assign).toHaveBeenCalledWith('/');
-    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+    try {
+      api.startViewAs.mockReset().mockResolvedValue(undefined);
+      as({ id: 'a', role: 'admin' });
+      await userEvent.click(await screen.findByRole('button', { name: 'Voir en tant que' }));
+      expect(api.startViewAs).toHaveBeenCalledWith('u1');
+      expect(assign).toHaveBeenCalledWith('/');
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+    }
   });
 
   it('is hidden on an admin account and on one’s own page', async () => {

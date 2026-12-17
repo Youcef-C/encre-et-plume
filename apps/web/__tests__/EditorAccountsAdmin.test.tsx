@@ -38,20 +38,23 @@ describe('Task 25: « Voir en tant que » from « Comptes éditeurs »', () => {
     const realLocation = window.location;
     const assign = vi.fn();
     Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
-    api.startViewAs.mockReset().mockResolvedValue(undefined);
-    api.adminList.mockResolvedValue(page([item, { ...item, id: 'q2', accountId: 'me', accountName: 'Moi Admin', status: 'approved' }]));
-    const user = userEvent.setup();
-    render(
-      <SessionContext.Provider value={{ account: { id: 'me', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
-        <EditorAccountsAdmin />
-      </SessionContext.Provider>,
-    );
-    await openMenu(user, 0, /Voir en tant que Mathilde Vasseur/);
-    await waitFor(() => expect(assign).toHaveBeenCalledWith('/espace-editeur'));
-    expect(api.startViewAs).toHaveBeenCalledWith('a1');
-    await user.click(screen.getAllByRole('button', { name: /Actions/ })[1]);
-    expect(screen.queryByRole('menuitem', { name: /Voir en tant que/ })).not.toBeInTheDocument();
-    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+    try {
+      api.startViewAs.mockReset().mockResolvedValue(undefined);
+      api.adminList.mockResolvedValue(page([item, { ...item, id: 'q2', accountId: 'me', accountName: 'Moi Admin', status: 'approved' }]));
+      const user = userEvent.setup();
+      render(
+        <SessionContext.Provider value={{ account: { id: 'me', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+          <EditorAccountsAdmin />
+        </SessionContext.Provider>,
+      );
+      await openMenu(user, 0, /Voir en tant que Mathilde Vasseur/);
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('/espace-editeur'));
+      expect(api.startViewAs).toHaveBeenCalledWith('a1');
+      await user.click(screen.getAllByRole('button', { name: /Actions/ })[1]);
+      expect(screen.queryByRole('menuitem', { name: /Voir en tant que/ })).not.toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+    }
   });
 });
 

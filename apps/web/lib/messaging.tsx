@@ -167,7 +167,8 @@ function mergeMessage(list: ThreadMessage[], msg: ThreadMessage): ThreadMessage[
 export function MessagingProvider({ children }: { children: React.ReactNode }) {
   const { account } = useSession();
   const { refresh: refreshUnread } = useUnreadCounts();
-  const myId = account?.id ?? null;
+  // Task 25 (AD-11): in « Voir en tant que » the person's messages are never loaded (no socket, no list, no read receipt).
+  const myId = account?.viewAs ? null : (account?.id ?? null);
 
   const socketRef = useRef<Socket | null>(null);
   const [connected, setConnected] = useState(false);

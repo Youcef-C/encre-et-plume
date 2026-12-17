@@ -60,7 +60,8 @@ export default function SalonDock() {
   const { account } = useSession();
   const { lock } = useReadOnly(); // Task 25
   const { socket, connectionState } = useMessaging();
-  const myId = account?.id ?? null;
+  // Task 25: no Comptoir in « Voir en tant que » (its messages are never served there): no request, nothing rendered.
+  const myId = account?.viewAs ? null : (account?.id ?? null);
 
   const [expanded, setExpanded] = useState(false);
   const [isMember, setIsMember] = useState(false);
