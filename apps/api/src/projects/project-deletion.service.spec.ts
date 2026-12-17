@@ -97,6 +97,11 @@ describe('ProjectDeletionService (CS-16)', () => {
       expect(new Date(res.purgeAt as string).getTime() - del).toBe(PROJECT_DELETION_GRACE_DAYS * DAY);
     });
 
+    it('gives the transaction room for a long series (a few hundred chapters and many supporters), like the ban and erasure ones', async () => {
+      await service.remove('acc-lead', 'lames-de-brume', OK);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
+    });
+
     it('a leader (not the owner) may delete too', async () => {
       load(project({ ownerId: 'acc-other', work: { ...project().work, creators: [creator('acc-lead', 'leader')] } }));
       await expect(service.remove('acc-lead', 'lames-de-brume', OK)).resolves.toBeDefined();
@@ -188,6 +193,7 @@ describe('ProjectDeletionService (CS-16)', () => {
       expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'project_deleted' }) });
       expect(notifications.create.mock.calls[0][0].message).not.toContain('retirés de la lecture');
+      expect(notifications.create.mock.calls[0][0].message).not.toContain('soutiens'); // none to stop
     });
 
     it('a stale catalogue date with nothing online still leaves the catalogue (no 409 any more)', async () => {
@@ -313,6 +319,12 @@ describe('ProjectDeletionService (CS-16)', () => {
       liveAre([LEA]);
       await expect(service.remove('acc-lead', 'lames-de-brume', OK)).rejects.toThrow(BadRequestException);
       expect(queue.enqueueBulk).not.toHaveBeenCalled();
+    });
+
+    it('tells the co-members the work\'s supports stop (nothing silent)', async () => {
+      liveAre([LEA]);
+      await service.remove('acc-lead', 'lames-de-brume', OK);
+      expect(notifications.create.mock.calls[0][0].message).toContain('Les soutiens mensuels de l’œuvre sont arrêtés.');
     });
 
     it('the group history counts the supports stopped', async () => {

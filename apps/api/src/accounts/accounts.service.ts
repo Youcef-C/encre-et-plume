@@ -8,7 +8,7 @@ import { BlocksService } from '../blocks/blocks.service';
 import { Prisma, type Account } from '@prisma/client';
 import { activeSanction } from './sanction';
 import { pageArgs, type AdminListQuery, type AdminListSpec } from '../admin-list/admin-list';
-import { OPEN_REPORT_STATUSES, receivedReportsWhere } from '../reports/received-reports';
+import { receivedReportRows, receivedReportsWhere } from '../reports/received-reports';
 
 const SEARCH_QUERY_MAX = 100; // bound the input at the trust boundary
 
@@ -294,30 +294,14 @@ export class AccountsService {
 
   /**
    * AD-1: published works and open received reports for the given accounts, two queries whatever the
-   * count. Must stay equal to `receivedReportsWhere` (reports/received-reports.ts), which the integration
-   * spec admin-users-counts checks on the same rows.
+   * count. The reports come from the same SQL as `receivedReportsWhere` (reports/received-reports.ts).
    */
   async countsFor(ids: string[]): Promise<Map<string, { worksPublished: number; reportsOpen: number }>> {
     const out = new Map(ids.map((id) => [id, { worksPublished: 0, reportsOpen: 0 }]));
     if (!ids.length) return out;
-    const open = Prisma.raw(OPEN_REPORT_STATUSES.map((x) => `'${x}'`).join(','));
     const [works, reports] = await Promise.all([
       this.prisma.workCreator.groupBy({ by: ['accountId'], where: { accountId: { in: ids }, retiredAt: null, work: { publishedAt: { not: null } } }, _count: { _all: true } }),
-      this.prisma.$queryRaw<{ id: string; n: number }[]>(Prisma.sql`
-        SELECT t.owner AS id, count(*)::int AS n FROM (
-          SELECT r."targetId" AS owner FROM "Report" r
-            WHERE r.status IN (${open}) AND r."targetType" = 'profile' AND r."targetId" = ANY(${ids}::uuid[])
-          UNION ALL SELECT c."authorId" FROM "Report" r JOIN "Comment" c ON c.id = r."targetId"
-            WHERE r.status IN (${open}) AND r."targetType" = 'comment' AND c."authorId" = ANY(${ids}::uuid[])
-          UNION ALL SELECT v."authorId" FROM "Report" r JOIN "Review" v ON v.id = r."targetId"
-            WHERE r.status IN (${open}) AND r."targetType" = 'review' AND v."authorId" = ANY(${ids}::uuid[])
-          UNION ALL SELECT m."senderId" FROM "Report" r JOIN "Message" m ON m.id = r."targetId"
-            WHERE r.status IN (${open}) AND r."targetType" = 'message' AND m."senderId" = ANY(${ids}::uuid[])
-          UNION ALL SELECT w."accountId" FROM "Report" r JOIN "WorkCreator" w ON w."workId" = r."targetId" AND w."retiredAt" IS NULL
-            WHERE r.status IN (${open}) AND r."targetType" = 'work' AND w."accountId" = ANY(${ids}::uuid[])
-          UNION ALL SELECT i."artistId" FROM "Report" r JOIN "Illustration" i ON i.id = r."targetId"
-            WHERE r.status IN (${open}) AND r."targetType" = 'illustration' AND i."artistId" = ANY(${ids}::uuid[])
-        ) t GROUP BY t.owner`),
+      this.prisma.$queryRaw<{ id: string; n: number }[]>(Prisma.sql`SELECT t.owner AS id, count(*)::int AS n FROM (${receivedReportRows(ids, true)}) t GROUP BY t.owner`),
     ]);
     for (const w of works) out.get(w.accountId)!.worksPublished = w._count._all;
     for (const r of reports) out.get(r.id)!.reportsOpen = r.n;

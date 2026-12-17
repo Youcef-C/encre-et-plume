@@ -33,6 +33,8 @@ const dates = (deletedAt: Date): DeleteProjectResponse => ({
 const LEADER_ONLY = 'Seuls les responsables du projet peuvent le supprimer.';
 const TITLE_MISMATCH = 'Le titre saisi ne correspond pas au titre du projet.';
 const NOT_ACKNOWLEDGED = 'Confirmez que le lectorat n’aura plus accès aux chapitres en ligne et programmés.';
+/** A long series runs ~4 statements per online chapter plus a bulk enqueue: Prisma's 5 s default is too short (like BAN_TX_OPTIONS, ERASURE_TX). */
+const DELETE_TX = { maxWait: 10_000, timeout: 30_000 } as const;
 /** The idempotency-key prefix of every job and notice a project delete queues for its supporters. */
 const DELETED = 'project-deleted';
 
@@ -114,11 +116,12 @@ export class ProjectDeletionService {
       ]);
       await cancelSupportRows(tx, supports);
       return { chapters: live.map((c) => c.id), supports };
-    });
+    }, DELETE_TX);
     if (!offline) return this.remove(accountId, slug, confirm); // re-read: the other delete's dates, idempotently
     const purge = new Date(now.getTime() + graceMs).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
     const gone = offline.chapters.length ? ' Ses chapitres en ligne et programmés sont retirés de la lecture.' : '';
-    await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ».${gone} Il sera supprimé définitivement le ${purge}.`);
+    const stopped = offline.supports.length ? ' Les soutiens mensuels de l’œuvre sont arrêtés.' : '';
+    await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ».${gone}${stopped} Il sera supprimé définitivement le ${purge}.`);
     await tellSupporters({ queue: this.queue, email: this.email, logger: this.logger }, project.work.title, offline.supports, DELETED);
     // The deletion is committed: a counter or cache failure must not answer an error for it.
     await afterChaptersOffline(this.prisma, this.redis, this.logger, project.workId, offline.chapters).catch((e: Error) =>

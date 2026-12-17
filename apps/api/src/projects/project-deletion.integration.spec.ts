@@ -16,7 +16,7 @@ process.env['DATABASE_URL'] = (
 import { ProjectDeletionService } from './project-deletion.service';
 import { AccountErasureProcessor } from '../queue/processors/account-erasure.processor';
 import { stripeProvider } from '../payments/payment-provider';
-import { applyPaymentEvent } from '../payments/ledger';
+import { applyPaymentEvent, closedAt } from '../payments/ledger';
 import { executeRefund } from '../payments/refunds';
 import { dbUnreachable } from '../prisma/db-gate';
 
@@ -303,4 +303,25 @@ it('expires the open checkouts of the deleted work; a charge landing after the d
   expect(await prisma.subscription.findUnique({ where: { id: race.id } })).toMatchObject({ status: 'cancelled', cancelledByErasure: null });
   expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', expect.objectContaining({ recipientId: racer, refId: race.id }), { idempotencyKey: `project-deleted-notice-${race.id}` });
   expect(email.send).toHaveBeenCalledWith('support_page_closed', expect.any(String), expect.anything(), { idempotencyKey: `project-deleted-notice-mail-${race.id}` });
+});
+
+// T30bc #6: the ledger reads the durable delete marker (the GroupEvent « project_deleted », kept by the purge), so a
+// deleted work stays closed from its delete: when its last member leaves later, and once the purge drops the Project row.
+it('the ledger closes a deleted work at its delete: before the last member leaves, and after the purge', async () => {
+  if (!dbAvailable) return;
+  const lead = await account('lead6');
+  const member = await account('member6');
+  const { work, project } = await group('closed', lead, member, null);
+  await service.remove(lead, project.slug!, { title: project.title });
+  const marker = await prisma.groupEvent.findFirstOrThrow({ where: { workId: work.id, kind: 'project_deleted' }, select: { createdAt: true } });
+  expect(await closedAt(prisma as never, 'project', work.id)).toEqual(marker.createdAt);
+
+  // The last members leave a day after the delete: a charge between the two is still refunded.
+  await prisma.workCreator.updateMany({ where: { workId: work.id }, data: { retiredAt: new Date(Date.now() + 24 * HOUR) } });
+  expect(await closedAt(prisma as never, 'project', work.id)).toEqual(marker.createdAt);
+
+  // The purge hard-deletes the Project (the history stays, projectId set null), the members still in: still closed.
+  await prisma.workCreator.updateMany({ where: { workId: work.id }, data: { retiredAt: null } });
+  await prisma.project.delete({ where: { id: project.id } });
+  expect(await closedAt(prisma as never, 'project', work.id)).toEqual(marker.createdAt);
 });

@@ -41,6 +41,9 @@ beforeAll(async () => {
   await report('comment', comment.id);
   await report('profile', a.id, 'dismissed');
   await report('work', retired.id);
+  // A heavy writer: more comments than Postgres takes bind parameters (65 535), none of them reported.
+  await prisma.$executeRaw`INSERT INTO "Comment" (id, "targetType", "targetId", "authorId", body)
+    SELECT gen_random_uuid(), 'work', ${pub.id}::uuid, ${a.id}::uuid, 'bulk' FROM generate_series(1, 70000)`;
   Object.assign(ids, { a: a.id, b: b.id, pub: pub.id, draft: draft.id, retired: retired.id, comment: comment.id });
 });
 
@@ -72,5 +75,7 @@ describe('AD-1 users counts', () => {
     const open = await prisma.report.count({ where: { AND: [where, { status: { in: [...OPEN_REPORT_STATUSES] } }] } });
     expect(open).toBe(2);
     expect(await prisma.report.count({ where })).toBe(3); // no status condition: the dismissed one is included
+    // Starts from Report: the filter holds the reports received, never the 70 000 comments A wrote.
+    expect((where.id as { in: string[] }).in).toHaveLength(3);
   });
 });

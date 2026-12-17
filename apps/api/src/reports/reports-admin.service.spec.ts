@@ -55,6 +55,7 @@ function make() {
     work: { ...tx.work, findFirst: jest.fn().mockResolvedValue({ id: 'w1' }) },
     illustration: { ...tx.illustration, findMany: jest.fn().mockResolvedValue([]) },
     account: tx.account,
+    $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const redis = { setOrThrow: jest.fn().mockResolvedValue(undefined), delOrThrow: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
@@ -96,11 +97,13 @@ describe('ReportsAdminService', () => {
   it('the target filter is the reports received by that account (same definition as the user page)', async () => {
     const { svc, prisma } = make();
     const target = '0190aaaa-0000-7000-8000-000000000002';
-    prisma.comment.findMany.mockResolvedValue([{ id: 'c1' }]);
+    prisma.$queryRaw.mockResolvedValue([{ id: 'r7' }, { id: 'r8' }]);
     await svc.list(q({ filters: { target: [target] } }));
     const where = prisma.report.findMany.mock.calls[0][0].where;
-    expect(where.AND[0].OR[0]).toEqual({ targetType: 'profile', targetId: target });
-    expect(where.AND[0].OR[1]).toEqual({ targetType: 'comment', targetId: { in: ['c1'] } });
+    expect(where.AND[0]).toEqual({ id: { in: ['r7', 'r8'] } });
+    // One query that starts from Report: nothing the person wrote is loaded.
+    expect(prisma.comment.findMany).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw.mock.calls[0][0].values).toContainEqual([target]);
   });
 
   it('400s on an unknown value, a bad account id, an unknown sort or filter key', async () => {
