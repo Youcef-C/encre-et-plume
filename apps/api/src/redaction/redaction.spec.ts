@@ -33,7 +33,8 @@ describe('PE-7 editorial desk', () => {
     const now = new Date('2026-12-15T10:00:00Z');
     const out = await new RedactionService(prisma as never).overview(now);
     expect(out).toEqual({ reportsQueued: 5, worksPublic: 40, worksNewThisWeek: 3, worksRevoked: 2 });
-    expect(prisma.report.count).toHaveBeenCalledWith({ where: { status: { in: ['queued', 'reviewing'] } } });
+    // « Signalements à traiter » is the console's « à traiter » queue (the badge, the home card, ?status=a_traiter): queued only.
+    expect(prisma.report.count).toHaveBeenCalledWith({ where: { status: 'queued' } });
     expect(work.count).toHaveBeenNthCalledWith(1, { where: PUBLIC_CONTENT });
     expect(work.count).toHaveBeenNthCalledWith(2, { where: { ...PUBLIC_CONTENT, publishedAt: { gte: new Date('2026-12-08T10:00:00Z') } } });
     expect(work.count).toHaveBeenNthCalledWith(3, { where: { publishedAt: { not: null }, moderationStatus: { not: 'visible' } } });

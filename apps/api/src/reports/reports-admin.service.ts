@@ -62,6 +62,10 @@ const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(
 /** F-16: the reported thing in the reporter's e-mail sentence (« concernant un commentaire »). */
 const TARGET_WITH_ARTICLE: Record<string, string> = { work: 'une œuvre', illustration: 'une illustration', comment: 'un commentaire', profile: 'un profil', review: 'un avis', message: 'un message' };
 
+/** AD-2 « à traiter »: the one definition of the reports waiting for the staff, read by the console's badge, the admin
+ *  home card (both link to ?status=a_traiter) and the moderation desk's « Signalements à traiter ». */
+export const REPORTS_TO_HANDLE = { status: 'queued' } as const;
+
 @Injectable()
 export class ReportsAdminService {
   private readonly logger = new Logger(ReportsAdminService.name);
@@ -165,7 +169,7 @@ export class ReportsAdminService {
   async counts(): Promise<AdminReportCounts> {
     const groups = await this.prisma.report.groupBy({ by: ['status'], _count: { _all: true } });
     const n = (s: string) => groups.find((g) => g.status === s)?._count._all ?? 0;
-    return { a_traiter: n('queued'), en_cours: n('reviewing'), resolu: n('resolved') + n('dismissed') };
+    return { a_traiter: n(REPORTS_TO_HANDLE.status), en_cours: n('reviewing'), resolu: n('resolved') + n('dismissed') };
   }
 
   async detail(id: string): Promise<AdminReportDetail> {
