@@ -179,14 +179,15 @@
   align-items: stretch;
   gap: 16px;
 }
-/* « Chiffres clés »: five in a row on desktop, then 3 + 2, 2, and 1 at 375px. */
+/* « Chiffres clés »: five in a row from 1024px (the side panel leaves ~690 to ~1100px, auto-fit alone would give 4 + 1
+   or 3 + 2 there), below it 3 + 2 at 768px, then 2, then 1 at 375px. */
 .tr-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 12px;
   margin: 0;
 }
-/* The sections under « Lectures par jour »: one column, two from 1024px. */
+/* The sections under « Lectures par jour », the two lists included: one column, two from 1024px. */
 .tr-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -194,6 +195,9 @@
   align-items: start;
 }
 @media (min-width: 1024px) {
+  .tr-kpis {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
   .tr-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

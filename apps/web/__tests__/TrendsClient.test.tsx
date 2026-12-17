@@ -177,7 +177,8 @@ describe('TrendsClient (PE-5)', () => {
     expect(css).toMatch(/\.ed-body\.tr-body \{[^}]*flex-direction: column;[^}]*align-items: stretch;/);
     expect(css).toMatch(/\.tr-kpis \{[^}]*display: grid;[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(100%, 180px\), 1fr\)\);/);
     expect(css).toMatch(/\.tr-grid \{[^}]*display: grid;[^}]*grid-template-columns: minmax\(0, 1fr\);/);
-    expect(css).toMatch(/@media \(min-width: 1024px\) \{\s*\.tr-grid \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+    // desktop: the five figures always in one row (the side panel leaves ~690 to ~1100px), every other section in two columns
+    expect(css).toMatch(/@media \(min-width: 1024px\) \{\s*\.tr-kpis \{\s*grid-template-columns: repeat\(5, minmax\(0, 1fr\)\);\s*\}\s*\.tr-grid \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
   });
 
   it('error with a retry', async () => {
