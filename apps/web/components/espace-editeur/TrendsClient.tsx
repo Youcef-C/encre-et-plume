@@ -95,7 +95,7 @@ function KeyFigures({ figures, days }: { figures: TrendFigureDto[]; days: TrendW
   return (
     <section aria-labelledby="tr-figures" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <h2 id="tr-figures" style={titleStyle}>Chiffres clés</h2>
-      <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 130px), 1fr))', gap: 12, margin: 0 }}>
+      <dl className="tr-kpis">
         {figures.map((f) => (
           <div key={f.key} className="ep-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
             <dt style={smallLabel}>{FIGURE_LABEL[f.key]}</dt>
@@ -220,7 +220,7 @@ export default function TrendsClient() {
         </div>
       </div>
 
-      <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
+      <div className="ed-body tr-body">
         {feed.state === 'loading' && (
           <ul role="status" aria-label="Chargement des tendances" className="ep-skeleton-delayed" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {[0, 1, 2, 3].map((i) => (
@@ -240,7 +240,7 @@ export default function TrendsClient() {
             <Section id="tr-daily" title="Lectures par jour">
               <DailyReads days={d.dailyReads} w={d.window} />
             </Section>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: 16, alignItems: 'start' }}>
+            <div className="tr-grid">
               <Section id="tr-shares" title="Part des lectures par genre">
                 <BarList rows={d.genreShares.map((g) => ({ key: g.genre ?? '', name: g.genre ?? 'Autres', width: g.share, value: share(g.share, g.reads) }))} />
               </Section>

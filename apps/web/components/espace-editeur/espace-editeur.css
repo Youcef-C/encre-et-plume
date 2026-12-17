@@ -171,3 +171,30 @@
   flex-direction: column;
   gap: 2px;
 }
+
+/* Task 34 « Tendances »: one column of full-width blocks. The dashboard's desktop `.ed-body` (row, flex-start) would
+   shrink-wrap every block to its content; two classes outrank it at every width. */
+.ed-body.tr-body {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 16px;
+}
+/* « Chiffres clés »: five in a row on desktop, then 3 + 2, 2, and 1 at 375px. */
+.tr-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+/* The sections under « Lectures par jour »: one column, two from 1024px. */
+.tr-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .tr-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
