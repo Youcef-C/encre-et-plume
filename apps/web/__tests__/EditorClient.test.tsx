@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { EditorDocumentResponse, CaseCommentDto } from '@encre-et-plume/shared';
 
 // ── Mock the realtime provider: capture handlers + a controllable awareness map. ──
@@ -1320,5 +1322,50 @@ describe('EditorClient import (CS-19 Q3)', () => {
     fireEvent.change(input, { target: { files: [new File(['Rin'], 'brouillon.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(api.linkAssetToPage).toHaveBeenCalledWith('new', { pageId: 'pg1' }));
     expect(await screen.findByText('Fichier proposé pour la planche : en attente de validation')).toBeInTheDocument();
+  });
+});
+
+// Task 28 (owner, dark mode) — the case card is light in both themes (--thumb), so the greys written on it
+// come from its own ink, never the page's --muted2; an untouched case is no longer faded; « CASE N » is the
+// red state badge.
+describe('case editor stylesheet (task 28)', () => {
+  const css = readFileSync(join(__dirname, '../components/editeur/editeur.css'), 'utf8');
+  const globals = readFileSync(join(__dirname, '../app/globals.css'), 'utf8');
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const lum = (c: number[]) => {
+    const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: number[], b: number[]) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  const ruleOf = (selectorStart: string) => {
+    const at = css.indexOf(selectorStart);
+    expect(at).toBeGreaterThanOrEqual(0);
+    return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at));
+  };
+
+  it('the empty-case placeholder reads at 4.5:1 or more on the card in both themes, muted and italic', () => {
+    const card = ruleOf('.ep-ed--cases .ep-planche-canvas .ep-case-block,');
+    const pct = Number(card.match(/--muted2: color-mix\(in srgb, var\(--on-thumb\) (\d+)%, var\(--thumb\)\)/)![1]);
+    const thumbs = [...globals.matchAll(/--thumb: (#[0-9a-f]{6});/g)].map((m) => rgb(m[1]!)); // light, dark
+    const inks = [...globals.matchAll(/--on-thumb: (#[0-9a-f]{6});/g)].map((m) => rgb(m[1]!));
+    expect(thumbs).toHaveLength(2);
+    thumbs.forEach((thumb, t) => {
+      const ink = inks[t]!;
+      const muted = ink.map((c, i) => (c * pct + thumb[i]! * (100 - pct)) / 100); // color-mix in srgb
+      expect(contrast(muted, thumb)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, thumb)).toBeGreaterThan(contrast(muted, thumb)); // still lighter than real text
+    });
+    expect(css).toMatch(/\.ProseMirror \.is-empty::before \{[^}]*color: var\(--muted2\);[^}]*font-style: italic;/);
+    // No fade on an untouched case: an opacity would blend the placeholder into the dark canvas.
+    expect(css).not.toMatch(/\.ep-case-block:not\(:focus-within\)[^{]*\{[^}]*opacity/);
+  });
+
+  it('the « CASE N » tab is a red badge with white text', () => {
+    const label = ruleOf('.ep-ed--cases .ep-planche-canvas .ep-case-content::before,');
+    expect(label).toMatch(/background: var\(--red\);/);
+    expect(label).toMatch(/color: #fff;/);
   });
 });

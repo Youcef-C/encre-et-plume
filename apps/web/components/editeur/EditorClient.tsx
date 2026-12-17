@@ -898,7 +898,6 @@ export function EditorLoaded({
             .map(
               ([no, n]) =>
                 `.ep-ed--cases .ep-case-block[data-case-no="${no}"]{outline:2px solid var(--red);outline-offset:0}` +
-                `.ep-ed--cases .ep-case-block[data-case-no="${no}"] .ep-case-content::before{background:var(--red);color:#fff}` +
                 `.ep-ed--cases .ep-case-block[data-case-no="${no}"]::after{content:"${n} CORRECTION${n > 1 ? 'S' : ''}"}`,
             )
             .join('')}
