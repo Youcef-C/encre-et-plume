@@ -1,12 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
-import { RequestMethod } from '@nestjs/common';
+import { BadRequestException, NotFoundException, RequestMethod } from '@nestjs/common';
 import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
 import { PagesService } from './pages.service';
 import { ProjectChatService } from './project-chat.service';
 import { ProjectDeletionService } from './project-deletion.service';
 import { SessionGuard } from '../auth/guards/session.guard';
+import { DeleteProjectDto } from './dto/delete-project.dto';
 
 describe('ProjectsController', () => {
   let controller: ProjectsController;
@@ -87,6 +88,22 @@ describe('ProjectsController', () => {
     await controller.remove({ accountId: 'acc-me' } as never, 'brume', { title: 'Brume', acknowledge: true });
     expect(deletion.remove).toHaveBeenCalledWith('acc-me', 'brume', { title: 'Brume', acknowledge: true });
     expect(Reflect.getMetadata(METHOD_METADATA, ProjectsController.prototype.remove)).toBe(RequestMethod.DELETE);
+  });
+
+  // Fix round 1: Express 5 leaves req.body undefined on a bodiless DELETE and the pipe hands it back as is.
+  it('a bodiless DELETE reaches the service with an empty confirmation (its French 400, after the 404/403), never a 500', async () => {
+    await controller.remove({ accountId: 'acc-me' } as never, 'brume', undefined as never);
+    expect(deletion.remove).toHaveBeenCalledWith('acc-me', 'brume', { title: undefined, acknowledge: undefined });
+    // the default value keeps the DTO type the global pipe validates against
+    expect(Reflect.getMetadata('design:paramtypes', ProjectsController.prototype, 'remove')[2]).toBe(DeleteProjectDto);
+  });
+
+  it('a stranger\'s bodiless DELETE is the 404 that hides the project, not a crash', async () => {
+    const prisma = { project: { findUnique: jest.fn().mockResolvedValue({ id: 'p', slug: 'brume', title: 'Brume', ownerId: 'acc-owner', deletedAt: null, work: { creators: [{ accountId: 'acc-owner', groupRole: 'leader', permissions: [] }] } }) } };
+    const real = new ProjectDeletionService(prisma as never, {} as never, {} as never);
+    const c = new ProjectsController(service as never, pages as never, chat as never, real);
+    await expect(c.remove({ accountId: 'acc-stranger' } as never, 'brume', undefined as never)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(c.remove({ accountId: 'acc-owner' } as never, 'brume', undefined as never)).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('GET /projects/:slug/deletion gives the confirm dialog its counts', async () => {

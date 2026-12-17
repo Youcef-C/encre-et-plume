@@ -78,9 +78,10 @@ export class ProjectsController {
   }
 
   // CS-16 « Supprimer le projet » — leader-only (gate in the service). No restore (owner, 2026-12-15).
-  // The body carries the typed title and the readers acknowledgement: re-checked in the service.
+  // The body carries the typed title and the readers acknowledgement: re-checked in the service. A bodiless DELETE
+  // (Express 5 leaves req.body undefined, the pipe hands it back) is an empty confirmation, never a crash.
   @Delete(':slug')
-  remove(@Req() req: AuthRequest, @Param('slug') slug: string, @Body() body: DeleteProjectDto): Promise<DeleteProjectResponse> {
+  remove(@Req() req: AuthRequest, @Param('slug') slug: string, @Body() body: DeleteProjectDto = {}): Promise<DeleteProjectResponse> {
     return this.deletion.remove(req.accountId, slug, { title: body.title as string, acknowledge: body.acknowledge });
   }
 
