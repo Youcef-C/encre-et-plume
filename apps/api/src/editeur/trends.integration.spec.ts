@@ -11,7 +11,11 @@ process.env['DATABASE_URL'] = (
 
 import type { TrendFigureKey, TrendFormat, TrendsResponse } from '@encre-et-plume/shared';
 import { TrendsService, changeOf } from './trends.service';
+import { parseTrendsQuery, type TrendsQuery } from './trends-query';
 import { dbUnreachable } from '../prisma/db-gate';
+
+/** A preset window, as GET /editeur/trends?window=… parses it. */
+const win = (w: number, over: Partial<TrendsQuery> = {}): TrendsQuery => ({ ...parseTrendsQuery({ window: String(w) }), ...over });
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -73,8 +77,8 @@ afterAll(async () => {
 
 it('ranks rising titles and genres by momentum over the window, and gates everything not public or withdrawn from the editor space', async () => {
   if (!dbAvailable) return;
-  const r = await new TrendsService(prisma as never).trends(7, randomUUID());
-  expect(r.window).toBe(7);
+  const r = await new TrendsService(prisma as never).trends(win(7), randomUUID());
+  expect(r.period.days).toBe(7);
   const mine = r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`));
   // a work with no read before the window is « new » and ranks on the floored base; steady, falling, tiny and every gated work are out
   expect(mine.map((t) => t.slug)).toEqual([`pe5-${tag}-fresh`, `pe5-${tag}-rising`, `pe5-${tag}-jump`]);
@@ -88,7 +92,7 @@ it('ranks rising titles and genres by momentum over the window, and gates everyt
 
 it('a 30 day window sees the same reads in its current half', async () => {
   if (!dbAvailable) return;
-  const r = await new TrendsService(prisma as never).trends(30, randomUUID());
+  const r = await new TrendsService(prisma as never).trends(win(30), randomUUID());
   // every stat sits inside the last 30 days: no prior half, so everything is new
   const mine = r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`));
   expect(mine.length).toBeGreaterThan(0);
@@ -113,6 +117,11 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
   const svc = () => new TrendsService(prisma as never);
   let base7: TrendsResponse;
   let base30: TrendsResponse;
+  let baseRoman: TrendsResponse;
+  let baseCustom: TrendsResponse;
+  /** Task 36: « Format : Histoire » (Roman) over 7 days, and a custom 2-day period (3 and 2 days ago). */
+  const roman = () => win(7, { format: 'histoire' });
+  const custom = () => parseTrendsQuery({ from: iso(3), to: iso(2) });
 
   async function person(k: string, o: { roles?: string[]; region?: string; created?: Date; deleted?: boolean; role?: 'editor' } = {}) {
     const a = await prisma.account.create({
@@ -142,7 +151,8 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
 
   beforeAll(async () => {
     if (!dbAvailable) return;
-    [base7, base30] = [await svc().trends(7, randomUUID()), await svc().trends(30, randomUUID())];
+    [base7, base30] = [await svc().trends(win(7), randomUUID()), await svc().trends(win(30), randomUUID())];
+    [baseRoman, baseCustom] = [await svc().trends(roman(), randomUUID()), await svc().trends(custom(), randomUUID())];
 
     await person('viewer', { role: 'editor', roles: ['scenariste'] }); // staff, never a creator
     await person('a', { region: 'Bretagne' });
@@ -230,7 +240,7 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
 
   it('chiffres clés: each figure over the window and the window before, every gate applied', async () => {
     if (!dbAvailable) return;
-    const r = await svc().trends(7, A['viewer']!);
+    const r = await svc().trends(win(7), A['viewer']!);
     expect(r.keyFigures.map((f) => f.key)).toEqual(['reads', 'works', 'chapters', 'reviews', 'creators']);
     const delta = (k: TrendFigureKey) => [fig(r, k).value - fig(base7, k).value, fig(r, k).previous - fig(base7, k).previous];
     expect(delta('reads')).toEqual([100 * K + 7 + 50 * K + 30 * K + 20, 40 + 3]);
@@ -243,7 +253,7 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
 
   it('lectures par jour: every finished day of the window, oldest first, paired with the same day one window earlier', async () => {
     if (!dbAvailable) return;
-    const r = await svc().trends(7, A['viewer']!);
+    const r = await svc().trends(win(7), A['viewer']!);
     expect(r.dailyReads.map((d) => d.day)).toEqual([7, 6, 5, 4, 3, 2, 1].map(iso));
     const delta = (n: number) => [day(r, n).reads - day(base7, n).reads, day(r, n).previous - day(base7, n).previous];
     expect(delta(7)).toEqual([7, 3]);
@@ -251,14 +261,14 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
     expect(delta(2)).toEqual([100 * K + 20, 0]);
     expect(delta(1)).toEqual([30 * K, 0]);
     expect(r.dailyReads.reduce((n, d) => n + d.reads, 0)).toBe(fig(r, 'reads').value);
-    const r30 = await svc().trends(30, A['viewer']!);
+    const r30 = await svc().trends(win(30), A['viewer']!);
     expect(r30.dailyReads).toHaveLength(30);
     expect(r30.dailyReads[29]!.day).toBe(iso(1));
   });
 
   it('part des lectures par genre and formats: shares of the window reads that add up to 100', async () => {
     if (!dbAvailable) return;
-    const r = await svc().trends(7, A['viewer']!);
+    const r = await svc().trends(win(7), A['viewer']!);
     expect(r.genreShares.find((g) => g.genre === G1)?.reads).toBe(100 * K + 7 + 30 * K);
     expect(r.genreShares.find((g) => g.genre === G2)?.reads).toBe(50 * K + 20);
     expect(r.genreShares.length).toBeLessThanOrEqual(9);
@@ -272,20 +282,23 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
   it('nouveaux talents: first published work inside the window, ranked by follows gained in it, radar gates', async () => {
     if (!dbAvailable) return;
     const mine = (r: TrendsResponse) => r.newTalents.filter((x) => x.slug.startsWith(`t34-${t}-`));
-    const r = await svc().trends(7, A['viewer']!);
+    const r = await svc().trends(win(7), A['viewer']!);
     // old published long ago, b before the window, d blocks the viewer, e has no follower, ret only has a retired credit,
     // gone is deleted, adult only 18+
     expect(mine(r).map((x) => [x.slug, x.followersGained])).toEqual([[s('a'), 3], [s('c'), 1]]);
     expect(mine(r)[0]).toMatchObject({ creatorId: A['a'], name: 'T34 a', role: 'dessinateur', city: 'Rennes', avatar: null });
-    const r30 = await svc().trends(30, A['viewer']!);
+    const r30 = await svc().trends(win(30), A['viewer']!);
     expect(mine(r30).map((x) => [x.slug, x.followersGained])).toEqual([[s('a'), 4], [s('b'), 2], [s('c'), 1]]);
     expect(mine(r30)[1]!.role).toBe('scenariste');
-    expect(base30.newTalents.length).toBeLessThanOrEqual(8);
+    expect(base30.newTalents.length).toBeLessThanOrEqual(10); // the default rows (Task 36: `limit`)
   });
 
-  it('les mieux notées: at least 3 counted reviews, best average first, the same numbers as the work page', async () => {
+  it('les mieux notées: at least 3 counted reviews posted in the period, best average first, the work page numbers over 30 days', async () => {
     if (!dbAvailable) return;
-    const r = await svc().trends(7, A['viewer']!);
+    const r7 = await svc().trends(win(7), A['viewer']!);
+    // Task 36: the period applies; a's review of 9 days ago is out of the 7 days
+    expect(r7.topRated.filter((x) => x.slug.startsWith(`t34-${t}-`)).map((x) => [x.slug, x.average, x.reviews])).toEqual([[s('c'), 5, 3], [s('a'), 4.5, 3]]);
+    const r = await svc().trends(win(30), A['viewer']!);
     const mine = r.topRated.filter((x) => x.slug.startsWith(`t34-${t}-`));
     expect(mine.map((x) => [x.slug, x.average, x.reviews])).toEqual([[s('c'), 5, 3], [s('a'), 4.125, 4]]);
     // the work page's own aggregate (works.service): visible reviews, author absent or not deleted
@@ -300,10 +313,39 @@ describe('Task 34: chiffres clés, lectures par jour, parts, talents, notes, ré
 
   it('où sont les talents: creators with a counted published work, by French region', async () => {
     if (!dbAvailable) return;
-    const r = await svc().trends(7, A['viewer']!);
+    const r = await svc().trends(win(7), A['viewer']!);
     expect(region(r, 'Bretagne') - region(base7, 'Bretagne')).toBe(3); // a, b, old; ret, gone, adult are not counted
-    expect(r.talentRegions.length).toBeLessThanOrEqual(6);
+    expect(r.talentRegions.length).toBeLessThanOrEqual(10);
     const counts = r.talentRegions.map((x) => x.creators);
     expect(counts).toEqual([...counts].sort((x, y) => y - x));
+  });
+
+  it('Task 36: « Format : Histoire » narrows every section with a work, the creator accounts count stays whole', async () => {
+    if (!dbAvailable) return;
+    const r = await svc().trends(roman(), A['viewer']!);
+    const delta = (k: TrendFigureKey) => [fig(r, k).value - fig(baseRoman, k).value, fig(r, k).previous - fig(baseRoman, k).previous];
+    expect(delta('reads')).toEqual([30 * K, 0]); // the Roman only
+    expect(delta('works')).toEqual([1, 0]);
+    expect(delta('chapters')).toEqual([0, 0]); // a's chapters are on a manga
+    expect(delta('reviews')).toEqual([0, 0]);
+    expect(delta('creators')).toEqual([6, 1]); // no work to filter on: the page says so
+    expect(day(r, 1).reads - day(baseRoman, 1).reads).toBe(30 * K);
+    expect(day(r, 2).reads - day(baseRoman, 2).reads).toBe(0);
+    expect(r.formats.map((f) => f.format)).toEqual(['manga', 'histoire']);
+    expect(fmt(r, 'manga')).toBe(0);
+    expect(r.newTalents.filter((x) => x.slug.startsWith(`t34-${t}-`)).map((x) => x.slug)).toEqual([s('a')]); // c has no Roman
+    expect(region(r, 'Bretagne') - region(baseRoman, 'Bretagne')).toBe(1); // a only
+    expect(r.topRated.filter((x) => x.slug.startsWith(`t34-${t}-`))).toEqual([]);
+    expect(r.acceleratingTitles.filter((x) => x.slug.startsWith(`t34-${t}-`)).map((x) => x.slug)).toEqual([s('roman')]);
+  });
+
+  it('Task 36: a custom period (3 and 2 days ago) against the two days before it', async () => {
+    if (!dbAvailable) return;
+    const r = await svc().trends(custom(), A['viewer']!);
+    expect(r.period).toMatchObject({ from: iso(3), to: iso(2), days: 2, prevFrom: iso(5), prevTo: iso(4) });
+    expect(r.dailyReads.map((d) => d.day)).toEqual([iso(3), iso(2)]);
+    expect(fig(r, 'reads').value - fig(baseCustom, 'reads').value).toBe(50 * K + 100 * K + 20);
+    expect(fig(r, 'reads').previous - fig(baseCustom, 'reads').previous).toBe(0);
+    expect(fig(r, 'works').value - fig(baseCustom, 'works').value).toBe(7); // a, roman, illu, old2 (2 days ago); c, d, e (3 days ago)
   });
 });

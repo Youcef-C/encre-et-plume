@@ -42,7 +42,7 @@ const FIGURE_LABEL: Record<TrendFigureKey, string> = {
   creators: "Nouveaux comptes d'artistes",
 };
 
-function Delta({ pct, isNew, days }: { pct: number; isNew: boolean; days: TrendWindow }) {
+function Delta({ pct, isNew, days }: { pct: number; isNew: boolean; days: number }) {
   if (isNew) return <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>Nouveau</b>;
   return (
     <b role="group" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 14, whiteSpace: 'nowrap' }} aria-label={`Plus ${pct} pour cent sur ${days} jours`}>
@@ -71,7 +71,7 @@ const FEMININE = new Set<TrendFigureKey>(['reads', 'works']);
 
 /** The change against the previous window: « +12 % », « −8 % », « 0 % »; under 10 before, the previous value in words
  *  (« contre 4 sur les 7 jours précédents », « contre aucun… »), a percentage on so small a base misleads. Never a dash. */
-function Change({ f, days }: { f: TrendFigureDto; days: TrendWindow }) {
+function Change({ f, days }: { f: TrendFigureDto; days: number }) {
   if (f.change === null) {
     return (
       <span style={{ color: 'var(--muted2)' }}>
@@ -91,7 +91,7 @@ function Change({ f, days }: { f: TrendFigureDto; days: TrendWindow }) {
   );
 }
 
-function KeyFigures({ figures, days }: { figures: TrendFigureDto[]; days: TrendWindow }) {
+function KeyFigures({ figures, days }: { figures: TrendFigureDto[]; days: number }) {
   return (
     <section aria-labelledby="tr-figures" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <h2 id="tr-figures" style={titleStyle}>Chiffres clés</h2>
@@ -113,7 +113,7 @@ function KeyFigures({ figures, days }: { figures: TrendFigureDto[]; days: TrendW
 }
 
 /** One bar per day (ink), the same day one window earlier as a dashed outline behind it. */
-function DailyReads({ days, w }: { days: TrendDayDto[]; w: TrendWindow }) {
+function DailyReads({ days, w }: { days: TrendDayDto[]; w: number }) {
   const total = days.reduce((n, d) => n + d.reads, 0);
   const before = days.reduce((n, d) => n + d.previous, 0);
   if (!total && !before) return <p style={noneStyle}>{EMPTY}</p>;
@@ -236,9 +236,9 @@ export default function TrendsClient() {
         )}
         {d && (
           <>
-            <KeyFigures figures={d.keyFigures} days={d.window} />
+            <KeyFigures figures={d.keyFigures} days={d.period.days} />
             <Section id="tr-daily" title="Lectures par jour">
-              <DailyReads days={d.dailyReads} w={d.window} />
+              <DailyReads days={d.dailyReads} w={d.period.days} />
             </Section>
             <div className="tr-grid">
               <Section id="tr-shares" title="Part des lectures par genre">
@@ -252,7 +252,7 @@ export default function TrendsClient() {
                       <span style={{ fontSize: 14, fontWeight: 700 }}>
                         <Parts lead items={[g.genre, `${fmt(g.reads)} lectures`]} />
                       </span>
-                      <Delta pct={g.momentum} isNew={g.isNew} days={d.window} />
+                      <Delta pct={g.momentum} isNew={g.isNew} days={d.period.days} />
                     </li>
                   ))}
                 </ol>
@@ -268,7 +268,7 @@ export default function TrendsClient() {
                           <Parts items={[t.genre, `${fmt(t.reads)} lectures`]} />
                         </span>
                       </span>
-                      <Delta pct={t.acceleration} isNew={t.isNew} days={d.window} />
+                      <Delta pct={t.acceleration} isNew={t.isNew} days={d.period.days} />
                     </li>
                   ))}
                 </ol>
@@ -293,7 +293,7 @@ export default function TrendsClient() {
                               {t.city && <span>{t.city}</span>}
                             </span>
                           </span>
-                          <span className="tr-metric" role="group" aria-label={`${plural(t.followersGained, 'nouvel abonnement', 'nouveaux abonnements')} sur ${d.window} jours`}>
+                          <span className="tr-metric" role="group" aria-label={`${plural(t.followersGained, 'nouvel abonnement', 'nouveaux abonnements')} sur ${d.period.days} jours`}>
                             <span aria-hidden="true" style={smallLabel}>abonnements</span>
                             <b aria-hidden="true" style={{ fontSize: 14 }}>{`+${fmt(t.followersGained)}`}</b>
                           </span>

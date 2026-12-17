@@ -1,14 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
+  addDays,
   AUDIENCE_RATING_18PLUS,
   TOP_RATED_MIN_REVIEWS,
   TREND_FIGURES,
   TREND_MIN_READS,
-  TREND_REGIONS_LIMIT,
   TREND_SHARE_GENRES,
-  TREND_SHORT_LIMIT,
-  TRENDS_LIMIT,
   type AcceleratingTitleDto,
   type CreatorRole,
   type FormatShareDto,
@@ -21,13 +19,13 @@ import {
   type TrendFigureDto,
   type TrendFigureKey,
   type TrendFormat,
-  type TrendWindow,
   type TrendsResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { publicContentSql } from '../moderation/visibility';
 import { rightsAllowSql } from '../projects/rights';
-import { CREATOR_ACCOUNT_GATE, HAS_CREDIT, talentGate } from './talents.service';
+import { CREATOR_ACCOUNT_GATE, hasCredit, talentGate } from './talents.service';
+import type { TrendsQuery } from './trends-query';
 
 /** A key figure's real change in %, or null when the previous window holds under TREND_MIN_READS: on a base that small a
  *  percentage misleads (4 then 0 is −100 %, 6 then 12 is +100 %), so the tile states the previous value instead. */
@@ -46,65 +44,82 @@ export function sharesOf(values: number[]): number[] {
   return out;
 }
 
-/** The finished UTC day the windows end on (the F-23 rollup's days); `today` itself is never counted. */
-const TODAY = Prisma.sql`(now() AT TIME ZONE 'utc')::date`;
 /** A work the trends count (`k` = the Work alias): public, never 18+, not withdrawn from the editor space, with a live current creator. */
 const COUNTED_WORK = Prisma.sql`${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}
   AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Account" a ON a."id" = wc."accountId"
               WHERE wc."workId" = k."id" AND wc."retiredAt" IS NULL AND a."deletedAt" IS NULL)`;
-/** `[from, to)` as timestamps, `from`/`to` in days before today (Prisma DateTime columns are UTC `timestamp`). */
-const between = (col: Prisma.Sql, from: number, to: number) =>
-  Prisma.sql`${col} >= (${TODAY} - ${from}::int)::timestamp AND ${col} < (${TODAY} - ${to}::int)::timestamp`;
-/** recent / prior counts of rows whose `col` falls in this window / the one before. */
-const counts = (col: Prisma.Sql, w: number) =>
-  Prisma.sql`(count(*) FILTER (WHERE ${col} >= (${TODAY} - ${w}::int)::timestamp))::int AS recent,
-             (count(*) FILTER (WHERE ${col} < (${TODAY} - ${w}::int)::timestamp))::int AS prior`;
+/** Task 36: the « Genre » and « Format » filters on the Work aliased `k`, nothing when unset. Manga = Manga and One-shot,
+ *  Histoire = Roman (an illustration collection is neither, so either format leaves it out). */
+export function workFilter(q: Pick<TrendsQuery, 'genres' | 'format'>): Prisma.Sql {
+  const parts: Prisma.Sql[] = [];
+  if (q.genres.length) parts.push(Prisma.sql` AND k."genre" IN (${Prisma.join(q.genres)})`);
+  if (q.format === 'histoire') parts.push(Prisma.sql` AND k."format" = 'Roman'`);
+  if (q.format === 'manga') parts.push(Prisma.sql` AND k."format" NOT IN ('Roman', 'Illustration(s)')`);
+  return parts.length ? Prisma.join(parts, '') : Prisma.empty;
+}
+
+/** The query's days as SQL bounds: the previous period starts at `prev`, this one at `start`, both end before `end`. */
+interface Bounds {
+  prev: string;
+  start: string;
+  end: string;
+  days: number;
+}
+const boundsOf = (q: TrendsQuery): Bounds => ({ prev: q.period.prevFrom, start: q.period.from, end: addDays(q.period.to, 1), days: q.period.days });
+/** `[from, to)` on a UTC `timestamp` (Prisma DateTime) or `date` column, the ends yyyy-mm-dd days. */
+const between = (col: Prisma.Sql, from: string, to: string) => Prisma.sql`${col} >= ${from}::date AND ${col} < ${to}::date`;
+/** recent / prior counts of rows whose `col` falls in this period / the one before (the caller bounds both). */
+const counts = (col: Prisma.Sql, b: Bounds) =>
+  Prisma.sql`(count(*) FILTER (WHERE ${col} >= ${b.start}::date))::int AS recent,
+             (count(*) FILTER (WHERE ${col} < ${b.start}::date))::int AS prior`;
 
 /**
  * PE-5. Reads the F-23 rollup (`DailyStat metric='reads', dim=<workId>`, finished UTC days only), no second
- * pipeline: reads over the last `w` days against the `w` days before. Public content only (the shared
+ * pipeline: reads over the period against the equal-length period before. Public content only (the shared
  * visibility fragment), never 18+, and only works that still have a live creator account. Aggregates, so
  * nothing here is per-reader. Task 34 adds the figures around the two lists, each one statement, same windows.
+ * Task 36: any period of finished days (presets or from/to, `trendPeriod`), the « Genre » / « Format » filters on every
+ * statement that has a work to filter, and the ranked lists' depth; the section methods are public for the admin exports.
  *
  * ponytail: seven statements per request, uncached (the editor space is low traffic); the full scans are the reviews by
- * date, `topRated` over every visible review, the `first` CTE of `newTalents` over every credit and `regions` over every
- * creator. Ceiling: when the page shows in a slow-query log, cache everything but `newTalents` per window in Redis (that
+ * date, the `first` CTE of `newTalents` over every credit and `regions` over every
+ * creator. Ceiling: when the page shows in a slow-query log, cache everything but `newTalents` per query in Redis (that
  * list follows the viewer's blocks, so it is never shared), or index `Review.createdAt`.
  */
 @Injectable()
 export class TrendsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** One row per eligible work with reads in either window. */
-  private series(w: number): Prisma.Sql {
+  /** One row per eligible work (filters applied) with reads in either period. */
+  private series(q: TrendsQuery): Prisma.Sql {
+    const b = boundsOf(q);
     return Prisma.sql`
       SELECT k."id", k."slug", k."title", k."genre", k."format", s.recent, s.prior
       FROM (
         SELECT ds."dim",
-               (coalesce(sum(ds."value") FILTER (WHERE ds."day" >= today - ${w}::int), 0))::int AS recent,
-               (coalesce(sum(ds."value") FILTER (WHERE ds."day" < today - ${w}::int), 0))::int AS prior
-        FROM "DailyStat" ds, (SELECT ${TODAY} AS today) t(today)
-        WHERE ds."metric" = 'reads' AND ds."dim" <> ''
-          AND ds."day" >= today - ${2 * w}::int AND ds."day" < today
+               (coalesce(sum(ds."value") FILTER (WHERE ds."day" >= ${b.start}::date), 0))::int AS recent,
+               (coalesce(sum(ds."value") FILTER (WHERE ds."day" < ${b.start}::date), 0))::int AS prior
+        FROM "DailyStat" ds
+        WHERE ds."metric" = 'reads' AND ds."dim" <> '' AND ${between(Prisma.sql`ds."day"`, b.prev, b.end)}
         GROUP BY ds."dim"
       ) s
       JOIN "Work" k ON k."id"::text = s."dim"
-      WHERE ${COUNTED_WORK}`;
+      WHERE ${COUNTED_WORK}${workFilter(q)}`;
   }
 
-  async trends(w: TrendWindow, viewerId: string): Promise<TrendsResponse> {
+  async trends(q: TrendsQuery, viewerId: string): Promise<TrendsResponse> {
     const [lists, reads, figures, daily, newTalents, topRated, talentRegions] = await Promise.all([
-      this.lists(w),
-      this.readShares(w),
-      this.figures(w),
-      this.daily(w),
-      this.newTalents(w, viewerId),
-      this.topRated(),
-      this.regions(),
+      this.lists(q),
+      this.readShares(q),
+      this.figures(q),
+      this.daily(q),
+      this.newTalents(q, viewerId),
+      this.topRated(q),
+      this.regions(q),
     ]);
     const byFigure = new Map<TrendFigureKey, { recent: number; prior: number }>([['reads', reads.total], ...figures.map((f) => [f.key, f] as const)]);
     return {
-      window: w,
+      period: q.period,
       ...lists,
       keyFigures: TREND_FIGURES.map((key): TrendFigureDto => {
         const { recent, prior } = byFigure.get(key) ?? { recent: 0, prior: 0 };
@@ -119,7 +134,7 @@ export class TrendsService {
     };
   }
 
-  private async lists(w: number): Promise<Pick<TrendsResponse, 'risingGenres' | 'acceleratingTitles'>> {
+  async lists(q: TrendsQuery): Promise<Pick<TrendsResponse, 'risingGenres' | 'acceleratingTitles'>> {
     // The base is floored at the noise threshold: 1 read then 10 reads is not +900 %. `isNew` = nothing before the window.
     const growth = Prisma.sql`round((recent - prior) * 100.0 / GREATEST(prior, ${TREND_MIN_READS}))::int`;
     const rising = Prisma.sql`recent >= ${TREND_MIN_READS} AND recent > prior`;
@@ -127,14 +142,14 @@ export class TrendsService {
     const rows = await this.prisma.$queryRaw<
       { kind: 'genre' | 'title'; id: string | null; slug: string | null; title: string | null; genre: string; reads: number; momentum: number; isnew: boolean }[]
     >(Prisma.sql`
-      WITH e AS (${this.series(w)}),
+      WITH e AS (${this.series(q)}),
       g AS (SELECT genre, sum(recent)::int AS recent, sum(prior)::int AS prior FROM e GROUP BY genre)
       (SELECT 'genre' AS kind, NULL::text AS id, NULL::text AS slug, NULL::text AS title, genre, recent AS reads,
               ${growth} AS momentum, (prior = 0) AS isnew
-       FROM g WHERE ${rising} ORDER BY momentum DESC, reads DESC, genre LIMIT ${TRENDS_LIMIT})
+       FROM g WHERE ${rising} ORDER BY momentum DESC, reads DESC, genre LIMIT ${q.limit})
       UNION ALL
       (SELECT 'title', id::text, slug, title, genre, recent, ${growth}, (prior = 0)
-       FROM e WHERE ${rising} ORDER BY 7 DESC, 6 DESC, 2 LIMIT ${TRENDS_LIMIT})`);
+       FROM e WHERE ${rising} ORDER BY 7 DESC, 6 DESC, 2 LIMIT ${q.limit})`);
     return {
       // The UNION ALL has no outer ORDER BY, so each list is re-sorted here: that order is the contract.
       risingGenres: rows.filter((r) => r.kind === 'genre').sort((a, b) => b.momentum - a.momentum || b.reads - a.reads || a.genre.localeCompare(b.genre)).map((r): RisingGenreDto => ({ genre: r.genre, momentum: r.momentum, reads: r.reads, isNew: r.isnew })),
@@ -145,9 +160,9 @@ export class TrendsService {
   }
 
   /** Reads over the window: the total (and the window before), by genre, by format. One scan of the series. */
-  private async readShares(w: number): Promise<{ total: { recent: number; prior: number }; genres: GenreShareDto[]; formats: FormatShareDto[] }> {
+  private async readShares(q: TrendsQuery): Promise<{ total: { recent: number; prior: number }; genres: GenreShareDto[]; formats: FormatShareDto[] }> {
     const rows = await this.prisma.$queryRaw<{ kind: 'total' | 'genre' | 'format'; label: string | null; recent: number; prior: number }[]>(Prisma.sql`
-      WITH e AS (${this.series(w)})
+      WITH e AS (${this.series(q)})
       SELECT 'total' AS kind, NULL::text AS label, coalesce(sum(recent), 0)::int AS recent, coalesce(sum(prior), 0)::int AS prior FROM e
       UNION ALL
       SELECT 'genre', genre, sum(recent)::int, 0 FROM e GROUP BY genre HAVING sum(recent) > 0
@@ -171,47 +186,54 @@ export class TrendsService {
     };
   }
 
-  /** Works, chapters and reviews published, creator accounts opened: this window and the one before, one statement. */
-  private figures(w: number): Promise<{ key: TrendFigureKey; recent: number; prior: number }[]> {
+  /** Works, chapters and reviews published (filters applied), creator accounts opened (no work to filter: the page says
+   *  so): this period and the one before, one statement. */
+  private figures(q: TrendsQuery): Promise<{ key: TrendFigureKey; recent: number; prior: number }[]> {
+    const b = boundsOf(q);
+    const counted = Prisma.sql`${COUNTED_WORK}${workFilter(q)}`;
     return this.prisma.$queryRaw(Prisma.sql`
-      SELECT 'works' AS key, ${counts(Prisma.sql`k."publishedAt"`, w)}
-      FROM "Work" k WHERE ${between(Prisma.sql`k."publishedAt"`, 2 * w, 0)} AND ${COUNTED_WORK}
+      SELECT 'works' AS key, ${counts(Prisma.sql`k."publishedAt"`, b)}
+      FROM "Work" k WHERE ${between(Prisma.sql`k."publishedAt"`, b.prev, b.end)} AND ${counted}
       UNION ALL
-      SELECT 'chapters', ${counts(Prisma.sql`c."publishAt"`, w)}
+      SELECT 'chapters', ${counts(Prisma.sql`c."publishAt"`, b)}
       FROM "Chapter" c JOIN "Work" k ON k."id" = c."workId"
-      WHERE c."status" = 'published' AND ${between(Prisma.sql`c."publishAt"`, 2 * w, 0)} AND ${COUNTED_WORK}
+      WHERE c."status" = 'published' AND ${between(Prisma.sql`c."publishAt"`, b.prev, b.end)} AND ${counted}
       UNION ALL
-      SELECT 'reviews', ${counts(Prisma.sql`r."createdAt"`, w)}
+      SELECT 'reviews', ${counts(Prisma.sql`r."createdAt"`, b)}
       FROM "Review" r JOIN "Work" k ON k."id" = r."workId" LEFT JOIN "Account" ra ON ra."id" = r."authorId"
       WHERE r."status" = 'visible' AND (r."authorId" IS NULL OR ra."deletedAt" IS NULL)
-        AND ${between(Prisma.sql`r."createdAt"`, 2 * w, 0)} AND ${COUNTED_WORK}
+        AND ${between(Prisma.sql`r."createdAt"`, b.prev, b.end)} AND ${counted}
       UNION ALL
-      SELECT 'creators', ${counts(Prisma.sql`a."createdAt"`, w)}
+      SELECT 'creators', ${counts(Prisma.sql`a."createdAt"`, b)}
       FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE ${between(Prisma.sql`a."createdAt"`, 2 * w, 0)} AND ${CREATOR_ACCOUNT_GATE}`);
+      WHERE ${between(Prisma.sql`a."createdAt"`, b.prev, b.end)} AND ${CREATOR_ACCOUNT_GATE}`);
   }
 
-  /** Reads per finished day over both windows (zero days included), paired day by day: day i and day i - w. */
-  private async daily(w: number): Promise<TrendDayDto[]> {
+  /** Reads per finished day over both periods (zero days included), paired day by day: day i and day i - days. */
+  async daily(q: TrendsQuery): Promise<TrendDayDto[]> {
+    const b = boundsOf(q);
     const rows = await this.prisma.$queryRaw<{ day: string; reads: number }[]>(Prisma.sql`
       SELECT to_char(g.day, 'YYYY-MM-DD') AS day, coalesce(r.reads, 0)::int AS reads
-      FROM generate_series((${TODAY} - ${2 * w}::int)::timestamp, (${TODAY} - 1)::timestamp, interval '1 day') AS g(day)
+      FROM generate_series(${b.prev}::date::timestamp, (${b.end}::date - 1)::timestamp, interval '1 day') AS g(day)
       LEFT JOIN (
         SELECT ds."day", sum(ds."value") AS reads
         FROM "DailyStat" ds JOIN "Work" k ON k."id"::text = ds."dim"
-        WHERE ds."metric" = 'reads' AND ds."dim" <> '' AND ds."day" >= ${TODAY} - ${2 * w}::int AND ds."day" < ${TODAY} AND ${COUNTED_WORK}
+        WHERE ds."metric" = 'reads' AND ds."dim" <> '' AND ${between(Prisma.sql`ds."day"`, b.prev, b.end)} AND ${COUNTED_WORK}${workFilter(q)}
         GROUP BY ds."day"
       ) r ON r."day" = g.day::date
       ORDER BY g.day`);
-    return rows.slice(w).map((r, i) => ({ day: r.day, reads: r.reads, previous: rows[i]!.reads }));
+    return rows.slice(b.days).map((r, i) => ({ day: r.day, reads: r.reads, previous: rows[i]!.reads }));
   }
 
   /**
-   * Creators whose first published work (any credit, any work ever published) falls inside the window and whom the radar
+   * Creators whose first published work (any credit, any work ever published) falls inside the period and whom the radar
    * would show this viewer (its whole `talentGate`: a counted credit, at least one follower, no block either way),
-   * ranked by the follows they received inside the window.
+   * ranked by the follows they received inside the period. With a filter, only creators holding a counted credit on a
+   * matching work.
    */
-  private async newTalents(w: number, viewerId: string): Promise<NewTalentDto[]> {
+  async newTalents(q: TrendsQuery, viewerId: string): Promise<NewTalentDto[]> {
+    const b = boundsOf(q);
+    const filter = workFilter(q);
     const rows = await this.prisma.$queryRaw<
       { id: string; slug: string; name: string; avatar: string | null; city: string | null; roles: string[]; gained: number }[]
     >(Prisma.sql`
@@ -222,14 +244,14 @@ export class TrendsService {
         GROUP BY wc."accountId"
       )
       SELECT a."id", a."profileSlug" AS slug, a."displayName" AS name, a."avatar", p."city", p."creatorRoles" AS roles,
-             (SELECT count(*) FROM "Follow" f WHERE f."creatorId" = a."id" AND ${between(Prisma.sql`f."createdAt"`, w, 0)})::int AS gained,
+             (SELECT count(*) FROM "Follow" f WHERE f."creatorId" = a."id" AND ${between(Prisma.sql`f."createdAt"`, b.start, b.end)})::int AS gained,
              fi.at
       FROM first fi
       JOIN "Account" a ON a."id" = fi.id
       JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE ${between(Prisma.sql`fi.at`, w, 0)} AND ${talentGate(viewerId)}
+      WHERE ${between(Prisma.sql`fi.at`, b.start, b.end)} AND ${talentGate(viewerId)}${filter === Prisma.empty ? Prisma.empty : Prisma.sql` AND ${hasCredit(filter)}`}
       ORDER BY gained DESC, fi.at DESC, a."id"
-      LIMIT ${TREND_SHORT_LIMIT}`);
+      LIMIT ${q.limit}`);
     return rows.map((r) => ({
       creatorId: r.id,
       slug: r.slug,
@@ -241,28 +263,32 @@ export class TrendsService {
     }));
   }
 
-  /** The work page's count and average (works.service): visible reviews whose author is absent or not deleted. All time. */
-  private topRated(): Promise<TopRatedWorkDto[]> {
+  /** The work page's count and average (works.service): visible reviews whose author is absent or not deleted, posted in
+   *  the period (Task 36: every section follows it). */
+  topRated(q: TrendsQuery): Promise<TopRatedWorkDto[]> {
+    const b = boundsOf(q);
     return this.prisma.$queryRaw(Prisma.sql`
       SELECT k."id" AS "workId", k."slug", k."title", k."genre", count(*)::int AS reviews,
              ((avg(r."storyRating") + avg(r."artRating")) / 2)::float8 AS average
       FROM "Review" r JOIN "Work" k ON k."id" = r."workId" LEFT JOIN "Account" ra ON ra."id" = r."authorId"
-      WHERE r."status" = 'visible' AND (r."authorId" IS NULL OR ra."deletedAt" IS NULL) AND ${COUNTED_WORK}
+      WHERE r."status" = 'visible' AND (r."authorId" IS NULL OR ra."deletedAt" IS NULL)
+        AND ${between(Prisma.sql`r."createdAt"`, b.start, b.end)} AND ${COUNTED_WORK}${workFilter(q)}
       GROUP BY k."id"
       HAVING count(*) >= ${TOP_RATED_MIN_REVIEWS}
       ORDER BY average DESC, reviews DESC, k."id"
-      LIMIT ${TREND_SHORT_LIMIT}`);
+      LIMIT ${q.limit}`);
   }
 
-  /** Creators with a credit that counts, by French region (the radar's creator gates without its viewer part: a count, no
-   *  person shown; no follower asked either, the brief counts creators with a published work). A stock, not a window. */
-  private regions(): Promise<TalentRegionDto[]> {
+  /** Creators with a credit that counts (on a matching work when filtered), by French region (the radar's creator gates
+   *  without its viewer part: a count, no person shown; no follower asked either, the brief counts creators with a
+   *  published work). A stock, not a window: the period does not apply (the page says so). */
+  regions(q: TrendsQuery): Promise<TalentRegionDto[]> {
     return this.prisma.$queryRaw(Prisma.sql`
       SELECT p."region", count(*)::int AS creators
       FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
-      WHERE p."country" = 'FR' AND p."region" IS NOT NULL AND ${CREATOR_ACCOUNT_GATE} AND ${HAS_CREDIT}
+      WHERE p."country" = 'FR' AND p."region" IS NOT NULL AND ${CREATOR_ACCOUNT_GATE} AND ${hasCredit(workFilter(q))}
       GROUP BY p."region"
       ORDER BY creators DESC, p."region"
-      LIMIT ${TREND_REGIONS_LIMIT}`);
+      LIMIT ${q.limit}`);
   }
 }

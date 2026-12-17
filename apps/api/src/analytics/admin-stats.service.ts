@@ -1,12 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { AdminStats, AdminStatsDay, AdminStatsPublications } from '@encre-et-plume/shared';
+import { addDays, type AdminStats, type AdminStatsDay, type AdminStatsPublications, type TrendPeriod } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { PUBLIC_CONTENT, publicContentSql } from '../moderation/visibility';
 
 const DAY_MS = 86_400_000;
-const SERIES_DAYS = 30;
 const CACHE_TTL_S = 60;
 const METRICS = ['visits', 'uniques', 'reads', 'signups'] as const;
 const TOP_GENRES = 8;
@@ -14,6 +13,8 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
  * AD-7: read-only aggregates over existing tables and the F-23 `DailyStat` rollup (no second pipeline).
+ * Task 36: everything dated follows the page's period (series, publications, genres read, and the funnel as the cohort of
+ * accounts opened in it); the headline counts and the most read works are lifetime figures with no date to cut on.
  * ponytail: 60 s fail-open cache, the same `cached()` copy as HomeService; hoist it onto RedisService when migrating the copies.
  */
 @Injectable()
@@ -23,21 +24,23 @@ export class AdminStatsService {
     private readonly redis: RedisService,
   ) {}
 
-  async stats(): Promise<AdminStats> {
-    const key = 'admin:stats';
+  async stats(period: TrendPeriod): Promise<AdminStats> {
+    const key = `admin:stats:${period.from}:${period.to}`;
     const hit = await this.redis.get(key);
     if (hit) return JSON.parse(hit) as AdminStats;
-    const value = await this.compute();
+    const value = await this.compute(period);
     await this.redis.set(key, JSON.stringify(value), 'EX', CACHE_TTL_S);
     return value;
   }
 
-  async compute(now = new Date()): Promise<AdminStats> {
+  async compute(period: TrendPeriod, now = new Date()): Promise<AdminStats> {
     const alive = { deletedAt: null };
-    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const from = new Date(today.getTime() - SERIES_DAYS * DAY_MS);
+    // `today` = the end of the period, exclusive (the variable keeps its old name: before Task 36 it was always today).
+    const from = new Date(`${period.from}T00:00:00Z`);
+    const today = new Date(`${addDays(period.to, 1)}T00:00:00Z`);
+    const opened = { ...alive, createdAt: { gte: from, lt: today } };
     const publicWork = { work: PUBLIC_CONTENT };
-    const [users, works, readSum, contestsActive, openReports, resolvedReports, contributors, creators, publishedAuthors, topWorks, rows, genres, published] =
+    const [users, works, readSum, contestsActive, openReports, resolvedReports, registered, contributors, creators, publishedAuthors, topWorks, rows, genres, published] =
       await Promise.all([
         this.prisma.account.count({ where: alive }),
         this.prisma.work.count({ where: PUBLIC_CONTENT }),
@@ -45,9 +48,10 @@ export class AdminStatsService {
         this.prisma.contest.count({ where: { active: true, OR: [{ endsAt: null }, { endsAt: { gt: now } }] } }),
         this.prisma.report.count({ where: { status: { in: ['queued', 'reviewing'] } } }),
         this.prisma.report.count({ where: { status: { in: ['resolved', 'dismissed'] } } }),
-        this.prisma.account.count({ where: { ...alive, OR: [{ comments: { some: { status: 'visible' } } }, { reviews: { some: { status: 'visible' } } }] } }),
-        this.prisma.account.count({ where: { ...alive, OR: [{ workCredits: { some: publicWork } }, { illustrations: { some: PUBLIC_CONTENT } }] } }),
-        this.prisma.account.count({ where: { ...alive, workCredits: { some: publicWork } } }),
+        this.prisma.account.count({ where: opened }),
+        this.prisma.account.count({ where: { ...opened, OR: [{ comments: { some: { status: 'visible' } } }, { reviews: { some: { status: 'visible' } } }] } }),
+        this.prisma.account.count({ where: { ...opened, OR: [{ workCredits: { some: publicWork } }, { illustrations: { some: PUBLIC_CONTENT } }] } }),
+        this.prisma.account.count({ where: { ...opened, workCredits: { some: publicWork } } }),
         this.prisma.work.findMany({
           where: PUBLIC_CONTENT,
           orderBy: [{ readCount: 'desc' }, { id: 'asc' }],
@@ -95,7 +99,7 @@ export class AdminStatsService {
 
     const byDay = new Map<string, AdminStatsDay>();
     const pubs = new Map<string, AdminStatsPublications>();
-    for (let i = 0; i < SERIES_DAYS; i++) {
+    for (let i = 0; i < period.days; i++) {
       const day = new Date(from.getTime() + i * DAY_MS).toISOString().slice(0, 10);
       byDay.set(day, { day, visits: 0, uniques: 0, reads: 0, signups: 0 });
       pubs.set(day, { day, works: 0, chapters: 0, illustrations: 0 });
@@ -113,12 +117,13 @@ export class AdminStatsService {
     const signups = series.reduce((n, d) => n + d.signups, 0);
 
     return {
+      period,
       users,
       works,
       reads: readSum._sum.readCount ?? 0,
       contestsActive,
       reports: { open: openReports, resolved: resolvedReports },
-      funnel: { registered: users, contributors, creators, publishedAuthors },
+      funnel: { registered, contributors, creators, publishedAuthors },
       topWorks: topWorks.map((w) => {
         const c = comments.get(w.id) ?? 0;
         return { ...w, comments: c, interactionRate: w.readCount ? round1(((w.likeCount + w.favoriteCount + w.reviewCount + c) / w.readCount) * 100) : null };

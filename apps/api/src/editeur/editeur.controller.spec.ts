@@ -4,7 +4,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { EditeurController } from './editeur.controller';
 import { MyContractsController } from './my-contracts.controller';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
-import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { SessionGuard } from '../auth/guards/session.guard';
 
@@ -94,7 +94,16 @@ describe('GET /editeur/trends access (PE-5)', () => {
     const c = new EditeurController({} as never, {} as never, {} as never, trends as never, {} as never);
     await c.trendsDashboard({ accountId: 'ed-1' } as never, { window: '7' });
     await c.trendsDashboard({ accountId: 'ed-1' } as never, {});
-    expect(trends.trends.mock.calls).toEqual([[7, 'ed-1'], [30, 'ed-1']]);
+    expect(trends.trends.mock.calls.map(([q, viewer]) => [q.period.days, viewer])).toEqual([[7, 'ed-1'], [30, 'ed-1']]);
+  });
+
+  it('Task 36: the parsed query (period, filters, rows) reaches the service; a bad one is a 400 before any query', async () => {
+    const trends = { trends: jest.fn().mockResolvedValue({}) };
+    const c = new EditeurController({} as never, {} as never, {} as never, trends as never, {} as never);
+    await c.trendsDashboard({ accountId: 'ed-1' } as never, { from: '2026-01-01', to: '2026-01-31', genre: 'josei', format: 'manga', limit: '20' });
+    expect(trends.trends.mock.calls[0][0]).toMatchObject({ period: { from: '2026-01-01', to: '2026-01-31', days: 31 }, genres: ['Josei'], format: 'manga', limit: 20 });
+    expect(() => c.trendsDashboard({ accountId: 'ed-1' } as never, { window: '14' })).toThrow(BadRequestException);
+    expect(trends.trends).toHaveBeenCalledTimes(1);
   });
 });
 

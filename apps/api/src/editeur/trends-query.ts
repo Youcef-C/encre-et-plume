@@ -1,0 +1,42 @@
+import { BadRequestException } from '@nestjs/common';
+import { GENRES, TREND_FORMATS, TRENDS_LIMIT, TRENDS_LIMIT_MAX, trendPeriod, type TrendFormat, type TrendPeriod } from '@encre-et-plume/shared';
+
+/** Task 36: what a trends query asks for, validated. `genres` are the fr labels `Work.genre` stores. */
+export interface TrendsQuery {
+  period: TrendPeriod;
+  genreIds: string[];
+  genres: string[];
+  format: TrendFormat | null;
+  /** Rows of each ranked list. */
+  limit: number;
+}
+
+const KEYS = ['window', 'from', 'to', 'genre', 'format', 'limit'];
+const GENRE_FR = new Map(GENRES.map((g) => [g.id, g.fr]));
+
+/**
+ * GET /editeur/trends (and the admin exports): the period (`window` preset or `from`/`to`), the « Genre » filter (F-20
+ * vocabulary ids, comma separated), the « Format » filter and the ranked lists' depth (`limit`, capped at 50). Query values
+ * arrive as strings (no `transform` on the global pipe); anything else is a 400 with a French message.
+ */
+export function parseTrendsQuery(raw: Record<string, unknown>, now = new Date(), extraKeys: readonly string[] = []): TrendsQuery {
+  const q: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!KEYS.includes(k)) {
+      if (extraKeys.includes(k)) continue;
+      throw new BadRequestException(`Paramètre inconnu : ${k}.`);
+    }
+    if (typeof v !== 'string') throw new BadRequestException(`Paramètre invalide : ${k}.`);
+    q[k] = v;
+  }
+  const period = trendPeriod({ window: q['window'], from: q['from'], to: q['to'] }, now);
+  if (typeof period === 'string') throw new BadRequestException(period);
+  const genreIds = (q['genre'] ?? '').split(',').filter(Boolean);
+  const unknown = genreIds.find((id) => !GENRE_FR.has(id));
+  if (unknown) throw new BadRequestException(`Genre inconnu : ${unknown}.`);
+  const format = q['format'] || null;
+  if (format !== null && !(TREND_FORMATS as readonly string[]).includes(format)) throw new BadRequestException('Format inconnu.');
+  const limit = q['limit'] === undefined ? TRENDS_LIMIT : /^\d+$/.test(q['limit']) ? Number(q['limit']) : 0;
+  if (limit < 1) throw new BadRequestException('Nombre de lignes invalide.');
+  return { period, genreIds, genres: genreIds.map((id) => GENRE_FR.get(id)!), format: format as TrendFormat | null, limit: Math.min(limit, TRENDS_LIMIT_MAX) };
+}

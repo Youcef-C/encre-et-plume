@@ -10,6 +10,7 @@ vi.mock('../lib/api', () => api);
 
 const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(14 + i).padStart(2, '0')}`, visits: 10, uniques: 5, reads: 2, signups: 1 }));
 const stats: AdminStats = {
+  period: { from: '2026-11-14', to: '2026-12-13', days: 30, prevFrom: '2026-10-15', prevTo: '2026-11-13' },
   users: 1240, works: 87, reads: 52000, contestsActive: 2, reports: { open: 3, resolved: 11 },
   funnel: { registered: 1240, contributors: 310, creators: 124, publishedAuthors: 62 },
   topWorks: [{ id: 'w1', slug: 'neon-sutra', title: 'Néon Sutra', readCount: 9000, likeCount: 400, favoriteCount: 120, reviewCount: 30, comments: 80, interactionRate: 7.0 }],

@@ -16,7 +16,7 @@ import * as api from '../lib/api';
 import TrendsClient from '../components/espace-editeur/TrendsClient';
 
 const data = (over: Partial<TrendsResponse> = {}): TrendsResponse => ({
-  window: 30,
+  period: { from: '2026-11-17', to: '2026-12-16', days: 30, prevFrom: '2026-10-18', prevTo: '2026-11-16' },
   risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200, isNew: false }],
   acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340, isNew: false }],
   keyFigures: [

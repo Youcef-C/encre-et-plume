@@ -1,5 +1,4 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
-import { TREND_DEFAULT_WINDOW } from '@encre-et-plume/shared';
 import type {
   CatalogResponse,
   ContractDto,
@@ -12,7 +11,6 @@ import type {
   TalentsResponse,
   TalentWorksResponse,
   TrendsResponse,
-  TrendWindow,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -24,7 +22,7 @@ import { TalentsService } from './talents.service';
 import { ContractsService } from './contracts.service';
 import { TrendsService } from './trends.service';
 import { ContestsService } from '../contests/contests.service';
-import { TrendsQueryDto } from './dto/trends-query.dto';
+import { parseTrendsQuery } from './trends-query';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 import { rightsAllowWhere } from '../projects/rights';
 import { ScoutAddDto, SetVitrineDto } from './dto/vitrine.dto';
@@ -80,10 +78,12 @@ export class EditeurController {
     await this.service.unscout(req.accountId, workId);
   }
 
-  /** PE-5 / Task 34: rising genres, accelerating titles and the statistics around them (the viewer for the radar's block rule). Class default applies: verified editors only. */
+  /** PE-5 / Task 34: rising genres, accelerating titles and the statistics around them (the viewer for the radar's block rule).
+   *  Task 36: period (`window` preset or `from`/`to`), « Genre » / « Format » filters and `limit` (parseTrendsQuery). The
+   *  admin « Statistiques » page reads it too (an admin passes the class default). Class default applies: verified editors only. */
   @Get('trends')
-  trendsDashboard(@Req() req: AuthRequest, @Query() q: TrendsQueryDto): Promise<TrendsResponse> {
-    return this.trends.trends(q.window ? (Number(q.window) as TrendWindow) : TREND_DEFAULT_WINDOW, req.accountId);
+  trendsDashboard(@Req() req: AuthRequest, @Query() raw: Record<string, unknown>): Promise<TrendsResponse> {
+    return this.trends.trends(parseTrendsQuery(raw), req.accountId);
   }
 
   @Get('access')
