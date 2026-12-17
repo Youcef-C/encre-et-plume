@@ -637,8 +637,8 @@ h1, h2, h3, h4, h5, h6 {
 }
 /* ONE row highlight for every floating list (--menu-hover, one token for both themes). Listbox rows carry
    .ep-option, lit by the pointer (:hover) and by the keyboard-active option (data-active) alike; disabled rows stay flat. */
-.ep-menu-item:hover:not(:disabled):not([aria-disabled='true']),
-.ep-menu-item:focus-visible:not(:disabled):not([aria-disabled='true']),
+.ep-menu-item:hover:not(.ep-menu-item--danger):not(:disabled):not([aria-disabled='true']),
+.ep-menu-item:focus-visible:not(.ep-menu-item--danger):not(:disabled):not([aria-disabled='true']),
 .ep-option:hover:not([aria-disabled='true']),
 .ep-option:focus-visible:not([aria-disabled='true']),
 .ep-option[data-active='true']:not([aria-disabled='true']) {
