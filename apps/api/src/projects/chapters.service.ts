@@ -36,8 +36,8 @@ import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermissi
 import { QueueService } from '../queue/queue.service';
 import { CHAPTER_RELEASE_JOB, scheduleNextRelease, syncNextRelease, type ChapterReleaseJob } from './chapter-release';
 import { RIGHTS_PENDING_MESSAGE, commitChapterPublish } from './chapter-publish';
+import { afterChaptersOffline, takeChaptersOffline } from './chapter-unpublish';
 import { RedisService } from '../redis/redis.service';
-import { PUBLIC_LIST_CACHES } from '../moderation/visibility';
 
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
@@ -426,9 +426,9 @@ export class ChaptersService {
    * PUB-1 « Dépublier »: the leadership takes a published (or scheduled) chapter back to draft. Readers lose it
    * (the reader planches are dropped, rebuilt by the next publish; a pending release job finds a draft and does
    * nothing), the calendar and the bell's « nouveau chapitre » notices drop it. The last chapter online takes the
-   * œuvre out of the catalogue, sitemap and search (`Work.publishedAt`), which is what lets CS-16 delete the project.
-   * Earnings, reading history, comments and likes are untouched. The redesign's 5F rule holds server-side: a
-   * chapter is « irréversible pour les 24 premières heures ».
+   * œuvre out of the catalogue, sitemap and search (`Work.publishedAt`). The state change lives in chapter-unpublish.ts,
+   * shared with CS-16's delete. Earnings, reading history, comments and likes are untouched. The redesign's 5F rule
+   * holds server-side: a chapter is « irréversible pour les 24 premières heures ».
    */
   async unpublish(accountId: string, chapterId: string): Promise<void> {
     const chapter = (await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT })) as unknown as ChapterRow | null;
@@ -446,42 +446,12 @@ export class ChaptersService {
     }
     const workId = chapter.workId;
     await this.prisma.$transaction(async (tx) => {
-      // Same row lock as publish and CS-16 delete: the « anything still online? » read below cannot race them.
+      // Same row lock as publish and CS-16 delete: the « anything still online? » read cannot race them.
       const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
       if (locked.length === 0) throw new ConflictException('Ce projet a été supprimé.');
-      const { count } = await tx.chapter.updateMany({
-        where: { id: chapterId, status: chapter.status as 'published' | 'scheduled' },
-        data: { status: 'draft', announcedAt: null, announceDoneAt: null, rightsHeldAt: null, notifyFollowers: false },
-      });
-      if (!count) throw new ConflictException('Le chapitre a changé entre-temps, rechargez la page.');
-      // Derived from the board on publish; left behind, a later chapter delete would orphan them onto the work grid.
-      await tx.planche.deleteMany({ where: { chapterId } });
-      if (!(await tx.chapter.count({ where: { workId, status: { in: ['published', 'scheduled'] } } }))) {
-        // The first-publication date stays on the chapters (firstPublishedAt): a republish restores it (chapter-publish.ts).
-        await tx.work.update({ where: { id: workId }, data: { publishedAt: null } });
-        await tx.project.updateMany({ where: { workId }, data: { archivedPublishedAt: null } });
-      }
-      // AD-10 / « nothing consequential is silent »: the group's history (the GroupEvent trigger mirrors it to the log).
-      await tx.groupEvent.create({ data: { projectId: project.id, workId, actorId: accountId, kind: 'chapter_unpublished', after: { chapterNumber: chapter.number, title: chapter.title } } });
+      await takeChaptersOffline(tx, { projectId: project.id, workId, actorId: accountId }, [chapter]);
     });
-    await syncWorkChapterCount(this.prisma, workId);
-    await syncNextRelease(this.prisma, workId);
-    try {
-      const work = await this.prisma.work.findUnique({ where: { id: workId }, select: { slug: true } });
-      if (work) {
-        await this.redis.del(`work:${work.slug}`);
-        await this.redis.delByPattern(`work:${work.slug}:*`); // its chapter and planche lists
-      }
-      for (const pattern of PUBLIC_LIST_CACHES) await this.redis.delByPattern(pattern);
-    } catch (e) {
-      this.logger.error(`unpublish cache drop failed for ${workId}: ${(e as Error).message}`); // best-effort: the 60 s TTLs catch up
-    }
-    try {
-      // Literal type in the SQL so the partial index (refId WHERE type = 'release') serves it.
-      await this.prisma.$executeRaw`DELETE FROM "Notification" WHERE "type" = 'release' AND "refId" = ${chapterId}::uuid`;
-    } catch (e) {
-      this.logger.error(`release notices cleanup failed for ${chapterId}: ${(e as Error).message}`); // best-effort: the unpublish is committed
-    }
+    await afterChaptersOffline(this.prisma, this.redis, this.logger, workId, [chapterId]);
   }
 
   // ── DELETE /chapters/:id ───────────────────────────────────────────────────
