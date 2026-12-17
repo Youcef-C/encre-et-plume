@@ -59,6 +59,7 @@ function makePrisma() {
     follow: { findMany: jest.fn().mockResolvedValue([]) },
     releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
     shortlistEntry: { findMany: jest.fn().mockResolvedValue([]) },
+    scoutedWork: { findMany: jest.fn().mockResolvedValue([{ workId: 'w-1', addedAt: '2026-12-17T10:00:00.000Z' }]) }, // Task 24
     contractProposal: { findMany: jest.fn().mockResolvedValue([]) },
     subscription: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
@@ -271,7 +272,7 @@ describe('DataExportProcessor', () => {
   it('every new file lands in the archive and the README lists it', async () => {
     const zip = await archived();
     const readme = await zip.files['README.txt']!.async('string');
-    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json', 'sanctions.json', 'appeals.json', 'action-log.json']) {
+    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'reperees.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json', 'sanctions.json', 'appeals.json', 'action-log.json']) {
       expect(zip.files[f]).toBeDefined();
       expect(readme).toContain(f);
     }
@@ -302,6 +303,7 @@ describe('DataExportProcessor', () => {
     expect(prisma.report.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { reporterId: ACCOUNT_ID } }));
     expect(prisma.follow.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { followerId: ACCOUNT_ID } }));
     expect(prisma.shortlistEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { editorId: ACCOUNT_ID } }));
+    expect(prisma.scoutedWork.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { editorId: ACCOUNT_ID } }));
     expect(prisma.contractProposal.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } }));
   });
 

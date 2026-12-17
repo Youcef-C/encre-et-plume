@@ -33,6 +33,7 @@ export function parseCatalogQuery(raw: RawQuery): CatalogQuery {
     langue: allowlist(raw['langue'], CATALOG_LANGUAGES),
     tri: allowlistScalar(raw['tri'], CATALOG_TRIS) ?? 'populaires',
     page: clampPage(raw['page']),
+    reperees: raw['reperees'] === '1' || undefined, // Task 24: the controller honours it only for a viewer who may scout
   };
 }
 

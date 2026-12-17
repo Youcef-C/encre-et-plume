@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { TREND_DEFAULT_WINDOW } from '@encre-et-plume/shared';
 import type {
+  CatalogResponse,
   ContractDto,
   ContractsResponse,
   CreateContractResponse,
@@ -25,7 +26,7 @@ import { ContestsService } from '../contests/contests.service';
 import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 import { rightsAllowWhere } from '../projects/rights';
-import { SetVitrineDto } from './dto/vitrine.dto';
+import { ScoutAddDto, SetVitrineDto } from './dto/vitrine.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB; an admin passes too),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
@@ -51,6 +52,30 @@ export class EditeurController {
   @Put('vitrine')
   setVitrine(@Req() req: AuthRequest, @Body() dto: SetVitrineDto): Promise<EditorVitrineResponse> {
     return this.service.setVitrine(req.accountId, dto.workIds);
+  }
+
+  /** Task 24 « À repérer »: the publisher's own picks (paginated), the work page's toggle state, add and remove. Verified
+   *  editors and admins (class default). */
+  @Get('reperees')
+  scoutedList(@Req() req: AuthRequest, @Query('page') page?: string): Promise<CatalogResponse> {
+    return this.service.scouted(req.accountId, page);
+  }
+
+  @Get('reperees/:workId')
+  async scoutState(@Req() req: AuthRequest, @Param('workId', ParseUUIDPipe) workId: string): Promise<{ scouted: boolean }> {
+    return { scouted: await this.service.isScouted(req.accountId, workId) };
+  }
+
+  @Post('reperees')
+  async scout(@Req() req: AuthRequest, @Body() dto: ScoutAddDto): Promise<{ scouted: true }> {
+    await this.service.scout(req.accountId, dto.workId);
+    return { scouted: true };
+  }
+
+  @Delete('reperees/:workId')
+  @HttpCode(204)
+  async unscout(@Req() req: AuthRequest, @Param('workId', ParseUUIDPipe) workId: string): Promise<void> {
+    await this.service.unscout(req.accountId, workId);
   }
 
   /** PE-5: rising genres and accelerating titles. Class default applies: verified editors only. */

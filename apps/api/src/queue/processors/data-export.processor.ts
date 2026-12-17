@@ -105,6 +105,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  follows.json : les profils que vous suivez',
         '  release-follows.json : les œuvres dont vous suivez les sorties',
         '  shortlist.json : votre liste de talents (Espace édition)',
+        '  reperees.json : votre liste « À repérer » (Espace édition)',
         '  contracts.json : les propositions de contrat dont vous êtes partie, avec leur historique',
         '  subscriptions.json : vos abonnements de soutien (montants, dates)',
         '  donations.json : vos dons (montants, dates, message)',
@@ -181,7 +182,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
    */
   private async gatherSinceF14(accountId: string): Promise<Record<string, unknown[]>> {
     const p = this.prisma;
-    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals, actionLog, payouts, payoutMethod, payments] =
+    const [comments, reviews, reports, follows, releaseFollows, shortlist, scouted, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals, actionLog, payouts, payoutMethod, payments] =
       await Promise.all([
         p.comment.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, parentId: true, body: true, status: true, createdAt: true } }),
         p.review.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, workId: true, storyRating: true, artRating: true, text: true, status: true, createdAt: true, updatedAt: true } }),
@@ -191,6 +192,8 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         p.releaseFollow.findMany({ where: { accountId }, orderBy: { createdAt: 'desc' }, select: { workId: true, createdAt: true } }),
         // PE-3: the list it keeps as an editor. Being on someone's shortlist is never exposed to the talent.
         p.shortlistEntry.findMany({ where: { editorId: accountId }, orderBy: { addedAt: 'desc' }, select: { talentId: true, addedAt: true } }),
+        // Task 24: the works it put in « À repérer » as a publisher (private, never shown to the creators).
+        p.scoutedWork.findMany({ where: { editorId: accountId }, orderBy: { addedAt: 'desc' }, select: { workId: true, addedAt: true } }),
         p.contractProposal.findMany({
           where: { OR: [{ editorId: accountId }, { talentId: accountId }] },
           orderBy: { createdAt: 'desc' },
@@ -250,6 +253,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       'follows.json': follows,
       'release-follows.json': releaseFollows,
       'shortlist.json': shortlist,
+      'reperees.json': scouted,
       'contracts.json': contracts,
       'subscriptions.json': subscriptions,
       'donations.json': donations,

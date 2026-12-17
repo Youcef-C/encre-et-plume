@@ -63,6 +63,8 @@ export interface CatalogQuery {
   langue: CatalogLanguage[];
   tri: CatalogTri; // default 'populaires'
   page: number; // 1-based, clamped >= 1
+  /** Task 24 « Repérées » (`reperees=1`): the viewer's own « À repérer » picks. Honoured only for a verified editor or an admin. */
+  reperees?: boolean;
 }
 
 /** One catalog card. `genre` is the display fr label (not the facet id). */

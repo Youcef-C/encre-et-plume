@@ -83,6 +83,7 @@ function makePrisma() {
     follow: makeTxModel('follow'),
     releaseFollow: makeTxModel('releaseFollow'),
     shortlistEntry: makeTxModel('shortlistEntry'),
+    scoutedWork: makeTxModel('scoutedWork'), // Task 24
     contestEntry: makeTxModel('contestEntry'),
     contestVote: makeTxModel('contestVote'),
     donation: makeTxModel('donation'),
@@ -533,6 +534,11 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.follow.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ followerId: ACCOUNT_ID }, { creatorId: ACCOUNT_ID }] } });
     expect(prisma._tx.releaseFollow.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
     expect(prisma._tx.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } });
+  });
+
+  it('Task 24: its private « À repérer » list as a publisher is deleted', async () => {
+    await run();
+    expect(prisma._tx.scoutedWork!.deleteMany).toHaveBeenCalledWith({ where: { editorId: ACCOUNT_ID } });
   });
 
   it('PUB-7: votes deleted; its contest entries KEPT, running contests included (owner 2026-12-15: a co-author withdraws it)', async () => {

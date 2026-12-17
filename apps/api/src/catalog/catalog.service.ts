@@ -10,6 +10,9 @@ import { rightsAllowWhere } from '../projects/rights';
 // Round-2: vocabulary entries flagged `mature:true`, as fr labels (Work.genre/themes store fr).
 const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
 
+/** Task 24: what a publisher may scout. Public, and not withdrawn from the editor space by its group (CS-11). */
+export const SCOUTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('espace_editeurs') };
+
 const EDITOR_PICKS_RAIL = 12; // ponytail: the rail's cap; paginate if the vitrines ever outgrow one column
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 like events will invalidate instead of waiting out the TTL.
 
@@ -24,10 +27,12 @@ export class CatalogService {
     private readonly redis: RedisService,
   ) {}
 
-  async findWorks(query: CatalogQuery): Promise<CatalogResponse> {
+  /** `scoutedBy` (Task 24): only that publisher's « À repérer » picks, read live (personal, never cached). */
+  async findWorks(query: CatalogQuery, scoutedBy?: string): Promise<CatalogResponse> {
     const cacheKey = `catalog:list:${JSON.stringify(query)}`;
-    return this.cached(cacheKey, async () => {
+    const run = async () => {
       const where = buildWhere(query);
+      if (scoutedBy) Object.assign(where, SCOUTABLE, { scoutedBy: { some: { editorId: scoutedBy } } });
       const orderBy = buildOrderBy(query.tri);
       const skip = (query.page - 1) * CATALOG_PAGE_SIZE;
 
@@ -43,7 +48,14 @@ export class CatalogService {
         pageSize: CATALOG_PAGE_SIZE,
         totalPages: Math.ceil(total / CATALOG_PAGE_SIZE),
       };
-    });
+    };
+    return scoutedBy ? run() : this.cached(cacheKey, run);
+  }
+
+  /** Task 24: may this account filter on « Repérées »? RolesGuard's rule for the publisher space, read from the DB. */
+  async mayScout(accountId: string): Promise<boolean> {
+    const a = await this.prisma.account.findUnique({ where: { id: accountId }, select: { role: true, verified: true } });
+    return a?.role === 'admin' || (a?.role === 'editor' && a.verified);
   }
 
   /** GET /catalog/trending — top-3 "En vogue cette semaine" (same ordering as HomeService, take 3). */
@@ -195,7 +207,7 @@ interface WorkRow {
   audienceRating: string;
 }
 
-function mapToCard(w: WorkRow): CatalogWorkCard {
+export function mapToCard(w: WorkRow): CatalogWorkCard {
   return {
     id: w.id,
     slug: w.slug,

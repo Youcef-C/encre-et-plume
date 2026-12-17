@@ -140,3 +140,50 @@ describe('Task 23: every publisher-space and moderation-desk route admits an adm
     await expect(pass(RedactionController, h, { role: 'editor', verified: true })).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
+
+describe('Task 24 « À repérer » routes', () => {
+  const proto = EditeurController.prototype;
+  const handlers = () => [proto.scoutedList, proto.scoutState, proto.scout, proto.unscout];
+  const guardFor = (handler: unknown, account: { role: string; verified: boolean }) => {
+    const prisma = { account: { findUniqueOrThrow: jest.fn().mockResolvedValue(account) } };
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => ({ accountId: 'a1' }) }),
+      getHandler: () => handler,
+      getClass: () => EditeurController,
+    } as unknown as ExecutionContext;
+    return new RolesGuard(new Reflector(), prisma as never).canActivate(ctx);
+  };
+
+  it('keep the verified-editor default (no opt-out)', () => {
+    for (const h of handlers()) expect(new Reflector().getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
+  });
+
+  it('refuse an unverified editor and a member, admit a verified editor and an admin', async () => {
+    for (const h of handlers()) {
+      await expect(guardFor(h, { role: 'editor', verified: false })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(guardFor(h, { role: 'utilisateur', verified: true })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(guardFor(h, { role: 'maintainer', verified: true })).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(guardFor(h, { role: 'editor', verified: true })).resolves.toBe(true);
+      await expect(guardFor(h, { role: 'admin', verified: false })).resolves.toBe(true);
+    }
+  });
+
+  it('act on the session account only', async () => {
+    const service = {
+      scouted: jest.fn().mockResolvedValue({ items: [], total: 0, page: 2, pageSize: 12, totalPages: 0 }),
+      isScouted: jest.fn().mockResolvedValue(true),
+      scout: jest.fn().mockResolvedValue(undefined),
+      unscout: jest.fn().mockResolvedValue(undefined),
+    };
+    const c = new EditeurController(service as never, {} as never, {} as never, {} as never, {} as never);
+    const req = { accountId: 'ed-1' } as never;
+    await c.scoutedList(req, '2');
+    expect(service.scouted).toHaveBeenCalledWith('ed-1', '2');
+    await expect(c.scoutState(req, 'w-1')).resolves.toEqual({ scouted: true });
+    expect(service.isScouted).toHaveBeenCalledWith('ed-1', 'w-1');
+    await expect(c.scout(req, { workId: 'w-1' })).resolves.toEqual({ scouted: true });
+    expect(service.scout).toHaveBeenCalledWith('ed-1', 'w-1');
+    await c.unscout(req, 'w-1');
+    expect(service.unscout).toHaveBeenCalledWith('ed-1', 'w-1');
+  });
+});
