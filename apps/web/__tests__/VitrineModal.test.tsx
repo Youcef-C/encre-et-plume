@@ -27,12 +27,62 @@ describe('VitrineModal', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Remplacer le 2ᵉ emplacement' }));
     await user.type(within(dialog).getByLabelText('Chercher une série'), 'fil');
     await waitFor(() => expect(vi.mocked(api.getCatalog).mock.calls.at(-1)![0].get('q')).toBe('fil'));
-    // A series already in the vitrine is not offered twice.
-    expect(within(dialog).queryByRole('button', { name: 'Placer Quai nord' })).toBeNull();
-    await user.click(await within(dialog).findByRole('button', { name: 'Placer Le Fil de sel' }));
+    // A series already in the vitrine reads « Ajouté » and cannot be placed twice.
+    await user.click(await within(dialog).findByRole('button', { name: 'Ajouter Le Fil de sel' }));
     await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
     expect(api.setMyVitrine).toHaveBeenCalledWith(['w1', 'w9']);
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it('each result is one readable row: thumbnail, bold title, genre and chapters, badges, and an « Ajouter » / « Ajouté » state', async () => {
+    vi.mocked(api.getCatalog).mockResolvedValue({
+      items: [{ ...card('w9', 'Le Fil de sel'), is18plus: true, complete: true, chapterCount: 12 }, card('w1', 'Quai nord')],
+      total: 2, page: 1, pageSize: 12, totalPages: 1,
+    });
+    const user = userEvent.setup();
+    render(<VitrineModal initial={[slot('w1', 'Quai nord')]} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Remplacer le 2ᵉ emplacement' }));
+    await user.type(screen.getByLabelText('Chercher une série'), 'a');
+    const list = await screen.findByRole('list', { name: 'Résultats de la recherche' });
+    const [fil, quai] = within(list).getAllByRole('listitem');
+    expect(within(fil).getByText('Le Fil de sel').tagName).toBe('B');
+    expect(fil).toHaveTextContent('Seinen 12 chapitres');
+    expect(within(fil).getByText('18+')).toBeInTheDocument();
+    expect(within(fil).getByText('Complet')).toBeInTheDocument();
+    expect(within(fil).getByRole('button', { name: 'Ajouter Le Fil de sel' })).toHaveTextContent('Ajouter');
+    expect(fil).toHaveClass('ep-row-hover');
+    // Already in the vitrine: a plain « Ajouté » state, no second « Ajouter ».
+    expect(within(quai).queryByRole('button')).toBeNull();
+    expect(quai).toHaveTextContent('Ajouté');
+    expect(within(quai).queryByText('18+')).toBeNull();
+    // The list scrolls inside the modal, never the page.
+    expect(list).toHaveStyle({ overflowY: 'auto' });
+  });
+
+  it('says it is searching, then « Aucun résultat » when nothing matches', async () => {
+    let answer: (v: unknown) => void = () => {};
+    vi.mocked(api.getCatalog).mockImplementation(() => new Promise((r) => (answer = r)) as never);
+    const user = userEvent.setup();
+    render(<VitrineModal initial={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Remplacer le 1ᵉʳ emplacement' }));
+    await user.type(screen.getByLabelText('Chercher une série'), 'zz');
+    expect(await screen.findByRole('status')).toHaveTextContent('Recherche…');
+    await waitFor(() => expect(api.getCatalog).toHaveBeenCalled());
+    answer({ items: [], total: 0, page: 1, pageSize: 12, totalPages: 0 });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Aucun résultat'));
+  });
+
+  it('is keyboard reachable: Tab from the search reaches « Ajouter », Enter places the series', async () => {
+    const user = userEvent.setup();
+    render(<VitrineModal initial={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Remplacer le 1ᵉʳ emplacement' }));
+    await user.type(screen.getByLabelText('Chercher une série'), 'fil');
+    await screen.findByRole('button', { name: 'Ajouter Le Fil de sel' });
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Ajouter Le Fil de sel' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Le Fil de sel')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Chercher une série')).toBeNull();
   });
 
   it('« Retirer » frees a slot; the remaining ones keep their order', async () => {

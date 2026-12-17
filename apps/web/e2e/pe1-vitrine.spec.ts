@@ -44,7 +44,7 @@ test('the editor replaces a slot from a search and the vitrine shows the saved s
   const dialog = page.getByRole('dialog', { name: 'Modifier la vitrine' });
   await dialog.getByRole('button', { name: 'Remplacer le 2ᵉ emplacement' }).click();
   await dialog.getByLabel('Chercher une série').fill('fil');
-  await dialog.getByRole('button', { name: 'Placer Le Fil de sel' }).click();
+  await dialog.getByRole('button', { name: 'Ajouter Le Fil de sel' }).click();
   await dialog.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(dialog).toHaveCount(0);
   expect(puts).toEqual([{ workIds: ['quai-nord', 'fil-de-sel'] }]);
