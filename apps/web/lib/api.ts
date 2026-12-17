@@ -1955,11 +1955,16 @@ export const heartComment = (id: string, on: boolean): Promise<CommentHeartRespo
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
 
 // ─── PE-1 editor space access ─────────────────────────────────────────────────
-import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto, TalentsResponse, TrendWindow, TrendsResponse } from '@encre-et-plume/shared';
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorialLineDto, EditorVerificationRequestDto, TalentsResponse, TrendWindow, TrendsResponse } from '@encre-et-plume/shared';
 
 /** PE-2: the talent radar (verified editors only). */
 export const getTalents = (query: URLSearchParams): Promise<TalentsResponse> =>
   request<TalentsResponse>(`/editeur/talents${query.toString() ? `?${query.toString()}` : ''}`);
+
+/** Task 33: the publisher's own editorial line (the radar's « ligne éditoriale » score), and the complete new set. */
+export const getEditorialLine = (): Promise<EditorialLineDto> => request<EditorialLineDto>('/editeur/editorial-line');
+export const setEditorialLine = (tags: string[]): Promise<EditorialLineDto> =>
+  request<EditorialLineDto>('/editeur/editorial-line', { method: 'PUT', body: JSON.stringify({ tags }) });
 
 /** PE-5: rising genres and accelerating titles over a 7 or 30 day window (verified editors only). */
 export const getTrends = (window: TrendWindow): Promise<TrendsResponse> =>

@@ -6,6 +6,8 @@
 // PE-3: the « Shortlist » star toggles each row; the same component renders the shortlist view
 // (view="shortlist", /espace-editeur/shortlist). PE-4: « Proposer un contrat » opens the contract modal;
 // ink (dark) like the redesign's row action « Contacter », red stays the page's states.
+// Task 33: the radar opens on « Votre ligne éditoriale » (EditorialLineBand), the line its compatibility reads; the
+// metric explains itself (InfoTip) and reads « À définir » until a line exists.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -25,6 +27,8 @@ import OnBrandSelect from '../form/OnBrandSelect';
 import { ArrowUpIcon, BrushIcon, PenNibIcon, StarIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import ContractProposalModal from '../contrats/ContractProposalModal';
+import InfoTip from '../InfoTip';
+import EditorialLineBand from './EditorialLineBand';
 import './espace-editeur.css';
 
 const SORT_LABEL: Record<TalentSort, string> = { growth: 'croissance', abonnes: 'abonnés', works: 'œuvres complètes' };
@@ -35,18 +39,31 @@ const plural = (n: number, one: string, many: string) => `${fmt(n)} ${n > 1 ? ma
 
 const metricLabel = { fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700 } as const;
 
-function Metric({ label, children, aria }: { label: string; children: React.ReactNode; aria?: string }) {
+function Metric({ label, children, aria, tip }: { label: string; children: React.ReactNode; aria?: string; tip?: React.ReactNode }) {
   return (
     <span className="tr-metric" role={aria ? "group" : undefined} aria-label={aria}>
-      <span aria-hidden={aria ? true : undefined} style={metricLabel}>{label}</span>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+        <span aria-hidden={aria ? true : undefined} style={metricLabel}>{label}</span>
+        {/* A short box: the tip's 20px button must not push this value below its neighbours'. */}
+        {tip && <span style={{ display: 'inline-flex', alignItems: 'center', height: 12 }}>{tip}</span>}
+      </span>
       <b aria-hidden={aria ? true : undefined} style={{ fontSize: 14 }}>{children}</b>
     </span>
   );
 }
 
-function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void; onPropose: () => void }) {
+const LINE_TIP = (
+  <InfoTip label="Comment se calcule la ligne éditoriale">
+    Part des genres et étiquettes de votre ligne éditoriale que couvrent les œuvres publiées et le profil de cette personne.
+  </InfoTip>
+);
+const defineClass = 'ep-btn-compact ep-btn-compact--secondary ed-tap';
+
+/** `onDefine` opens the radar's editorial-line editor; without it (the shortlist) « À définir » leads to the radar. */
+function TalentRow({ t, on, busy, onToggle, onPropose, onDefine }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void; onPropose: () => void; onDefine?: () => void }) {
   const Icon = t.role === 'dessinateur' ? BrushIcon : PenNibIcon;
   const growth = t.growth30d;
+  const score = t.editorialCompatibility;
   return (
     <li className="ed-row tr-row">
       <span aria-hidden="true" style={dotAvatar(44, t.avatar)} />
@@ -74,9 +91,15 @@ function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boo
           </span>
         </Metric>
         <Metric label="œuvres complètes">{plural(t.completedWorks, 'œuvre', 'œuvres')}</Metric>
-        {t.editorialCompatibility !== null && (
-          <Metric label="ligne éditoriale" aria={`Compatibilité avec votre ligne éditoriale : ${t.editorialCompatibility} pour cent`}>
-            {t.editorialCompatibility} %
+        {score !== null ? (
+          <Metric label="ligne éditoriale" tip={LINE_TIP} aria={`Compatibilité avec votre ligne éditoriale : ${score} pour cent`}>
+            {score} %
+          </Metric>
+        ) : (
+          <Metric label="ligne éditoriale" tip={LINE_TIP}>
+            {onDefine
+              ? <button type="button" className={defineClass} onClick={onDefine}>À définir</button>
+              : <Link href="/espace-editeur/talents" className={defineClass} style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>À définir</Link>}
           </Metric>
         )}
       </span>
@@ -116,6 +139,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [proposing, setProposing] = useState<TalentDto | null>(null);
+  const [editingLine, setEditingLine] = useState(false);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(null), 4000);
@@ -210,6 +234,8 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
             </button>
           </div>
 
+          {!isShortlist && <EditorialLineBand editing={editingLine} onEditingChange={setEditingLine} onSaved={feed.retry} />}
+
           {feed.state === 'loading' && !shown?.items.length && (
             <ul role="status" aria-label="Chargement des talents" className="ep-skeleton-delayed" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {Array.from({ length: 5 }).map((_, i) => (
@@ -245,6 +271,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
                     busy={!!busy[t.creatorId]}
                     onToggle={() => toggle(t)}
                     onPropose={() => setProposing(t)}
+                    onDefine={isShortlist ? undefined : () => setEditingLine(true)}
                   />
                 ))}
               </ul>

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { TalentDto, TalentsResponse } from '@encre-et-plume/shared';
 
-vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTalents: vi.fn(), getShortlist: vi.fn(), addToShortlist: vi.fn(), removeFromShortlist: vi.fn(), proposeContract: vi.fn() }));
+vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTalents: vi.fn(), getShortlist: vi.fn(), getEditorialLine: vi.fn(), setEditorialLine: vi.fn(), addToShortlist: vi.fn(), removeFromShortlist: vi.fn(), proposeContract: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
     <a href={href} {...rest}>{children}</a>
@@ -26,6 +26,8 @@ beforeEach(() => {
   vi.mocked(api.getShortlist).mockReset();
   vi.mocked(api.addToShortlist).mockReset();
   vi.mocked(api.removeFromShortlist).mockReset();
+  vi.mocked(api.getEditorialLine).mockReset().mockResolvedValue({ tags: ['Seinen'], profileTags: [] });
+  vi.mocked(api.setEditorialLine).mockReset();
 });
 
 describe('TalentRadarClient (PE-2)', () => {
@@ -64,11 +66,25 @@ describe('TalentRadarClient (PE-2)', () => {
     expect(screen.queryByText('Espace édition')).toBeNull();
   });
 
-  it('hides the compatibility when the editor declared no editorial line', async () => {
+  it('Task 33: the « ligne éditoriale » metric explains itself with the shared InfoTip', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    await user.hover(await screen.findByRole('button', { name: 'Comment se calcule la ligne éditoriale' }));
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      'Part des genres et étiquettes de votre ligne éditoriale que couvrent les œuvres publiées et le profil de cette personne.',
+    );
+  });
+
+  it('Task 33: with no editorial line the cell reads « À définir », which opens the editor', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getEditorialLine).mockResolvedValue({ tags: [], profileTags: [] });
     vi.mocked(api.getTalents).mockResolvedValue(page([talent({ editorialCompatibility: null })]));
     render(<TalentRadarClient />);
-    await screen.findByRole('link', { name: 'Yuki Moreau' });
-    expect(screen.queryByText('ligne éditoriale')).not.toBeInTheDocument();
+    const row = (await screen.findByRole('link', { name: 'Yuki Moreau' })).closest('li')!;
+    expect(within(row).getByText('ligne éditoriale')).toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'À définir' }));
+    expect(screen.getByRole('combobox', { name: 'Ajouter un genre ou une étiquette' })).toHaveFocus();
   });
 
   it('toggles the sort direction and refetches', async () => {
@@ -117,6 +133,98 @@ describe('TalentRadarClient (PE-2)', () => {
     await screen.findByText('Page 1 sur 3');
     await userEvent.click(screen.getByRole('button', { name: 'Suivant' }));
     await waitFor(() => expect(lastQuery().get('page')).toBe('2'));
+  });
+});
+
+describe('TalentRadarClient editorial line (Task 33)', () => {
+  const band = async () => screen.findByRole('region', { name: 'Votre ligne éditoriale' });
+
+  it('the band shows the chosen genres and tags as chips', async () => {
+    vi.mocked(api.getEditorialLine).mockResolvedValue({ tags: ['Seinen', 'Josei'], profileTags: ['Action'] });
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const b = await band();
+    expect(await within(b).findByText('Seinen')).toBeInTheDocument();
+    expect(within(b).getByText('Josei')).toBeInTheDocument();
+    expect(within(b).queryByText('Action')).not.toBeInTheDocument();
+    expect(within(b).queryByRole('button', { name: 'Retirer Seinen' })).not.toBeInTheDocument(); // read mode
+    expect(within(b).queryByText('Repris de vos étiquettes de profil, à ajuster.')).not.toBeInTheDocument();
+  });
+
+  it('the editor saves the new line, then the list refetches', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getEditorialLine).mockResolvedValue({ tags: ['Seinen', 'Josei'], profileTags: [] });
+    vi.mocked(api.setEditorialLine).mockResolvedValue({ tags: ['Seinen', 'Shōnen'], profileTags: [] });
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const b = await band();
+    await user.click(await within(b).findByRole('button', { name: 'Modifier' }));
+    await user.click(within(b).getByRole('button', { name: 'Retirer Josei' }));
+    await user.type(within(b).getByRole('combobox', { name: 'Ajouter un genre ou une étiquette' }), 'Shonen{Enter}');
+    const fetches = vi.mocked(api.getTalents).mock.calls.length;
+    await user.click(within(b).getByRole('button', { name: 'Enregistrer' }));
+    expect(api.setEditorialLine).toHaveBeenCalledWith(['Seinen', 'Shōnen']);
+    await waitFor(() => expect(vi.mocked(api.getTalents).mock.calls.length).toBe(fetches + 1));
+    expect(within(b).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(b).getByText('Shōnen')).toBeInTheDocument();
+  });
+
+  it('Annuler drops the draft', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const b = await band();
+    await user.click(await within(b).findByRole('button', { name: 'Modifier' }));
+    await user.click(within(b).getByRole('button', { name: 'Retirer Seinen' }));
+    await user.click(within(b).getByRole('button', { name: 'Annuler' }));
+    expect(within(b).getByText('Seinen')).toBeInTheDocument();
+    expect(api.setEditorialLine).not.toHaveBeenCalled();
+  });
+
+  it('a failed save keeps the editor open with an error', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.setEditorialLine).mockRejectedValue({ statusCode: 400, message: 'x' });
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const b = await band();
+    await user.click(await within(b).findByRole('button', { name: 'Modifier' }));
+    await user.click(within(b).getByRole('button', { name: 'Enregistrer' }));
+    expect(await within(b).findByRole('alert')).toHaveTextContent("Impossible d'enregistrer votre ligne éditoriale.");
+    expect(within(b).getByRole('combobox')).toBeInTheDocument();
+  });
+
+  it('while the line is empty it is prefilled from the profile tags, with a note', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getEditorialLine).mockResolvedValue({ tags: [], profileTags: ['Seinen', 'Action'] });
+    vi.mocked(api.setEditorialLine).mockResolvedValue({ tags: ['Seinen', 'Action'], profileTags: ['Seinen', 'Action'] });
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const b = await band();
+    expect(await within(b).findByText('Repris de vos étiquettes de profil, à ajuster.')).toBeInTheDocument();
+    await user.click(within(b).getByRole('button', { name: 'Modifier' }));
+    expect(within(b).getByRole('button', { name: 'Retirer Seinen' })).toBeInTheDocument();
+    expect(within(b).getByRole('button', { name: 'Retirer Action' })).toBeInTheDocument();
+    expect(within(b).getByText('Repris de vos étiquettes de profil, à ajuster.')).toBeInTheDocument();
+    await user.click(within(b).getByRole('button', { name: 'Enregistrer' }));
+    expect(api.setEditorialLine).toHaveBeenCalledWith(['Seinen', 'Action']);
+    await waitFor(() => expect(within(b).queryByText('Repris de vos étiquettes de profil, à ajuster.')).not.toBeInTheDocument());
+  });
+
+  it('empty state when neither a line nor profile tags exist, with the same « Modifier »', async () => {
+    vi.mocked(api.getEditorialLine).mockResolvedValue({ tags: [], profileTags: [] });
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent({ editorialCompatibility: null })]));
+    render(<TalentRadarClient />);
+    const b = await band();
+    expect(await within(b).findByText('Définissez votre ligne éditoriale pour voir la compatibilité des talents.')).toBeInTheDocument();
+    expect(within(b).getByRole('button', { name: 'Modifier' })).toBeInTheDocument();
+  });
+
+  it('the shortlist view has no band; its « À définir » leads to the radar', async () => {
+    vi.mocked(api.getShortlist).mockResolvedValue(page([talent({ editorialCompatibility: null, shortlisted: true })]));
+    render(<TalentRadarClient view="shortlist" />);
+    expect(await screen.findByRole('link', { name: 'À définir' })).toHaveAttribute('href', '/espace-editeur/talents');
+    expect(screen.queryByRole('region', { name: 'Votre ligne éditoriale' })).not.toBeInTheDocument();
+    expect(api.getEditorialLine).not.toHaveBeenCalled();
   });
 });
 
