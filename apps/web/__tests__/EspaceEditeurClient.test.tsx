@@ -196,7 +196,8 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(heading.compareDocumentPosition(suggestion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // A pick is not suggested again, and only the picks carry « Retirer ».
     expect(within(section).getAllByRole('link', { name: 'Lire, Lune rouge' })).toHaveLength(1);
-    expect(within(section).getByRole('button', { name: "Retirer d'À repérer, Lune rouge" })).toBeInTheDocument();
+    // CLAUDE.md: a removal always uses the danger intent.
+    expect(within(section).getByRole('button', { name: "Retirer d'À repérer, Lune rouge" })).toHaveClass('ep-btn-compact--danger');
     expect(within(section).queryByRole('button', { name: "Retirer d'À repérer, Marée noire" })).toBeNull();
     expect(within(section).getByRole('button', { name: 'Contacter, Lune rouge' })).toBeInTheDocument();
   });

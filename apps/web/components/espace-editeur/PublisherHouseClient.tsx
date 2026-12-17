@@ -59,6 +59,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
   const [busy, setBusy] = useState<'name' | 'info' | 'logo' | null>(null);
   const [error, setError] = useState<{ at: 'name' | 'site' | 'info' | 'logo'; message: string } | null>(null);
   const [logoKey, setLogoKey] = useState(0);
+  const [confirmLogo, setConfirmLogo] = useState(false); // « Retirer le logo » asks first, like the avatar's « Retirer »
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
@@ -76,7 +77,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
       const { house: next } = await call();
       if (next) {
         setHouse(next);
-        setName(next.name);
+        if (what === 'name') setName(next.name); // a site or logo save keeps a name typed but not sent yet
       }
       say(done);
       return true;
@@ -103,6 +104,7 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
   };
   const removeLogo = async () => {
     if (await run('logo', () => api.updatePublisherHouse({ logoMediaId: null }), 'Logo retiré.')) setLogoKey((k) => k + 1);
+    setConfirmLogo(false);
   };
 
   return (
@@ -209,11 +211,24 @@ function HouseForm({ initial }: { initial: PublisherHouseDto }) {
           currentUrl={house.logoUrl}
           onUploaded={(m) => void run('logo', () => api.updatePublisherHouse({ logoMediaId: m.id }), 'Logo enregistré.')}
         />
-        {house.logoUrl && (
+        {house.logoUrl && !confirmLogo && (
           <div>
-            <button type="button" className="ep-btn-danger-outline" disabled={busy !== null} {...lock} onClick={() => void removeLogo()} style={tap}>
+            <button type="button" className="ep-btn-danger-outline" disabled={busy !== null} {...lock} onClick={() => setConfirmLogo(true)} style={tap}>
               Retirer le logo
             </button>
+          </div>
+        )}
+        {house.logoUrl && confirmLogo && (
+          <div style={{ padding: '10px 12px', border: '1px solid var(--red)', borderRadius: 4, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 13, flex: 1 }}>Retirer le logo ?</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="ep-btn-secondary" disabled={busy !== null} onClick={() => setConfirmLogo(false)} style={tap}>
+                Non
+              </button>
+              <button type="button" className="ep-btn-danger" disabled={busy !== null} {...lock} onClick={() => void removeLogo()} style={tap}>
+                {busy === 'logo' ? 'Retrait…' : 'Oui, retirer'}
+              </button>
+            </div>
           </div>
         )}
         {error?.at === 'logo' && (

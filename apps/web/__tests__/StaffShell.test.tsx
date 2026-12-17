@@ -100,6 +100,8 @@ describe('StaffShell', () => {
     const css = readFileSync(join(__dirname, '../components/staff/staff-shell.css'), 'utf8');
     expect(css).toMatch(/\.adm-nav-link:not\(\[aria-current="page"\]\):hover,\s*\.adm-nav-link:not\(\[aria-current="page"\]\):focus-visible\s*\{\s*background: var\(--menu-hover\);/);
     expect(css).toMatch(/\.adm-nav-link \{[^}]*cursor: pointer;/);
+    // T23 #6: inside the full-width shell a publisher page is not capped at 1280px (it drifted from the admin pages).
+    expect(css).toMatch(/\.adm-content \.ed-root \{ max-width: none !important; \}/);
     expect(css).toMatch(/\.adm-nav-link\[aria-current="page"\] \{ background: var\(--ink\); color: var\(--paper\); \}/);
   });
 

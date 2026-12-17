@@ -121,6 +121,8 @@ describe('CalendrierClient (DR-15)', () => {
     expect(screen.queryByText(/^\d\d:\d\d$/)).not.toBeInTheDocument();
     const css = readFileSync(resolve(__dirname, '../components/calendrier/calendrier.css'), 'utf8');
     expect(css).toMatch(/min-width: 1024px\) \{[^@]*\.ep-cal-week \{ grid-template-columns: repeat\(7, minmax\(0, 1fr\)\)/);
+    // Touch: the contest bands and the « Concours » lines reach 44px like the release rows.
+    expect(css).toMatch(/@media \(pointer: coarse\) \{ \.ep-cal-link, \.ep-cal-cline \{ min-height: 44px; \} \.ep-cal-band \{ height: 44px; \} \}/);
   });
 
   it('month view: a count per day on the grid, choosing a day lists its releases as rows under it', async () => {
@@ -188,6 +190,9 @@ describe('CalendrierClient contest bands (DR-15)', () => {
     await waitFor(() => expect(screen.getAllByTestId('cal-band').length).toBeGreaterThan(1));
     const bands = screen.getAllByTestId('cal-band');
     expect(bands[1]).toHaveAttribute('data-col', '1');
-    expect(bands[1]).toHaveTextContent('↳');
+    // The continuation is marked by the shared chevron icon, never the « ↳ » glyph (CLAUDE.md glyph rule).
+    expect(bands[1].querySelector('.ep-cal-cont')).not.toBeNull();
+    expect(bands[1]).not.toHaveTextContent('↳');
+    expect(bands[0].querySelector('.ep-cal-cont')).toBeNull();
   });
 });

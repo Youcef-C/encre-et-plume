@@ -71,7 +71,7 @@ export default function EditorVerificationGuard({ member = false }: { member?: b
     <main style={{ maxWidth: 640, margin: '48px auto', padding: '0 20px' }}>
       <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>Vérification en attente</h1>
       <p style={{ color: 'var(--muted)', fontSize: 15, marginBottom: 20 }}>
-        L’espace éditeur est réservé aux maisons vérifiées par l’équipe. Votre compte n’est pas encore vérifié.
+        L’espace édition est réservé aux maisons vérifiées par l’équipe. Votre compte n’est pas encore vérifié.
       </p>
 
       {member && !pending && (

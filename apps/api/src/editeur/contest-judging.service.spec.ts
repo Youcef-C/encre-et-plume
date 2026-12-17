@@ -169,7 +169,7 @@ describe('AdminContestsController export (AD-1)', () => {
     const res = { setHeader: jest.fn(), write: jest.fn((x: string) => out.push(x)), end: jest.fn() };
     const c = new AdminContestsController(svc as never, { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn() } as never, actionLog as never);
     await c.export({ accountId: 'a', headers: {} } as never, res as never, { state: 'live' });
-    expect(out[0]).toBe('﻿Titre;Organisateur;État;Date limite;Participations;Créé le;Publié le\r\n');
+    expect(out[0]).toBe('﻿Titre;Organisation;État;Date limite;Participations;Créé le;Publié le\r\n');
     expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin_export', metadata: { list: 'contests', filters: { state: ['live'] }, rows: 0 } }));
     await expect(c.export({ accountId: 'a', headers: {} } as never, res as never, { bogus: '1' })).rejects.toThrow('Paramètre inconnu');
   });

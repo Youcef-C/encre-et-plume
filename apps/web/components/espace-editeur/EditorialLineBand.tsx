@@ -67,15 +67,18 @@ export default function EditorialLineBand({ editing, onEditingChange, onSaved }:
   const feed = useFetchState(api.getEditorialLine, []);
   const [line, setLine] = useOverride(feed.data);
   const { lock } = useReadOnly(); // « Voir en tant que »
-  // ponytail: nothing until loaded, and nothing on a terminal error (the radar's own error block speaks for the page).
-  if (!line) return null;
-  const fromProfile = !line.tags.length && line.profileTags.length > 0;
-  const shown = fromProfile ? line.profileTags : line.tags;
+  // A line that could not be read still opens on « À définir » (T33 #1): an empty editor under an error line.
+  const unread = !line && feed.state === 'error' && editing;
+  // ponytail: nothing until loaded, and nothing on a terminal error until the editor is asked for.
+  if (!line && !unread) return null;
+  const fromProfile = !!line && !line.tags.length && line.profileTags.length > 0;
+  const shown = !line ? [] : fromProfile ? line.profileTags : line.tags;
   return (
     <section aria-labelledby="el-title" style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px 12px' }}>
       <h3 id="el-title" style={{ margin: 0, fontSize: 11, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted)' }}>
         Votre ligne éditoriale
       </h3>
+      {unread && <p role="alert" style={{ ...line100, color: 'var(--red-text)', fontWeight: 700 }}>Impossible de charger votre ligne éditoriale.</p>}
       {editing ? (
         <Editor
           initial={shown}

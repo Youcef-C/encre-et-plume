@@ -96,7 +96,7 @@ describe('UserDetailAdmin', () => {
     expect(await screen.findByRole('heading', { name: 'Yuki Moreau' })).toBeInTheDocument();
     expect(screen.getByText('yuki@example.com')).toBeInTheDocument();
     expect(screen.getByText('Suspendu')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Suspendu jusqu/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Suspension jusqu/ })).toBeInTheDocument();
     for (const a of ['Changer le rôle', 'Avertir', 'Suspendre', 'Bannir', 'Lever la sanction']) expect(screen.getByRole('button', { name: a })).toBeInTheDocument();
   });
 
@@ -120,6 +120,19 @@ describe('UserDetailAdmin', () => {
     await waitFor(() => expect(api.changeUserRole).toHaveBeenCalledWith('u1', 'utilisateur'));
     expect(api.bulkUsers).not.toHaveBeenCalled();
     await waitFor(() => expect(api.getAdminUserDetail).toHaveBeenCalledTimes(2)); // the page re-reads the person
+  });
+
+  it('« Compte introuvable » only for a 404; any other failure says so with « Réessayer »', async () => {
+    api.getAdminUserDetail.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
+    const { unmount } = render(<UserDetailAdmin id="u1" />);
+    expect(await screen.findByText('Compte introuvable.')).toBeInTheDocument();
+    unmount();
+    api.getAdminUserDetail.mockReset().mockRejectedValueOnce({ statusCode: 403, message: 'Interdit' }).mockResolvedValue(USER);
+    render(<UserDetailAdmin id="u1" />);
+    expect(await screen.findByText('Une erreur est survenue. Veuillez réessayer.')).toBeInTheDocument();
+    expect(screen.queryByText('Compte introuvable.')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByRole('heading', { name: 'Yuki Moreau' })).toBeInTheDocument();
   });
 
   it('has the seven tabs and moves between them with the arrow keys', async () => {

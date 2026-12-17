@@ -309,8 +309,8 @@ export default function EspaceEditeurClient() {
             Contacter
           </button>
           {pick && (
-            // ponytail: secondary, like un-starring a shortlist row: leaving a private list deletes nothing and is re-added in one click.
-            <button type="button" aria-label={`Retirer d'À repérer, ${w.title}`} onClick={() => void removePick(w.id)} {...lock} className="ep-btn-compact ep-btn-compact--secondary ed-tap" style={action}>
+            // A removal uses the danger intent (CLAUDE.md); one step, since it deletes nothing and is re-added in one click.
+            <button type="button" aria-label={`Retirer d'À repérer, ${w.title}`} onClick={() => void removePick(w.id)} {...lock} className="ep-btn-compact ep-btn-compact--danger ed-tap" style={action}>
               Retirer
             </button>
           )}

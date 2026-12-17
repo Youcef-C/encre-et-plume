@@ -72,7 +72,9 @@ function Bands({ weekStart, contests }: { weekStart: Date; contests: ReleaseCont
           aria-label={`Concours ${b.title}, du ${longDate(b.startAt)} au ${longDate(b.endsAt)}`}
         >
           <FlagIcon size={12} />
-          <span>{b.fromPrev ? '↳ ' : ''}{b.title}</span>
+          {/* Continued from the week before: the shared chevron, never a text glyph. */}
+          {b.fromPrev && <ChevronRightIcon size={12} className="ep-cal-cont" />}
+          <span>{b.title}</span>
         </Link>
       ))}
     </div>

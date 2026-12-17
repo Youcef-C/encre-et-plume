@@ -137,7 +137,7 @@ describe('UsersAdmin (AD-1)', () => {
     expect(await screen.findByRole('link', { name: 'Yuki Moreau' })).toHaveAttribute('href', '/admin/utilisateurs/u1');
     expect(api.adminList).toHaveBeenCalledWith('/admin/users', expect.objectContaining({ page: 1, size: 25, filters: {} }));
     for (const name of ['Nom', 'E-mail', 'Rôle', 'Inscription']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
-    for (const name of ['Statut', 'E-mail vérifié', 'Éditeur vérifié', 'Œuvres publiées', 'Signalements reçus']) {
+    for (const name of ['Statut', 'E-mail vérifié', 'Maison vérifiée', 'Œuvres publiées', 'Signalements reçus']) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
     }
     expect(screen.getByText('2 comptes')).toBeInTheDocument();
@@ -345,16 +345,16 @@ describe('UsersAdmin (AD-6 ban)', () => {
       api.adminList.mockResolvedValue({ ...PAGE, items: [{ ...PAGE.items[0], status: 'suspended', banReason: null, suspendedUntil: '2026-12-22T21:21:00.000Z', sanctionTypes: ['suspension'] }] });
       const user = userEvent.setup();
       renderAs();
-      const icon = await screen.findByRole('button', { name: /^Suspendu jusqu'au 22 décembre 2026/ });
+      const icon = await screen.findByRole('button', { name: /^Suspension jusqu'au 22 décembre 2026/ });
       expect(icon.closest('td')).toHaveTextContent(/^Suspendu$/);
       await user.hover(icon);
-      expect(screen.getByRole('tooltip')).toHaveTextContent(/Suspendu jusqu'au 22 décembre 2026/);
+      expect(screen.getByRole('tooltip')).toHaveTextContent(/Suspension jusqu'au 22 décembre 2026/);
     });
 
     it('shows no icon on an active row', async () => {
       renderAs();
       await screen.findByText('Yuki Moreau');
-      expect(screen.queryByRole('button', { name: /^Motif|^Suspendu jusqu/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Motif|^Suspension jusqu/ })).not.toBeInTheDocument();
     });
   });
 });

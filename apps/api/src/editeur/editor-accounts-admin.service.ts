@@ -190,7 +190,7 @@ export class EditorAccountsAdminService {
         refId: id,
         sourceUserId: actorId,
         message: rejectReason === null
-          ? 'Votre compte éditeur est vérifié : l’espace éditeur est ouvert.'
+          ? 'Votre compte éditeur est vérifié : l’espace édition est ouvert.'
           : `Votre demande de vérification a été rejetée : ${rejectReason}`,
       });
     } catch {

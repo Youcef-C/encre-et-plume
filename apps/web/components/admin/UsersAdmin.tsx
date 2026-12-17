@@ -39,7 +39,7 @@ const FILTERS: AdminFilter[] = [
   { key: 'role', label: 'Rôle', kind: 'multi', options: USER_ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] })) },
   { key: 'status', label: 'Statut', kind: 'multi', options: ADMIN_USER_STATUSES.map((st) => ({ value: st, label: ADMIN_USER_STATUS_LABEL[st] })) },
   { key: 'emailVerified', label: 'E-mail vérifié', kind: 'yesno' },
-  { key: 'publisherVerified', label: 'Éditeur vérifié', kind: 'yesno' },
+  { key: 'publisherVerified', label: 'Maison vérifiée', kind: 'yesno' },
   { key: 'created', label: 'Inscription', kind: 'daterange' },
 ];
 
@@ -80,7 +80,7 @@ const COLUMNS: AdminColumn<AdminUserRow>[] = [
     label: 'Statut',
     render: (u) => {
       // The cell stays one short line; the reason or the end date sits behind the « ! » icon.
-      const end = u.status === 'suspended' && u.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(u.suspendedUntil)}` : null;
+      const end = u.status === 'suspended' && u.suspendedUntil ? `Suspension jusqu'au ${fmtDateTime(u.suspendedUntil)}` : null;
       return (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <span style={{ fontWeight: u.status === 'active' ? 500 : 700, color: u.status === 'banned' || u.status === 'suspended' ? 'var(--red-text)' : undefined }}>
@@ -96,7 +96,7 @@ const COLUMNS: AdminColumn<AdminUserRow>[] = [
     },
   },
   { key: 'emailVerified', label: 'E-mail vérifié', render: (u) => yesNo(u.emailVerified) },
-  { key: 'publisherVerified', label: 'Éditeur vérifié', render: (u) => (u.role === 'editor' ? yesNo(u.publisherVerified) : null) },
+  { key: 'publisherVerified', label: 'Maison vérifiée', render: (u) => (u.role === 'editor' ? yesNo(u.publisherVerified) : null) },
   { key: 'createdAt', label: 'Inscription', sortable: true, render: (u) => new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) },
   { key: 'worksPublished', label: 'Œuvres publiées', align: 'right', render: (u) => u.worksPublished },
   { key: 'reportsOpen', label: 'Signalements reçus', align: 'right', render: (u) => (u.reportsOpen > 0 ? <b style={{ color: 'var(--red-text)' }}>{u.reportsOpen}</b> : 0) },

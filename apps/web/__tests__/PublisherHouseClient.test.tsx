@@ -128,10 +128,30 @@ describe('PublisherHouseClient « Ma maison » (Task 35)', () => {
     await user.click(screen.getByRole('button', { name: 'Logo' }));
     expect(api.updatePublisherHouse).toHaveBeenCalledWith({ logoMediaId: 'm1' });
     expect(await screen.findByRole('status')).toHaveTextContent('Logo enregistré.');
+    // Two steps, like the avatar's « Retirer »: the first click only asks.
     await user.click(screen.getByRole('button', { name: 'Retirer le logo' }));
+    expect(api.updatePublisherHouse).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Retirer le logo ?')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Non' }));
+    expect(screen.queryByText('Retirer le logo ?')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Retirer le logo' }));
+    await user.click(screen.getByRole('button', { name: 'Oui, retirer' }));
     expect(api.updatePublisherHouse).toHaveBeenLastCalledWith({ logoMediaId: null });
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Logo retiré.'));
     expect(screen.queryByRole('button', { name: 'Retirer le logo' })).toBeNull();
+  });
+
+  it('saving the site keeps a typed new name that was not sent yet', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.updatePublisherHouse).mockImplementation(() => ok({ website: 'https://kodama.fr' }));
+    render(<PublisherHouseClient />);
+    const name = await screen.findByLabelText('Nom de la maison');
+    await user.clear(name);
+    await user.type(name, 'Maison Neuve');
+    await user.type(screen.getByLabelText('Site web'), 'https://kodama.fr');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Maison enregistrée.');
+    expect(screen.getByLabelText('Nom de la maison')).toHaveValue('Maison Neuve');
   });
 
   it('an admin, who has no house, is told so', async () => {

@@ -36,7 +36,7 @@
 .ep-cal-text { display: flex; flex-direction: column; flex: 1 1 90px; min-width: 0; font-size: 12px; color: var(--muted2); }
 .ep-cal-badge { font-size: 10px; font-weight: 700; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; white-space: nowrap; }
 .ep-cal-badge[data-out='true'] { color: var(--muted2); }
-@media (pointer: coarse) { .ep-cal-link { min-height: 44px; } }
+@media (pointer: coarse) { .ep-cal-link, .ep-cal-cline { min-height: 44px; } .ep-cal-band { height: 44px; } }
 .ep-cal-month { display: flex; flex-direction: column; gap: 4px; }
 .ep-cal-month .ep-cal-bands { display: grid; }
 .ep-cal-dow { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--muted2); text-align: center; padding: 4px 0; }

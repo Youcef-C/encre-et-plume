@@ -224,13 +224,13 @@ describe('staff: users console (AD-13)', () => {
     page: 1, size: 25, total: 1,
   };
 
-  it('shows « Suspendu jusqu\'au … », opens the history and lifts the active sanction with a motif', async () => {
+  it('shows « Suspension jusqu\'au … », opens the history and lifts the active sanction with a motif', async () => {
     const user = userEvent.setup();
     api.adminList.mockResolvedValue(users);
     api.getUserSanctions.mockResolvedValue({ nextCursor: null, items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] });
     api.liftSanction.mockResolvedValue(undefined);
     as(<UsersAdmin />, 'admin');
-    expect(await screen.findByRole('button', { name: /^Suspendu jusqu'au/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Suspension jusqu'au/ })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Actions' }));
     await user.click(screen.getByRole('menuitem', { name: 'Historique des sanctions de Hugo Meyer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Sanctions de Hugo Meyer' });

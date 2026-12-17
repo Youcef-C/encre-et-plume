@@ -12,6 +12,7 @@ import { useSession } from '../../lib/session';
 import { canViewAs, viewAs } from '../../lib/viewAs';
 import { fmtDateTime } from '../../lib/sanctions';
 import { useFetchState } from '../../lib/useFetchState';
+import { GENERIC_ERROR } from '../../lib/apiError';
 import InfoTip from '../InfoTip';
 import Parts from '../Parts';
 import Toast from '../Toast';
@@ -31,7 +32,7 @@ const SANCTION_TYPE_LABEL = { warning: 'Avertissement', suspension: 'Suspension'
 const link = { minHeight: 44, display: 'inline-flex', alignItems: 'center' } as const;
 
 export default function UserDetailAdmin({ id }: { id: string }) {
-  const { state, data: user, retry } = useFetchState(() => getAdminUserDetail(id), [id]);
+  const { state, data: user, error, retry } = useFetchState(() => getAdminUserDetail(id), [id]);
   const account = useSession().account;
   const me = account?.id;
   const [tab, setTab] = useState<Tab>('Aperçu');
@@ -50,9 +51,15 @@ export default function UserDetailAdmin({ id }: { id: string }) {
   };
 
   if (state === 'error') {
+    const missing = (error as { statusCode?: number } | null)?.statusCode === 404;
     return (
       <section>
-        <p role="alert" style={{ color: 'var(--red-text)', fontWeight: 700 }}>Compte introuvable.</p>
+        <p role="alert" style={{ color: 'var(--red-text)', fontWeight: 700 }}>{missing ? 'Compte introuvable.' : GENERIC_ERROR}</p>
+        {!missing && (
+          <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px', marginBottom: 8 }}>
+            Réessayer
+          </button>
+        )}
         <Link href="/admin/utilisateurs" style={link}>Retour aux utilisateurs</Link>
       </section>
     );
@@ -65,7 +72,7 @@ export default function UserDetailAdmin({ id }: { id: string }) {
     retry();
   };
   const sanctionable = user.id !== me && user.role !== 'admin' && user.status !== 'banned';
-  const end = user.status === 'suspended' && user.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(user.suspendedUntil)}` : null;
+  const end = user.status === 'suspended' && user.suspendedUntil ? `Suspension jusqu'au ${fmtDateTime(user.suspendedUntil)}` : null;
   const changeRole = async (next: UserRole) => {
     setSaving(true);
     try {
@@ -118,7 +125,7 @@ export default function UserDetailAdmin({ id }: { id: string }) {
               )}
             </span>
             <span>{user.emailVerified ? 'E-mail vérifié' : 'E-mail non vérifié'}</span>
-            {user.role === 'editor' && <span>{user.publisherVerified ? 'Éditeur vérifié' : 'Éditeur non vérifié'}</span>}
+            {user.role === 'editor' && <span>{user.publisherVerified ? 'Maison vérifiée' : 'Maison non vérifiée'}</span>}
           </p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>

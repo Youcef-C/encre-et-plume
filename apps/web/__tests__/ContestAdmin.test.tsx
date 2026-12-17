@@ -47,7 +47,7 @@ describe('AD-9 admin console', () => {
     render(<ContestsClient staff />);
     expect(await screen.findByRole('link', { name: 'Prix de la plateforme' })).toHaveAttribute('href', '/admin/concours/c1');
     expect(api.adminList).toHaveBeenCalledWith('/admin/contests', { q: undefined, sort: undefined, dir: undefined, page: 1, size: 25, filters: {} });
-    for (const h of ['Titre', 'Organisateur', 'État', 'Date limite', 'Participations']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
+    for (const h of ['Titre', 'Organisation', 'État', 'Date limite', 'Participations']) expect(screen.getByRole('columnheader', { name: new RegExp(h) })).toBeInTheDocument();
     expect(screen.getByText('Plateforme')).toBeInTheDocument();
     expect(screen.getByText('Tsubaki')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Exporter' })).toBeInTheDocument();

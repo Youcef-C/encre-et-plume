@@ -88,6 +88,23 @@ describe('TalentRadarClient (PE-2)', () => {
     expect(screen.getByRole('combobox', { name: 'Ajouter un genre ou une étiquette' })).toHaveFocus();
   });
 
+  it('T33 #1: when the editorial line cannot be read, « À définir » still opens the editor, with an error line', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getEditorialLine).mockRejectedValue({ statusCode: 403, message: 'Interdit' }); // terminal
+    vi.mocked(api.setEditorialLine).mockResolvedValue({ tags: ['Seinen'], profileTags: [] });
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent({ editorialCompatibility: null })]));
+    render(<TalentRadarClient />);
+    const row = (await screen.findByRole('link', { name: 'Yuki Moreau' })).closest('li')!;
+    expect(screen.queryByRole('region', { name: 'Votre ligne éditoriale' })).toBeNull();
+    await user.click(within(row).getByRole('button', { name: 'À définir' }));
+    expect(screen.getByText('Impossible de charger votre ligne éditoriale.')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Ajouter un genre ou une étiquette' })).toHaveFocus();
+    await user.type(screen.getByRole('combobox', { name: 'Ajouter un genre ou une étiquette' }), 'Seinen{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(api.setEditorialLine).toHaveBeenCalledWith(['Seinen']);
+    await waitFor(() => expect(screen.queryByText('Impossible de charger votre ligne éditoriale.')).toBeNull());
+  });
+
   it('toggles the sort direction and refetches', async () => {
     vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
     render(<TalentRadarClient />);

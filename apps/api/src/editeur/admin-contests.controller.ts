@@ -42,7 +42,7 @@ export class AdminContestsController {
       filename: 'concours',
       filters: exportFilters(q),
       total: await this.service.adminCount(q),
-      header: ['Titre', 'Organisateur', 'État', 'Date limite', 'Participations', 'Créé le', 'Publié le'],
+      header: ['Titre', 'Organisation', 'État', 'Date limite', 'Participations', 'Créé le', 'Publié le'],
       fetchChunk: (skip, take) => this.service.adminExportRows(q, skip, take),
     });
   }

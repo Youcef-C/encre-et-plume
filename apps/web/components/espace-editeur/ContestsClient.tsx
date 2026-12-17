@@ -19,13 +19,13 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: '
 
 const FILTERS: AdminFilter[] = [
   { key: 'state', label: 'État', kind: 'multi', options: (Object.keys(STATE_LABEL) as OrganizerContestState[]).map((v) => ({ value: v, label: STATE_LABEL[v] })) },
-  { key: 'owner', label: 'Organisateur', kind: 'select', options: [{ value: 'platform', label: 'Plateforme' }, { value: 'editor', label: 'Éditeurs' }] },
+  { key: 'owner', label: 'Organisation', kind: 'select', options: [{ value: 'platform', label: 'Plateforme' }, { value: 'editor', label: "Maisons d'édition" }] },
   { key: 'deadline', label: 'Date limite', kind: 'daterange' },
   { key: 'created', label: 'Création', kind: 'daterange' },
 ];
 const COLUMNS: AdminColumn<AdminContestDto>[] = [
   { key: 'title', label: 'Titre', sortable: true, render: (c) => <span style={{ overflowWrap: 'anywhere' }}>{c.title}</span> },
-  { key: 'owner', label: 'Organisateur', sortable: true, render: (c) => c.owner ?? 'Plateforme' },
+  { key: 'owner', label: 'Organisation', sortable: true, render: (c) => c.owner ?? 'Plateforme' },
   { key: 'state', label: 'État', render: (c) => <b>{STATE_LABEL[c.state]}</b> },
   { key: 'deadline', label: 'Date limite', sortable: true, render: (c) => date(c.deadline) },
   { key: 'entries', label: 'Participations', sortable: true, render: (c) => c.entryCount },

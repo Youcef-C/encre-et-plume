@@ -255,7 +255,7 @@ export default function EditorAccountsAdmin() {
         >
           <p style={{ margin: 0 }}>
             {bulk.decision === 'verify'
-              ? `Confirmer la vérification de ${bulk.rows.length} compte${bulk.rows.length > 1 ? 's' : ''} ? Les personnes accéderont à l'espace éditeur et seront prévenues.`
+              ? `Confirmer la vérification de ${bulk.rows.length} compte${bulk.rows.length > 1 ? 's' : ''} ? Les personnes accéderont à l'espace édition et seront prévenues.`
               : `Refuser ${bulk.rows.length} demande${bulk.rows.length > 1 ? 's' : ''} de vérification ? Le motif est transmis aux personnes.`}
           </p>
         </BulkDialog>
@@ -316,7 +316,7 @@ function DecisionDialog({
         <div style={{ overflowY: 'auto', padding: '0 18px 10px', fontSize: 14, lineHeight: 1.5 }}>
           {verify ? (
             <p style={{ margin: 0 }}>
-              Confirmer la vérification de {item.accountName} ({item.houseName}) ? Le compte accédera à l&apos;espace éditeur et la personne sera prévenue.
+              Confirmer la vérification de {item.accountName} ({item.houseName}) ? Le compte accédera à l&apos;espace édition et la personne sera prévenue.
             </p>
           ) : (
             <>
