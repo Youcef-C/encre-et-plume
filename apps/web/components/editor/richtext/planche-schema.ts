@@ -139,8 +139,9 @@ export const AddCaseShortcut = Extension.create({
 
 /** Task 28b (owner) — plain Enter in an EMPTY case that is not the first removes it (removeCase: caret at
  *  the end of the previous case, renumbered, one undoable change). A case with text, the first case, or a
- *  case `isAttached` reports (a comment or correction filed on it) keeps Enter's usual line split. Cases
- *  mode only, like AddCaseShortcut. */
+ *  case `isAttached` reports (a comment or correction filed on it) keeps Enter's usual line split. So does
+ *  an attached LATER case: comments and corrections point at a case by number and nothing rewrites it on a
+ *  renumber, so removing this case would slide theirs onto the wrong case. Cases mode only. */
 export const EmptyCaseEnter = Extension.create<{ isAttached: (caseNo: number) => boolean }>({
   name: 'emptyCaseEnter',
   priority: 1000,
@@ -154,7 +155,8 @@ export const EmptyCaseEnter = Extension.create<{ isAttached: (caseNo: number) =>
         const { $from } = selection;
         if (!selection.empty || $from.depth < 1 || $from.index(0) === 0) return false;
         const node = $from.node(1);
-        if (node.type.name !== 'caseBlock' || !isEmptyCase(node) || this.options.isAttached(node.attrs.no as number)) return false;
+        if (node.type.name !== 'caseBlock' || !isEmptyCase(node)) return false;
+        for (let no = node.attrs.no as number; no <= this.editor.state.doc.childCount; no++) if (this.options.isAttached(no)) return false;
         removeCase(this.editor, $from.before(1));
         return true;
       },

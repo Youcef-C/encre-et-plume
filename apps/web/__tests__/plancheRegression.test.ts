@@ -343,4 +343,15 @@ describe('Enter in an empty case removes it (task 28b)', () => {
     expect(paragraphsOfDescription(editor, 2)).toBe(2);
     editor.destroy();
   });
+
+  // Review fix round 1 — comments and corrections point at a case by NUMBER and nothing rewrites it when the
+  // cases renumber: removing case 2 would slide case 3's comment onto the wrong case. A later case with
+  // something attached refuses the removal too.
+  it('is refused when a later case has a comment or correction attached', () => {
+    const editor = make([textCase(1, 'Plan large.', 'AYA : Non.'), emptyCaseJson(2), textCase(3, 'Gros plan.', 'KENJI : Désolé.')], (no) => no === 3);
+    expect(enterInDescription(editor, 2)).toBe(true);
+    expect(nos(editor)).toEqual([1, 2, 3]);
+    expect(paragraphsOfDescription(editor, 2)).toBe(2); // Enter's usual line split
+    editor.destroy();
+  });
 });
