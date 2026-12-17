@@ -14,9 +14,10 @@ const row = (over = {}) => ({
 function build() {
   const tx = {
     editorVerificationRequest: {
-      updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ accountId: 'a1' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ accountId: 'a1', houseName: 'Maison Kodama', website: 'https://kodama.fr' }),
       create: jest.fn().mockResolvedValue({ id: 'r9' }), update: jest.fn().mockResolvedValue({}),
     },
+    publisherHouse: { upsert: jest.fn().mockResolvedValue({}) }, // Task 35
     account: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ role: 'utilisateur', verified: false, deletedAt: null }) },
     roleChangeAudit: { create: jest.fn().mockResolvedValue({}) },
   };
@@ -25,6 +26,7 @@ function build() {
       findMany: jest.fn().mockResolvedValue([row()]), count: jest.fn().mockResolvedValue(1),
       findUnique: jest.fn().mockResolvedValue(row()),
     },
+    publisherHouse: { count: jest.fn().mockResolvedValue(0) },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const notifications = { create: jest.fn().mockResolvedValue(null) };
@@ -49,7 +51,7 @@ describe('EditorAccountsAdminService (AD-3)', () => {
     await service.list(q({ q: 'kodama', sort: 'accountName', dir: 'asc', filters: { status: ['pending', 'rejected'], createdTo: ['2026-12-31'] } }));
     const arg = prisma.editorVerificationRequest.findMany.mock.calls[0][0];
     expect(arg.where).toMatchObject({ status: { in: ['pending', 'rejected'] }, createdAt: { lte: new Date('2026-12-31T22:59:59.999Z') } });
-    expect(arg.where.OR).toHaveLength(3);
+    expect(arg.where.OR).toHaveLength(4); // Task 35: the house name too
     expect(arg.orderBy).toEqual([{ account: { displayName: 'asc' } }, { id: 'desc' }]);
   });
 
@@ -85,7 +87,72 @@ describe('EditorAccountsAdminService (AD-3)', () => {
   it('counts pending requests', async () => {
     const { service, prisma } = build();
     prisma.editorVerificationRequest.count.mockResolvedValue(3);
-    expect(await service.counts()).toEqual({ pending: 3 });
+    prisma.publisherHouse.count.mockResolvedValue(2);
+    expect(await service.counts()).toEqual({ pending: 3, pendingNames: 2 });
+    expect(prisma.publisherHouse.count).toHaveBeenCalledWith({ where: { pendingName: { not: null } } });
+  });
+
+  describe('Task 35: the house', () => {
+    it('an approved row shows the house name and its waiting name change; other rows keep the requested name', async () => {
+      const { service, prisma } = build();
+      const house = { name: 'Éditions Kodama', pendingName: 'Kodama Manga' };
+      prisma.editorVerificationRequest.findMany.mockResolvedValue([
+        row({ status: 'approved', account: { displayName: 'Yuki', email: 'y@x.fr', publisherHouse: house } }),
+        row({ id: 'r2', status: 'rejected', account: { displayName: 'Yuki', email: 'y@x.fr', publisherHouse: house } }),
+        row({ id: 'r3', status: 'approved' }), // no house row yet: the approved request's name
+      ]);
+      const r = await service.list(q());
+      expect(r.items.map((i) => [i.houseName, i.pendingHouseName])).toEqual([
+        ['Éditions Kodama', 'Kodama Manga'],
+        ['Maison Kodama', null],
+        ['Maison Kodama', null],
+      ]);
+      expect(prisma.editorVerificationRequest.findMany.mock.calls[0][0].include.account.select.publisherHouse).toEqual({ select: { name: true, pendingName: true } });
+    });
+
+    it('« Changement de nom en attente »: yes = approved rows whose house waits for a decision, no = the others; the search reaches the house name', async () => {
+      const { service, prisma } = build();
+      const waiting = { status: 'approved', account: { publisherHouse: { is: { pendingName: { not: null } } } } };
+      await service.list(q({ filters: { nameChange: ['yes'], status: ['approved'] } }));
+      expect(prisma.editorVerificationRequest.findMany.mock.calls[0][0].where).toMatchObject({ status: { in: ['approved'] }, AND: [waiting] });
+      await service.list(q({ filters: { nameChange: ['no'] } }));
+      expect(prisma.editorVerificationRequest.findMany.mock.calls[1][0].where).toMatchObject({ AND: [{ NOT: waiting }] });
+      await service.list(q({ q: 'kodama' }));
+      expect(prisma.editorVerificationRequest.findMany.mock.calls[2][0].where.OR).toContainEqual({ account: { publisherHouse: { is: { name: { contains: 'kodama', mode: 'insensitive' } } } } });
+      await expect(service.list(q({ filters: { nameChange: ['maybe'] } }))).rejects.toThrow(BadRequestException);
+      expect(parseAdminListQuery({ nameChange: 'yes' }, EDITOR_ACCOUNTS_LIST_SPEC).filters).toEqual({ nameChange: ['yes'] });
+    });
+
+    it('approving a request founds the house from it, in the same transaction', async () => {
+      const { service, tx } = build();
+      await service.decide('r1', 'admin-1', { decision: 'verify' });
+      expect(tx.publisherHouse.upsert).toHaveBeenCalledWith({
+        where: { accountId: 'a1' },
+        create: { accountId: 'a1', name: 'Maison Kodama', website: 'https://kodama.fr' },
+        update: { name: 'Maison Kodama', website: 'https://kodama.fr', pendingName: null, pendingNameAt: null },
+      });
+      tx.publisherHouse.upsert.mockClear();
+      await service.decide('r1', 'admin-1', { decision: 'reject', reason: 'Site introuvable' });
+      expect(tx.publisherHouse.upsert).not.toHaveBeenCalled();
+    });
+
+    it('an admin-added account gets its house in the same transaction; no site keeps the current one', async () => {
+      const { service, tx } = build();
+      tx.account.findUnique.mockResolvedValue({ role: 'editor', verified: false, deletedAt: null });
+      await service.add('admin-1', { accountId: 'a1', houseName: ' Éditions Lotus ' });
+      expect(tx.publisherHouse.upsert).toHaveBeenCalledWith({
+        where: { accountId: 'a1' },
+        create: { accountId: 'a1', name: 'Éditions Lotus', website: null },
+        update: { name: 'Éditions Lotus', pendingName: null, pendingNameAt: null },
+      });
+    });
+
+    it('a failed approval founds nothing (the house write is inside the rolled-back transaction)', async () => {
+      const { service, tx } = build();
+      tx.account.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.decide('r1', 'admin-1', { decision: 'verify' })).rejects.toThrow(ConflictException);
+      expect(tx.publisherHouse.upsert).not.toHaveBeenCalled();
+    });
   });
 
   it('verify: one transaction flips the request AND Account.verified, then notifies', async () => {

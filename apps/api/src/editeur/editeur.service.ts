@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllowWhere } from '../projects/rights';
 import type { VerificationRequestDto } from './dto/verification-request.dto';
+import { houseNameOf, vitrineBlurb } from './publisher-house.service';
 
 type Row = {
   id: string; houseName: string; website: string | null; message: string | null; status: string;
@@ -21,15 +22,6 @@ const toDto = (r: Row): EditorVerificationRequestDto => ({
   status: r.status as EditorVerificationStatus, createdAt: r.createdAt.toISOString(),
   decidedAt: r.decidedAt?.toISOString() ?? null, decisionNote: r.decisionNote,
 });
-
-/** There is no house entity: an editor's maison is the name of their approved verification (PE-1 / AD-3), else their own. */
-export async function houseNameOf(prisma: Pick<PrismaService, 'editorVerificationRequest' | 'account'>, editorId: string): Promise<string> {
-  const [house, me] = await Promise.all([
-    prisma.editorVerificationRequest.findFirst({ where: { accountId: editorId, status: 'approved' }, orderBy: { decidedAt: 'desc' }, select: { houseName: true } }),
-    prisma.account.findUnique({ where: { id: editorId }, select: { displayName: true } }),
-  ]);
-  return house?.houseName ?? me?.displayName ?? '';
-}
 
 /** A vitrine slot shows only a public work whose group grants « promotion » (CS-11), like the catalogue rail. */
 const PROMOTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') };
@@ -88,7 +80,7 @@ export class EditeurService {
     await this.prisma.$transaction(async (tx) => {
       await tx.editorPick.deleteMany({ where: { editorId } });
       if (workIds.length) {
-        await tx.editorPick.createMany({ data: workIds.map((workId, order) => ({ editorId, workId, order, blurb: `« ${byId.get(workId)!.title} » repéré par ${house}` })) });
+        await tx.editorPick.createMany({ data: workIds.map((workId, order) => ({ editorId, workId, order, blurb: vitrineBlurb(byId.get(workId)!.title, house) })) });
       }
     });
     return { slots: workIds.map((id) => byId.get(id)!).map((w) => ({ workId: w.id, slug: w.slug, title: w.title, cover: w.coverImage })) };

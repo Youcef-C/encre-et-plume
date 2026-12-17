@@ -16,6 +16,16 @@ const row = (over: Record<string, unknown> = {}) => ({
   id: 'l1', actorId: 'u1', action: 'login', targetType: null, targetId: null, metadata: null, ip: '203.0.113.9', userAgent: 'Firefox', createdAt: new Date('2026-12-14T10:00:00.000Z'), ...over,
 });
 
+describe('ActionLogService.recordOrFail inside a transaction (Task 35)', () => {
+  it('writes through the given transaction client, so the entry commits or rolls back with the decision', async () => {
+    const { svc, prisma } = make();
+    const tx = { userActionLog: { create: jest.fn().mockResolvedValue({}) } };
+    await svc.recordOrFail({ actorId: 'a1', action: 'house_name_decided', targetType: 'account', targetId: 'ed', metadata: { action: 'approve' } }, tx as never);
+    expect(tx.userActionLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ actorId: 'a1', action: 'house_name_decided', targetId: 'ed', metadata: { action: 'approve' } }) });
+    expect(prisma.userActionLog.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('ActionLogService.record (best-effort seam)', () => {
   it('writes one row with the request context; the user agent is bounded', async () => {
     const { svc, prisma } = make();

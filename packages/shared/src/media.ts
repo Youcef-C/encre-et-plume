@@ -18,6 +18,7 @@ export const MEDIA_KINDS = [
   'application_document', // MC-4X: "Candidater" PDF work-sample (public, no image derivatives)
   'asset', // CS-3: project WIP file (drawing/text/script) — private by default, versioned via Asset
   'article_document', // AD-8: PDF/TXT attachment in an article or contest text (public: both are public pages)
+  'house_logo', // Task 35: a publisher's house logo (public, aspect kept, no crop)
 ] as const;
 export type MediaKind = (typeof MEDIA_KINDS)[number];
 

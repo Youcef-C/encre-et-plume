@@ -394,6 +394,9 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   The staff's decisionNote stays: their statement, not the person's.
       await p.editorVerificationRequest.deleteMany({ where: { accountId, status: 'pending' } });
       await p.editorVerificationRequest.updateMany({ where: { accountId }, data: { houseName: '', website: null, message: null } });
+      // PublisherHouse (Task 35) → cleared the same way (the row stays, like the decided requests); its logo bytes go
+      //   with the personal media (`house_logo` is in PERSONAL_MEDIA_KINDS).
+      await p.publisherHouse.updateMany({ where: { accountId }, data: { name: '', website: null, description: null, logoUrl: null, pendingName: null, pendingNameAt: null } });
       // Application (MC-4) it sent → a PENDING one is DELETED (withdrawn: nobody can decide on an erased
       //   account; its call's counter follows, like MC-7 remove). A decided one is KEPT as the call's record
       //   (an accepted one fills a seat), its samples cleared (they show the person's work: rows + URL) and its

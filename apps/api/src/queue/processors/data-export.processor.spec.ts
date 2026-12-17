@@ -59,6 +59,7 @@ function makePrisma() {
     follow: { findMany: jest.fn().mockResolvedValue([]) },
     releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
     shortlistEntry: { findMany: jest.fn().mockResolvedValue([]) },
+    publisherHouse: { findUnique: jest.fn().mockResolvedValue({ name: 'Maison Kaze', website: 'https://kaze.example', description: 'Seinen', logoUrl: null, pendingName: 'Éditions Kaze', pendingNameAt: new Date('2026-12-15T09:00:00.000Z') }) }, // Task 35
     contractProposal: { findMany: jest.fn().mockResolvedValue([]) },
     subscription: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
@@ -303,6 +304,20 @@ describe('DataExportProcessor', () => {
     expect(prisma.follow.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { followerId: ACCOUNT_ID } }));
     expect(prisma.shortlistEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { editorId: ACCOUNT_ID } }));
     expect(prisma.contractProposal.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } }));
+  });
+
+  it('Task 35: its publisher house, with a name change still waiting, listed in the README', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'publisher-house.json')).toEqual([
+      { name: 'Maison Kaze', website: 'https://kaze.example', description: 'Seinen', logoUrl: null, pendingName: 'Éditions Kaze', pendingNameAt: '2026-12-15T09:00:00.000Z' },
+    ]);
+    expect(prisma.publisherHouse.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { accountId: ACCOUNT_ID } }));
+    expect(await zip.files['README.txt']!.async('string')).toContain('publisher-house.json');
+  });
+
+  it('Task 35: no house, an empty file', async () => {
+    prisma.publisherHouse.findUnique.mockResolvedValue(null);
+    expect(await json(await archived(), 'publisher-house.json')).toEqual([]);
   });
 
   it('earnings: its own share of the recorded split version, never the other members\' shares', async () => {

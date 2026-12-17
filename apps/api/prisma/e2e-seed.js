@@ -201,6 +201,7 @@ async function main() {
 
   // Task 26: the upsert above made them members again; drop any request a previous run left (a pending one would hide the form).
   await prisma.editorVerificationRequest.deleteMany({ where: { accountId: { in: [accounts.EAR_MEMBER.id, accounts.EAR_ADDED.id] } } });
+  await prisma.publisherHouse.deleteMany({ where: { accountId: { in: [accounts.EAR_MEMBER.id, accounts.EAR_ADDED.id] } } }); // Task 35: and the house it founded
 
   // ── MC-9: seed messaging fixtures for the dedicated MSG_A/MSG_B/MSG_C accounts ───────────────
   // Deterministic timestamps (ordering-stable). Reset first so each run is hermetic: delete every

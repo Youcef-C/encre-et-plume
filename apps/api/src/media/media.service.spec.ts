@@ -549,6 +549,19 @@ describe('MediaService', () => {
       );
     });
 
+    it('Task 35: the same cleanup for a house logo, under its own kind and key prefix', async () => {
+      const m3 = makeMedia({ id: 'm3', kind: 'house_logo', bucketKey: 'house_logo/acc-1/m3.png' });
+      prisma.media.findMany.mockResolvedValue([m3]);
+      prisma.media.deleteMany.mockResolvedValue({ count: 1 });
+
+      await service.deleteOwnerAvatarMedia('acc-1', 'm4', 'house_logo');
+
+      expect(prisma.media.findMany).toHaveBeenCalledWith({ where: { ownerId: 'acc-1', kind: 'house_logo', id: { not: 'm4' } } });
+      expect(s3.deleteObject).toHaveBeenCalledWith('house_logo/acc-1/m3.png');
+      expect(s3.deleteObject).toHaveBeenCalledWith('house_logo/acc-1/m3/web.webp');
+      expect(prisma.media.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['m3'] } } });
+    });
+
     it('does nothing when no avatar media exist', async () => {
       prisma.media.findMany.mockResolvedValue([]);
 
@@ -697,7 +710,8 @@ describe('MediaService', () => {
     });
 
     it('work and project kinds are never personal: co-creators\' pages, assets, covers, illustrations, contest and call files keep their bytes', () => {
-      expect([...PERSONAL_MEDIA_KINDS].sort()).toEqual(['application_document', 'application_sample', 'attachment', 'avatar', 'portfolio']);
+      // Task 35: a house logo is the publisher's own, it goes with the account.
+      expect([...PERSONAL_MEDIA_KINDS].sort()).toEqual(['application_document', 'application_sample', 'attachment', 'avatar', 'house_logo', 'portfolio']);
     });
 
     it('no-ops when owner has no media', async () => {
