@@ -7,7 +7,8 @@ import { RoleSimulationProvider } from '../lib/role';
 
 vi.mock('../lib/api', () => ({ getEditorAccess: vi.fn(), requestEditorVerification: vi.fn() }));
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/espace-editeur' }));
+const replace = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({ usePathname: () => '/espace-editeur', useRouter: () => ({ replace }) }));
 
 import * as api from '../lib/api';
 import EditorGate from '../components/espace-editeur/EditorGate';
@@ -18,7 +19,7 @@ const account = (over: Partial<AccountSummary>): AccountSummary => ({
   needsCguReconsent: false, onboarded: true, isAdult: true, ...over,
 });
 const refresh = vi.fn();
-const wrap = (a: AccountSummary) =>
+const wrap = (a: AccountSummary | null) =>
   render(
     <SessionContext.Provider value={{ account: a, loading: false, refresh, logout: vi.fn() }}>
       <RoleSimulationProvider>
@@ -61,10 +62,45 @@ describe('EditorGate (PE-1)', () => {
     expect(api.getEditorAccess).not.toHaveBeenCalled();
   });
 
-  it('keeps hiding the space (404) from a non-editor', () => {
-    wrap(account({ role: 'utilisateur' }));
+  it('keeps hiding the space (404) from a maintainer, no request form', () => {
+    wrap(account({ role: 'maintainer' }));
     expect(screen.queryByText('espace')).not.toBeInTheDocument();
     expect(api.getEditorAccess).not.toHaveBeenCalled();
+  });
+
+  it('Task 26: a member gets the request form under the member intro, never the space, and can ask', async () => {
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: false, request: null });
+    vi.mocked(api.requestEditorVerification).mockResolvedValue(req);
+    wrap(account({ role: 'utilisateur' }));
+    expect(await screen.findByText("Vous représentez une maison d'édition ? Demandez l'accès à l'espace édition. L'équipe vérifie chaque demande.")).toBeInTheDocument();
+    expect(screen.queryByText('espace')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Nom de la maison/), 'Maison K');
+    await userEvent.click(screen.getByRole('button', { name: 'Demander la vérification' }));
+    expect(api.requestEditorVerification).toHaveBeenCalledWith({ houseName: 'Maison K' });
+    expect(await screen.findByText('Demande envoyée')).toBeInTheDocument();
+  });
+
+  it('Task 26: a member with a pending or rejected request sees that state', async () => {
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: false, request: req });
+    const { unmount } = wrap(account({ role: 'utilisateur' }));
+    expect(await screen.findByText('Demande envoyée')).toBeInTheDocument();
+    unmount();
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: false, request: { ...req, status: 'rejected', decisionNote: 'Site introuvable' } });
+    wrap(account({ role: 'utilisateur' }));
+    expect(await screen.findByText(/a été refusée : Site introuvable/)).toBeInTheDocument();
+  });
+
+  it('Task 26: an unverified editor does not get the member intro', async () => {
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: false, request: null });
+    wrap(account({}));
+    expect(await screen.findByLabelText(/Nom de la maison/)).toBeInTheDocument();
+    expect(screen.queryByText(/Vous représentez une maison/)).not.toBeInTheDocument();
+  });
+
+  it('Task 26: a signed-out visitor is sent to the login page, back to /espace-editeur after', async () => {
+    wrap(null);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/connexion?redirect=%2Fespace-editeur'));
+    expect(screen.queryByText('espace')).not.toBeInTheDocument();
   });
 
   it('shows the 403 state on a 403, and a retry (not 403) on another terminal error', async () => {

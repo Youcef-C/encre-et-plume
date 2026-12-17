@@ -21,6 +21,7 @@ import ConfidentialiteSettings from '../../components/settings/ConfidentialiteSe
 import SettingsNav from '../../components/settings/SettingsNav';
 import AdultContentSettings from '../../components/settings/AdultContentSettings';
 import BlockedAccounts from '../../components/settings/BlockedAccounts';
+import MaisonEditionSettings from '../../components/settings/MaisonEditionSettings';
 import { CaretDownIcon } from '../../components/icons';
 import '../../components/settings/settings.css';
 
@@ -121,6 +122,13 @@ export default function ParametresPage() {
           <Section id="comptes-bloques" title="Comptes bloqués">
             <BlockedAccounts />
           </Section>
+
+          {/* Task 26: a member asks for the publisher space (publishers and staff never ask). Not in the rail: member-only. */}
+          {account.role === 'utilisateur' && (
+            <Section id="maison-edition" title="Maison d'édition">
+              <MaisonEditionSettings />
+            </Section>
+          )}
 
           {/* F-14 — export (RGPD art. 20) + deletion (art. 17) */}
           <Section id="mes-donnees" title="Mes données">
