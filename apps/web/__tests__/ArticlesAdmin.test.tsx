@@ -99,6 +99,11 @@ describe('Articles admin (AD-8)', () => {
     expect(screen.getByRole('link', { name: /Le concours est ouvert/ })).toHaveAttribute('href', '/espace-editeur/actualites/ar1');
   });
 
+  it("Task 23: the publisher space lists the viewer's own articles (an admin there sees theirs, not the whole console)", async () => {
+    render(<ArticlesAdmin mode="editor" />);
+    await waitFor(() => expect(api.adminList).toHaveBeenCalledWith('/admin/articles', expect.objectContaining({ filters: { mine: ['true'] } })));
+  });
+
   it("the editor mode shows the refusal reason, an Annuler link, and neither Publier nor a schedule", async () => {
     role.effectiveRole = 'editor';
     api.getMyContests.mockResolvedValue({ items: [{ id: 'c1', title: 'Prix Kodama', theme: 'Premiers pas', prizes: ['1re place : un contrat'], deadline: '2027-03-01T00:00:00.000Z' }], nextCursor: 'c1' });
@@ -113,6 +118,19 @@ describe('Articles admin (AD-8)', () => {
     expect(await screen.findByRole('button', { name: 'Voir plus de concours' })).toBeInTheDocument();
     expect(await screen.findByText('Voir le concours →')).toBeInTheDocument(); // the preview carries the CONCOURS LIÉ sidebar
     expect(screen.getByRole('link', { name: /Voir le concours/ })).toHaveAttribute('href', '/espace-editeur/concours/c1');
+  });
+
+  it('Task 23 polish: an admin saving from the publisher space gets the console\'s draft wording (the API keeps a staff draft)', async () => {
+    role.effectiveRole = 'admin';
+    api.getMyContests.mockResolvedValue({ items: [], nextCursor: null });
+    api.getAdminArticle.mockResolvedValue(art({ contest: { id: 'c1', title: 'Prix Kodama' } }));
+    api.updateArticle.mockResolvedValue(art());
+    render(<ArticleEditor id="ar1" mode="editor" />);
+    const save = await screen.findByRole('button', { name: 'Brouillon' });
+    expect(screen.queryByRole('button', { name: 'Envoyer pour approbation' })).toBeNull();
+    await userEvent.setup().click(save);
+    expect(await screen.findByText('Brouillon enregistré.')).toBeInTheDocument();
+    expect(screen.queryByText('Article envoyé pour approbation.')).toBeNull();
   });
 
   it('the staff preview links the linked contest to the admin page', async () => {

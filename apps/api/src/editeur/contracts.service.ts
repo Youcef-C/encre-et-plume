@@ -283,7 +283,9 @@ export class ContractsService {
     // CS-11: a co-author signs or refuses for the shared title, but the negotiation stays the addressee's.
     const coauthor = side === 'talent' && row.talentId !== actorId;
     if (coauthor && to === 'negotiation') throw new ForbiddenException('Seule la personne à qui la proposition est adressée peut la négocier.');
-    if (to === 'signed' && (row.editor.deletedAt || row.editor.role !== 'editor' || !row.editor.verified)) {
+    // The proposer must still hold the publisher power: a verified editor, or an admin (Task 22: admins hold every staff power).
+    const proposerHoldsPower = row.editor.role === 'admin' || (row.editor.role === 'editor' && row.editor.verified);
+    if (to === 'signed' && (row.editor.deletedAt || !proposerHoldsPower)) {
       throw new ConflictException("Cette proposition n'est plus valable.");
     }
     // A contract that binds a title is always signed through `cosign`, which re-reads the signer set under its lock.

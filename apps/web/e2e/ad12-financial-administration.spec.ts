@@ -75,7 +75,7 @@ function noHorizontalOverflow(page: Page) {
 test('AD12-E1 the « Finances » tab is the admin\'s: a maintainer sees neither the tab nor the section', async ({ page }) => {
   await as(page, 'maintainer');
   await page.goto('/admin/signalements');
-  await expect(page.getByRole('navigation', { name: "Sections de l’administration" })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Sections de la modération' })).toBeVisible(); // Task 23: a maintainer's /admin is the moderation panel
   await expect(page.getByRole('link', { name: 'Finances' })).toHaveCount(0);
   await page.goto('/admin/finances');
   await expect(page.getByRole('heading', { name: 'Finances' })).toHaveCount(0);

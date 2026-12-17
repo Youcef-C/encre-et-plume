@@ -88,7 +88,7 @@ export class AccountsController {
   }
 }
 
-const ROLE_FR: Record<UserRole, string> = { utilisateur: 'Membre', maintainer: 'Rédaction', editor: 'Édition', admin: 'Admin' };
+const ROLE_FR: Record<UserRole, string> = { utilisateur: 'Membre', maintainer: 'Modération', editor: 'Édition', admin: 'Admin' };
 export const USERS_EXPORT_HEADER = ['Nom', 'E-mail', 'Rôle', 'Statut', 'E-mail vérifié', 'Éditeur vérifié', 'Inscription', 'Œuvres publiées', 'Signalements reçus', 'Profil'];
 
 /** AD-1: the admin console's user management. Admin only (maintainers never manage roles). */

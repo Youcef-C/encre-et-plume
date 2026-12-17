@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  CATALOG_PAGE_SIZE,
   EDITOR_VITRINE_SLOTS,
+  type CatalogResponse,
   type EditorAccessDto,
   type EditorVerificationRequestDto,
   type EditorVerificationStatus,
@@ -9,6 +11,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllowWhere } from '../projects/rights';
+import { SCOUTABLE, mapToCard } from '../catalog/catalog.service';
 import type { VerificationRequestDto } from './dto/verification-request.dto';
 
 type Row = {
@@ -34,6 +37,8 @@ export async function houseNameOf(prisma: Pick<PrismaService, 'editorVerificatio
 /** A vitrine slot shows only a public work whose group grants « promotion » (CS-11), like the catalogue rail. */
 const PROMOTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') };
 const SLOT_WORK = { id: true, slug: true, title: true, coverImage: true } as const;
+/** The catalogue card's columns (`mapToCard`). */
+const CARD_WORK = { id: true, slug: true, title: true, genre: true, chapterCount: true, likeCount: true, complete: true, format: true, coverImage: true, audienceRating: true } as const;
 
 /** PE-1. Verification itself is AD-3's admin action; an editor can only ask. */
 @Injectable()
@@ -91,5 +96,33 @@ export class EditeurService {
       }
     });
     return { slots: workIds.map((id) => byId.get(id)!).map((w) => ({ workId: w.id, slug: w.slug, title: w.title, cover: w.coverImage })) };
+  }
+
+  /** Task 24 « À repérer »: the publisher's own picks, newest first, as catalogue cards. A pick that stopped being scoutable
+   *  (revoked, unpublished, withdrawn from the editor space) drops out of the list and its count, like everywhere else. */
+  async scouted(editorId: string, page?: string): Promise<CatalogResponse> {
+    const p = Math.max(1, Number.parseInt(page ?? '', 10) || 1);
+    const where = { editorId, work: SCOUTABLE };
+    const [rows, total] = await Promise.all([
+      this.prisma.scoutedWork.findMany({ where, orderBy: [{ addedAt: 'desc' }, { id: 'desc' }], skip: (p - 1) * CATALOG_PAGE_SIZE, take: CATALOG_PAGE_SIZE, select: { work: { select: CARD_WORK } } }),
+      this.prisma.scoutedWork.count({ where }),
+    ]);
+    return { items: rows.map((r) => mapToCard(r.work)), total, page: p, pageSize: CATALOG_PAGE_SIZE, totalPages: Math.ceil(total / CATALOG_PAGE_SIZE) };
+  }
+
+  async isScouted(editorId: string, workId: string): Promise<boolean> {
+    return (await this.prisma.scoutedWork.count({ where: { editorId, workId } })) > 0;
+  }
+
+  /** Idempotent: a second add is a no-op. Only a scoutable work (public, open to the editor space). */
+  async scout(editorId: string, workId: string): Promise<void> {
+    const work = await this.prisma.work.findFirst({ where: { id: workId, ...SCOUTABLE }, select: { id: true } });
+    if (!work) throw new NotFoundException('Cette série ne peut pas être ajoutée à À repérer.');
+    await this.prisma.scoutedWork.upsert({ where: { editorId_workId: { editorId, workId } }, create: { editorId, workId }, update: {} });
+  }
+
+  /** Idempotent, scoped to the caller. */
+  async unscout(editorId: string, workId: string): Promise<void> {
+    await this.prisma.scoutedWork.deleteMany({ where: { editorId, workId } });
   }
 }

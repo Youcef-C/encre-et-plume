@@ -266,7 +266,7 @@ test('F4-E2E-16: utilisateur sees no role-gated links by default', async ({ page
   await mockLoginAndLandHome(page, { displayName: 'Role None' });
   await page.getByRole('button', { name: /menu de role none/i }).click();
   await expect(page.getByRole('menuitem', { name: /espace édition/i })).not.toBeVisible();
-  await expect(page.getByRole('menuitem', { name: /espace rédaction/i })).not.toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /espace modération/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
 

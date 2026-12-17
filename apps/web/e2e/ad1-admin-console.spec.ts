@@ -38,7 +38,7 @@ test('/admin lands on the console home with its section menu', async ({ page }) 
     route.fulfill({ json: { reportsToHandle: 4, ticketsOpen: 3, appealsPending: 0, contestsPending: 1, articlesPending: 0, editorsPending: 2, failedJobs: 0, refundRequests: 0, disputes: 0 } }),
   );
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
   // The home (the queues waiting for staff) is the landing page; the left side menu lists every section.
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('heading', { name: 'Accueil' })).toBeVisible();
@@ -63,7 +63,7 @@ test('changing a role asks for confirmation then persists', async ({ page }) => 
   await page.getByRole('menuitem', { name: 'Changer le rôle de Yuki Moreau' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByRole('combobox', { name: 'Nouveau rôle de Yuki Moreau' }).click();
-  await page.getByRole('option', { name: 'Rédaction' }).click();
+  await page.getByRole('option', { name: 'Modération' }).click();
   expect(patched).toBeNull();
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmer' }).click();
   await expect.poll(() => patched).toEqual({ role: 'maintainer' });

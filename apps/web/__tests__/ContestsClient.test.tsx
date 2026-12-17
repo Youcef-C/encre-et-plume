@@ -34,6 +34,7 @@ describe('ContestsClient (PE-6)', () => {
     render(<ContestsClient />);
     expect(await screen.findByRole('link', { name: 'Prix du jeune mangaka' })).toHaveAttribute('href', '/espace-editeur/concours/c1');
     expect(screen.getByText('Brouillon')).toBeInTheDocument();
+    expect(screen.queryByText('Espace édition')).toBeNull(); // Task 23 polish: the side panel names the space
   });
 
   it('creates a draft from the « Lancer un concours » dialog', async () => {

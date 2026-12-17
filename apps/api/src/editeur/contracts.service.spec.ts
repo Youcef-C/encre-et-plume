@@ -204,6 +204,18 @@ describe('ContractsService.transition (PE-4)', () => {
     expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
   });
 
+  it('Task 22: a proposal an admin made from the publisher space can be signed (admins hold the publisher power)', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', editor: { ...party(ED, 'Kana'), role: 'admin', verified: false } }));
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany).toHaveBeenCalled();
+  });
+
+  it('Task 22: a proposal from a demoted account (no longer editor or admin) can no longer be signed', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', editor: { ...party(ED, 'Kana'), role: 'utilisateur', verified: true } }));
+    await expect(service.transition('c1', TA, 'talent', 'signed')).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
+  });
+
   it('the editor withdraws (declined) and the talent is told, never silently', async () => {
     const { service, notifications } = build(row({ status: 'proposed' }));
     const r = await service.transition('c1', ED, 'editor', 'declined');

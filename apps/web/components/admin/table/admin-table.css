@@ -1,6 +1,8 @@
 .adm-table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
 .adm-table-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
-.adm-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--line); font-size: 13px; }
+/* Selection bar: the redesign's toolbar band (no frame draws it): surface2 band, the actions after the count, the export apart at the end. */
+.adm-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 12px; background: var(--surface2); border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 700; }
+.adm-bulk-export { margin-left: auto; }
 .adm-scroll { overflow-x: auto; }
 .adm-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .adm-table th { background: var(--paper); text-align: left; padding: 6px 10px; border-bottom: 2px solid var(--ink); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; white-space: normal; line-height: 1.2; vertical-align: bottom; }
@@ -76,8 +78,11 @@
 .adm-chip button { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -12px 0; }
 @media (min-width: 1024px) and (pointer: fine) {
   .adm-table-bar { padding: 8px 12px; }
-  .adm-table-bar .ep-input, .adm-table-bar .ep-btn-compact { min-height: 36px; }
-  .adm-search-clear { min-width: 36px; min-height: 36px; }
+  /* Thin buttons in the whole table chrome (toolbar, selection bar, cells, pages) on a dense desktop; touch keeps 44px.
+     The search input matches them so the toolbar row stays aligned. */
+  .adm-table-wrap .ep-btn-compact { min-height: 28px; min-width: 28px; padding: 4px 10px; font-size: 12px; line-height: 1; }
+  .adm-table-bar .ep-input { min-height: 28px; height: 28px; padding-top: 0; padding-bottom: 0; font-size: 12px; }
+  .adm-search-clear { min-width: 28px; min-height: 28px; }
   .adm-chip button { min-width: 28px; min-height: 28px; margin: 0; }
   .adm-link { min-height: 28px; }
 }

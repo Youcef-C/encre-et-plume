@@ -87,9 +87,36 @@ describe('AdminTable', () => {
       adminExportUrl('/admin/users', { page: 1, size: 25, filters: {} }),
     );
     fireEvent.click(screen.getByLabelText('Tout sélectionner'));
-    expect(screen.getByText('2 sélectionnés')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Bannir' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Exporter la sélection' }).getAttribute('href')).toContain('ids=a%2Cb');
+  });
+
+  it('Task 23 polish: the selection bar counts lines inclusively, actions first, the export apart at the end', async () => {
+    render(ui());
+    await screen.findByText('a@x.fr');
+    fireEvent.click(screen.getByLabelText('Tout sélectionner'));
+    const bar = screen.getByRole('region', { name: 'Actions groupées' });
+    expect(bar).toHaveTextContent('2 lignes sélectionnées');
+    expect(within(bar).getByText('2').tagName).toBe('B');
+    expect(bar).not.toHaveTextContent(/sélectionnés?(\s|$)/); // the masculine-only form is gone
+    const controls = Array.from(bar.querySelectorAll('button, a'));
+    expect(controls.map((c) => c.textContent)).toEqual(['Bannir', 'Exporter la sélection']);
+    expect(controls.at(-1)).toHaveClass('adm-bulk-export');
+    fireEvent.click(screen.getAllByRole('checkbox', { name: /Sélectionner/ }).at(-1)!);
+    expect(bar).toHaveTextContent('1 ligne sélectionnée');
+    const css = readFileSync(`${__dirname}/../components/admin/table/admin-table.css`, 'utf8');
+    expect(css).toMatch(/\.adm-bulk \{[^}]*padding: 6px 12px;[^}]*background: var\(--surface2\);[^}]*border-bottom: 1px solid var\(--line\);[^}]*font-size: 12px;[^}]*font-weight: 700;/);
+    expect(css).toMatch(/\.adm-bulk-export \{ margin-left: auto; \}/);
+  });
+
+  it('Task 23 polish: thin buttons in the table chrome on a dense desktop only (touch keeps 44px)', () => {
+    const css = readFileSync(`${__dirname}/../components/admin/table/admin-table.css`, 'utf8');
+    const base = css.indexOf('.adm-table-wrap .ep-btn-compact, .adm-table-wrap .ep-input, .adm-sort { min-height: 44px; min-width: 44px; }');
+    const thin = css.indexOf('.adm-table-wrap .ep-btn-compact { min-height: 28px; min-width: 28px; padding: 4px 10px; font-size: 12px; line-height: 1; }');
+    expect(base).toBeGreaterThan(-1);
+    expect(thin).toBeGreaterThan(base); // same specificity, later in the file
+    expect(css.lastIndexOf('@media (min-width: 1024px) and (pointer: fine)', thin)).toBeGreaterThan(base);
+    expect(css).toMatch(/\.adm-table-bar \.ep-input \{ min-height: 28px; height: 28px;/);
   });
 
   it('an export-only table can still select rows to export', async () => {

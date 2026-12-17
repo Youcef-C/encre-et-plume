@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { TalentDto, TalentsResponse } from '@encre-et-plume/shared';
+import type { ConversationItem, TalentDto, TalentsResponse } from '@encre-et-plume/shared';
 
-vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTalents: vi.fn(), getShortlist: vi.fn(), addToShortlist: vi.fn(), removeFromShortlist: vi.fn(), proposeContract: vi.fn() }));
+vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTalents: vi.fn(), getShortlist: vi.fn(), addToShortlist: vi.fn(), removeFromShortlist: vi.fn(), proposeContract: vi.fn(), createConversation: vi.fn(), sendMessage: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
     <a href={href} {...rest}>{children}</a>
@@ -38,6 +39,29 @@ describe('TalentRadarClient (PE-2)', () => {
     expect(screen.getByText('3 œuvres')).toBeInTheDocument();
     expect(lastQuery().get('sort')).toBe('growth');
     expect(lastQuery().get('order')).toBe('desc');
+  });
+
+  it('Task 23 polish: the row actions share the staff lists\' one size rule (thin on a dense desktop), no inline size', async () => {
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const propose = await screen.findByRole('button', { name: 'Proposer un contrat, Yuki Moreau' });
+    const actions = propose.parentElement!;
+    expect(actions).toHaveClass('ep-row-actions');
+    for (const b of Array.from(actions.querySelectorAll('button'))) {
+      expect(b.style.padding).toBe('');
+      expect(b.style.fontSize).toBe('');
+    }
+    const css = readFileSync(`${__dirname}/../app/globals.css`, 'utf8');
+    const rule = css.indexOf('.ep-row-actions > :is(button, a) { min-height: 28px; padding: 4px 10px; font-size: 12px; line-height: 1; }');
+    expect(rule).toBeGreaterThan(-1);
+    expect(css.lastIndexOf('@media (min-width: 1024px) and (pointer: fine)', rule)).toBeGreaterThan(css.indexOf('.ep-row-actions > :is(button, a) { font-size: 12px; padding: 8px 12px; }'));
+  });
+
+  it('Task 23 polish: no page eyebrow, the side panel names the space', async () => {
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    await screen.findByRole('link', { name: 'Yuki Moreau' });
+    expect(screen.queryByText('Espace édition')).toBeNull();
   });
 
   it('hides the compatibility when the editor declared no editorial line', async () => {
@@ -162,5 +186,34 @@ describe('TalentRadarClient contract (PE-4)', () => {
     vi.mocked(api.getShortlist).mockResolvedValue(page([talent({ shortlisted: true })]));
     render(<TalentRadarClient view="shortlist" />);
     expect(await screen.findByRole('button', { name: 'Proposer un contrat, Yuki Moreau' })).toBeInTheDocument();
+  });
+
+  // Task 32 (owner 2026-12-17): « Contacter » just before « Proposer un contrat », the publisher contact flow for that talent.
+  it('« Contacter » sits just before « Proposer un contrat » in the row actions, a compact secondary button', async () => {
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    const propose = await screen.findByRole('button', { name: 'Proposer un contrat, Yuki Moreau' });
+    const contact = screen.getByRole('button', { name: 'Contacter, Yuki Moreau' });
+    expect(contact.parentElement).toBe(propose.parentElement);
+    expect(contact.nextElementSibling).toBe(propose);
+    expect(contact).toHaveClass('ep-btn-compact', 'ep-btn-compact--secondary');
+    expect(contact).toHaveTextContent('Contacter');
+  });
+
+  it('« Contacter » opens the contact flow addressed to that talent and writes one direct message', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    vi.mocked(api.createConversation).mockResolvedValue({ id: 'conv-1' } as ConversationItem);
+    vi.mocked(api.sendMessage).mockResolvedValue({} as never);
+    render(<TalentRadarClient />);
+    await user.click(await screen.findByRole('button', { name: 'Contacter, Yuki Moreau' }));
+    const dialog = screen.getByRole('dialog', { name: 'Contacter' });
+    expect(within(dialog).getByText('Yuki Moreau')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull(); // one person: no « écrire aux N membres »
+    await user.type(within(dialog).getByLabelText('Message'), 'Bonjour');
+    await user.click(within(dialog).getByRole('button', { name: 'Envoyer' }));
+    await waitFor(() => expect(api.createConversation).toHaveBeenCalledWith({ participantId: 't1' }));
+    expect(api.sendMessage).toHaveBeenCalledWith('conv-1', expect.objectContaining({ body: expect.stringContaining('Bonjour') }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

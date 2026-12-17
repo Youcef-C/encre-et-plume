@@ -12,7 +12,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   createdAt: new Date('2026-06-19T10:00:00Z'),
   body: '<p><strong>Gras</strong></p><div data-video-provider="youtube" data-video-id="dQw4w9WgXcQ"></div>',
   readMinutes: 4,
-  author: { id: 'u1', displayName: 'Rédaction Encre & Plume', avatar: null, profileSlug: 'redaction' },
+  author: { id: 'u1', displayName: 'Modération Encre & Plume', avatar: null, profileSlug: 'redaction' },
   contest: null,
   ...over,
 });
@@ -79,7 +79,7 @@ describe('NewsService.get', () => {
     const a = await service.get('a1');
     expect(a.bodyHtml).toBe('<p><strong>Gras</strong></p><div data-video-provider="youtube" data-video-id="dQw4w9WgXcQ"></div>');
     expect(a.contest).toEqual({ ...contest, endsAt: '2026-07-20T00:00:00.000Z' });
-    expect(a.author?.displayName).toBe('Rédaction Encre & Plume');
+    expect(a.author?.displayName).toBe('Modération Encre & Plume');
   });
 });
 

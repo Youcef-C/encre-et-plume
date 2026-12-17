@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import type { TrendingWork, ActiveContest, EditorPickItem } from '@encre-et-plume/shared';
 
 vi.mock('next/link', () => ({
@@ -26,7 +26,7 @@ const trending: TrendingWork[] = [
 ];
 
 const editorPicks: EditorPickItem[] = [
-  { id: 'p1', workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire' },
+  { id: 'p1', workId: 'w-eb', workSlug: 'encre-blanche', title: 'Encre Blanche', cover: 'https://cdn.test/eb.jpg', genre: 'Josei', is18plus: false, pickedBy: 'Maison Tsubaki' },
 ];
 
 describe('CatalogRail (DR-2 FE-7)', () => {
@@ -50,13 +50,22 @@ describe('CatalogRail (DR-2 FE-7)', () => {
     expect(screen.getAllByRole('link', { name: /en vogue cette semaine/i })).toHaveLength(3);
   });
 
-  it('renders the "SÉLECTION ÉDITEUR" blurb, linked to the picked work', () => {
+  // Task 31: the redesign rail: a 3/4 cover, the title in bold, then « Repéré par … » and the genre (no « · », no blurb).
+  it('renders each « SÉLECTION ÉDITEUR » pick as the work: cover, title, who picked it and the genre, one link', () => {
     render(<CatalogRail contest={contest} trending={trending} editorPicks={editorPicks} />);
     expect(screen.getByText('SÉLECTION ÉDITEUR')).toBeInTheDocument();
-    expect(screen.getByText('« Encre Blanche » repéré par une maison partenaire').closest('a')).toHaveAttribute(
-      'href',
-      '/oeuvre/encre-blanche',
-    );
+    const link = screen.getByRole('link', { name: /Encre Blanche Repéré par Maison Tsubaki Josei/ });
+    expect(link).toHaveAttribute('href', '/oeuvre/encre-blanche');
+    expect(within(link).getByText('Encre Blanche', { selector: 'b' })).toBeInTheDocument();
+    expect(within(link).getByText('Repéré par Maison Tsubaki').parentElement).toHaveTextContent('Repéré par Maison Tsubaki Josei');
+    expect(link.querySelector('[aria-hidden="true"]')).toHaveStyle({ backgroundImage: 'url(https://cdn.test/eb.jpg)' });
+    expect(link).not.toHaveTextContent('·');
+    expect(screen.queryByText(/repéré par une maison partenaire/)).toBeNull();
+  });
+
+  it('blurs an 18+ pick\'s cover until the viewer is age-cleared (DR-10)', () => {
+    render(<CatalogRail contest={null} trending={[]} editorPicks={[{ ...editorPicks[0], is18plus: true }]} />);
+    expect(screen.getByRole('img', { name: 'Œuvre 18+' })).toBeInTheDocument();
   });
 
   it('renders nothing when every feed is empty', () => {

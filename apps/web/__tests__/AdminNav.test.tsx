@@ -12,7 +12,10 @@ vi.mock('../lib/api', () => ({
 }));
 vi.mock('../components/StaffGate', () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
-import AdminNav from '../components/admin/AdminNav';
+import StaffSpaceShell from '../components/staff/StaffSpaceShell';
+
+// Task 23: the admin sections now live in the shared staff panel.
+const AdminNav = () => <StaffSpaceShell space="admin">{null}</StaffSpaceShell>;
 import AdminLayout from '../app/admin/layout';
 
 beforeEach(() => {
@@ -59,9 +62,9 @@ describe('AdminNav', () => {
 });
 
 describe('admin layout', () => {
-  it('keeps the h1 and no longer caps the content width', async () => {
+  it('Task 23: keeps the h1 (« Administration » for an admin) and no longer caps the content width', async () => {
     const { container } = render(<AdminLayout>contenu</AdminLayout>);
-    expect(screen.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Administration' })).toBeInTheDocument();
     const shell = container.querySelector('.adm-shell') as HTMLElement;
     expect(shell.style.maxWidth).toBe('');
     expect(shell.querySelector('.adm-content')).toHaveTextContent('contenu');

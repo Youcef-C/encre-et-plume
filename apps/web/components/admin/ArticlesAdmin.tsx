@@ -65,6 +65,8 @@ export default function ArticlesAdmin({ mode = 'staff' }: { mode?: 'staff' | 'ed
         empty="Aucun article"
         rowHref={(a) => `${base}/${a.id}`}
         canExport={!editor}
+        // Task 23: the publisher space is the viewer's own articles (a publisher only ever gets theirs; an admin there too).
+        fixed={editor ? { mine: 'true' } : undefined}
       />
     </section>
   );

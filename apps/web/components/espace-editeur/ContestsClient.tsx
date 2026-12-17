@@ -43,8 +43,7 @@ export default function ContestsClient({ staff = false }: { staff?: boolean }) {
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          {!staff && <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Espace édition</div>}
-          {staff ? <h2 className="ed-title">Concours</h2> : <h1 className="ed-title">Concours</h1>}
+          <h2 className="ed-title">Concours</h2>
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">

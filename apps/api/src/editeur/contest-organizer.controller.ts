@@ -6,7 +6,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { ContestOrganizerService, type ContestActor } from './contest-organizer.service';
 import { CommentEntryDto, ContestBriefDto, DecideEntryDto, RankingDto } from './dto/contest-organizer.dto';
 
-/** PE-6. Verified editors only, no opt-out. The organizer is always the session account: a body never names one. */
+/** PE-6. Verified editors (and admins, who pass every role gate) only, no opt-out. The organizer is always the session account: a body never names one. */
 @Controller('editeur/contests')
 @UseGuards(SessionGuard, RolesGuard)
 @Roles('editor')

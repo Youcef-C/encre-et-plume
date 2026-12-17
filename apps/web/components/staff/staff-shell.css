@@ -1,4 +1,4 @@
-/* Admin shell: sidebar on the left from 1024px, a "Sections" bar above the content below. */
+/* Staff shell (Task 23: /admin, /espace-redaction, /espace-editeur): sidebar on the left from 1024px, a "Sections" bar above the content below. */
 .adm-shell { display: block; padding: 24px 16px 60px; }
 .adm-side { margin-bottom: 16px; }
 .adm-content { min-width: 0; }
@@ -10,8 +10,12 @@
 .adm-nav-toggle { display: flex; width: 100%; min-height: 44px; align-items: center; padding: 0 14px; font: inherit; font-weight: 700; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
 .adm-nav-list { display: none; flex-direction: column; margin-top: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
 .adm-nav[data-open="true"] .adm-nav-list { display: flex; }
-.adm-nav-link { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 700; text-decoration: none; color: var(--ink); border-left: 2px solid transparent; }
+.adm-nav-link { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 700; text-decoration: none; color: var(--ink); border-left: 2px solid transparent; cursor: pointer; }
+/* Row hover and keyboard focus: the tables' --surface2 tint (distinct from the --surface list in both themes); the current row keeps its ink fill. */
+.adm-nav-link:not([aria-current="page"]):hover, .adm-nav-link:not([aria-current="page"]):focus-visible { background: var(--surface2); }
 .adm-nav-link[aria-current="page"] { background: var(--ink); color: var(--paper); }
+/* The links to the other staff spaces, under the space's own sections. */
+.adm-nav-extras { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
 .adm-nav-link:focus-visible, .adm-nav-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 @media (min-width: 1024px) {
   .adm-nav-toggle { display: none; }

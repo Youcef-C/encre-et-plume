@@ -5,6 +5,7 @@
 // the first message through POST /conversations/:id/messages, then the thread opens in the widget.
 // « Écrire aux N membres à la fois » = one group conversation named after the work; unchecked = one DM
 // per member. A refusal shows inline in the server's neutral copy; a retry skips who already got it.
+// Task 32: the talent radar writes to one talent, with no work: the title reads « Contacter » (one person is no group).
 import { useEffect, useRef, useState } from 'react';
 import { MESSAGE_MAX_LENGTH, type WorkCreatorDto } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
@@ -25,6 +26,7 @@ import {
   panelStyle,
   sectionLabel,
 } from '../appels/modalShell';
+import './espace-editeur.css'; // `.ed-tap`: the modal also opens from the work page « Éditeur » card (Task 24)
 
 const joinNames = (names: string[]) =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}`;
@@ -34,8 +36,9 @@ export default function EditorContactModal({
   members,
   onClose,
 }: {
-  workTitle: string;
-  /** The work's credited people, the viewer already removed. */
+  /** The work the message is about; none from the talent radar (Task 32). */
+  workTitle?: string;
+  /** The work's credited people (or the one talent), the viewer already removed. */
   members: WorkCreatorDto[];
   onClose: () => void;
 }) {
@@ -107,7 +110,7 @@ export default function EditorContactModal({
             id="editor-contact-title"
             style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 15, textTransform: 'uppercase', margin: 0 }}
           >
-            Contacter le groupe
+            {members.length > 1 ? 'Contacter le groupe' : 'Contacter'}
           </h2>
           <button
             type="button"

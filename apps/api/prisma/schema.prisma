@@ -179,6 +179,7 @@ model Account {
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
   vitrinePicks               EditorPick[]                @relation("EditorVitrine") // PE-1: the editor's « Votre vitrine »
+  scoutedWorks               ScoutedWork[] // Task 24: the publisher's « À repérer » list
   shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
   contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
@@ -759,6 +760,7 @@ model Work {
   // reversible, the row, its credits and its earnings stay. Who, when and the motif live in ModerationAction.
   moderationStatus ContentVisibility @default(visible)
   editorPicks      EditorPick[]
+  scoutedBy        ScoutedWork[] // Task 24: the publishers who put it in « À repérer »
 
   // ── DR-3: work page "Œuvre" columns ──────────────────────────────────────
   synopsis       String? // "Synopsis" block body
@@ -2718,6 +2720,22 @@ model ShortlistEntry {
 
   @@unique([editorId, talentId])
   @@index([talentId])
+}
+
+// ── Task 24 (PE-1): a publisher's « À repérer » list ─────────────────────────
+// The works a verified editor (or an admin) spotted, from the work page's « Éditeur » section. Private to that
+// account, like the shortlist. Add is idempotent (unique pair); remove deletes the row.
+model ScoutedWork {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  editorId String   @db.Uuid
+  editor   Account  @relation(fields: [editorId], references: [id], onDelete: Cascade)
+  workId   String   @db.Uuid
+  work     Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  addedAt  DateTime @default(now())
+
+  @@unique([editorId, workId])
+  @@index([editorId, addedAt]) // the list, newest first
+  @@index([workId])
 }
 
 // ── PE-4: contract proposals, editor to talent, answered in-app ───────────────

@@ -55,6 +55,12 @@ describe('EditorGate (PE-1)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Demander la vérification' })).not.toBeInTheDocument());
   });
 
+  it('Task 22: lets an admin in (admins hold every staff power), no verification call', () => {
+    wrap(account({ role: 'admin', verified: false }));
+    expect(screen.getByText('espace')).toBeInTheDocument();
+    expect(api.getEditorAccess).not.toHaveBeenCalled();
+  });
+
   it('keeps hiding the space (404) from a non-editor', () => {
     wrap(account({ role: 'utilisateur' }));
     expect(screen.queryByText('espace')).not.toBeInTheDocument();

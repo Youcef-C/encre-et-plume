@@ -12,7 +12,6 @@ import {
   SANCTION_REASON_MAX,
   SUSPENSION_DURATIONS,
   SUSPENSION_DURATION_LABEL,
-  type AccountSummary,
   type BanContext,
   type SanctionLevel,
 } from '@encre-et-plume/shared';
@@ -40,9 +39,6 @@ export interface BanCandidate {
   name: string;
   isAdmin?: boolean;
 }
-
-/** Only an admin sanctions from these entry points (the staff bar is also shown to the rédaction, who sanction from a report). */
-export const canBan = (account: AccountSummary | null) => account?.role === 'admin';
 
 export function useBan(context: BanContext, onDone?: () => void) {
   const [target, setTarget] = useState<{ candidates: BanCandidate[]; sourceId: string } | null>(null);

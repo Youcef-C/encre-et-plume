@@ -47,7 +47,7 @@ export function AvatarFallback({ name, size = 30 }: { name: string; size?: numbe
 
 // ponytail: config array keeps role-gating in one place, no per-link copy/paste
 const ROLE_LINKS: { role: UserRole; href: string; label: string }[] = [
-  { role: 'maintainer', href: '/espace-redaction', label: 'Espace rédaction' },
+  { role: 'maintainer', href: '/espace-redaction', label: 'Espace modération' },
   { role: 'editor',     href: '/espace-editeur',   label: 'Espace édition' },
   { role: 'admin',      href: '/admin',             label: 'Panneau admin' },
 ];

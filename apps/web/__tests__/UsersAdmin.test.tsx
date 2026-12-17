@@ -5,7 +5,10 @@ import type { AccountSummary, AdminUsersResponse, UserRole } from '@encre-et-plu
 import { SessionContext } from '../lib/session';
 import { RoleSimulationProvider } from '../lib/role';
 import UsersAdmin from '../components/admin/UsersAdmin';
-import AdminNav from '../components/admin/AdminNav';
+import StaffSpaceShell from '../components/staff/StaffSpaceShell';
+
+// Task 23: the admin sections now live in the shared staff panel.
+const AdminNav = () => <StaffSpaceShell space="admin">{null}</StaffSpaceShell>;
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
 const api = vi.hoisted(() => ({ adminList: vi.fn(), adminExportUrl: (path: string) => `http://api.test${path}/export?`, changeUserRole: vi.fn(), bulkUsers: vi.fn(), getUserSanctions: vi.fn(), liftSanction: vi.fn(), resendUserVerificationEmail: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn() }));
@@ -137,7 +140,7 @@ describe('UsersAdmin (AD-1)', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Confirmer' })).toBeDisabled(); // same role
-    await pickRole(user, dialog, 'Yuki Moreau', 'Rédaction');
+    await pickRole(user, dialog, 'Yuki Moreau', 'Modération');
     expect(api.changeUserRole).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
 
@@ -200,7 +203,7 @@ describe('UsersAdmin (AD-1)', () => {
     await menu(user, 1);
     await user.click(screen.getByRole('menuitem', { name: 'Changer le rôle de Sam Roche' }));
     dialog = await screen.findByRole('dialog');
-    await pickRole(user, dialog, 'Sam Roche', 'Rédaction');
+    await pickRole(user, dialog, 'Sam Roche', 'Modération');
     expect(within(dialog).getByRole('button', { name: 'Confirmer' })).toHaveClass('ep-btn-danger');
   });
 

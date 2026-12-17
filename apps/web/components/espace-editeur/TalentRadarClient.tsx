@@ -5,7 +5,8 @@
 // reuses those patterns and the shared OnBrandSelect (filters auto-apply on change).
 // PE-3: the « Shortlist » star toggles each row; the same component renders the shortlist view
 // (view="shortlist", /espace-editeur/shortlist). PE-4: « Proposer un contrat » opens the contract modal;
-// ink (dark) like the redesign's row action « Contacter », red stays the page's states.
+// ink (dark) like the redesign's row action « Contacter », red stays the page's states. Task 32: « Contacter » just before
+// it opens the publisher contact flow (EditorContactModal) for that one talent; the server applies its DM policy and blocks.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -25,6 +26,7 @@ import OnBrandSelect from '../form/OnBrandSelect';
 import { ArrowUpIcon, BrushIcon, PenNibIcon, StarIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import ContractProposalModal from '../contrats/ContractProposalModal';
+import EditorContactModal from './EditorContactModal';
 import './espace-editeur.css';
 
 const SORT_LABEL: Record<TalentSort, string> = { growth: 'croissance', abonnes: 'abonnés', works: 'œuvres complètes' };
@@ -44,7 +46,7 @@ function Metric({ label, children, aria }: { label: string; children: React.Reac
   );
 }
 
-function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void; onPropose: () => void }) {
+function TalentRow({ t, on, busy, onToggle, onContact, onPropose }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void; onContact: () => void; onPropose: () => void }) {
   const Icon = t.role === 'dessinateur' ? BrushIcon : PenNibIcon;
   const growth = t.growth30d;
   return (
@@ -80,7 +82,7 @@ function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boo
           </Metric>
         )}
       </span>
-      <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <span className="ep-row-actions">
         <button
           type="button"
           className="ep-btn-secondary ed-tap"
@@ -88,17 +90,20 @@ function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boo
           aria-label={on ? 'Retirer de la shortlist' : 'Ajouter à la shortlist'}
           disabled={busy}
           onClick={onToggle}
-          style={{ padding: '8px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
         >
           <StarIcon size={14} style={on ? undefined : { fill: 'none' }} />
           Shortlist
+        </button>
+        <button type="button" className="ep-btn-compact ep-btn-compact--secondary ed-tap" aria-label={`Contacter, ${t.name}`} onClick={onContact}>
+          Contacter
         </button>
         <button
           type="button"
           className="ep-btn-dark ed-tap"
           aria-label={`Proposer un contrat, ${t.name}`}
           onClick={onPropose}
-          style={{ padding: '8px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+          style={{ whiteSpace: 'nowrap' }}
         >
           Proposer un contrat
         </button>
@@ -116,6 +121,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [proposing, setProposing] = useState<TalentDto | null>(null);
+  const [contacting, setContacting] = useState<TalentDto | null>(null);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(null), 4000);
@@ -164,10 +170,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
-            <Link href="/espace-editeur" style={{ color: 'inherit' }}>Espace édition</Link>
-          </div>
-          <h1 className="ed-title">{isShortlist ? 'Shortlist' : 'Radar de talents'}</h1>
+          <h2 className="ed-title">{isShortlist ? 'Shortlist' : 'Radar de talents'}</h2>
           <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
             {isShortlist ? 'Les talents que vous suivez de près, visibles par vous seul.' : 'Des artistes déjà suivis et lus, classés pour votre repérage.'}
           </p>
@@ -247,6 +250,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
                     on={marks[t.creatorId] ?? t.shortlisted}
                     busy={!!busy[t.creatorId]}
                     onToggle={() => toggle(t)}
+                    onContact={() => setContacting(t)}
                     onPropose={() => setProposing(t)}
                   />
                 ))}
@@ -263,6 +267,12 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
         </section>
       </div>
       {proposing && <ContractProposalModal talent={proposing} onClose={() => setProposing(null)} />}
+      {contacting && (
+        <EditorContactModal
+          members={[{ id: contacting.creatorId, name: contacting.name, slug: contacting.slug, role: contacting.role, city: contacting.city, avatar: contacting.avatar }]}
+          onClose={() => setContacting(null)}
+        />
+      )}
       {toast && (
         <div role="alert" className="ep-card" style={{ position: 'fixed', left: 16, right: 16, bottom: 16, maxWidth: 420, margin: '0 auto', padding: '12px 16px', fontSize: 13, fontWeight: 700, color: 'var(--red-text)', zIndex: 50 }}>
           {toast}

@@ -10,7 +10,11 @@ import { rightsAllowWhere } from '../projects/rights';
 // Round-2: vocabulary entries flagged `mature:true`, as fr labels (Work.genre/themes store fr).
 const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
 
-const EDITOR_PICKS_RAIL = 12; // ponytail: the rail's cap; paginate if the vitrines ever outgrow one column
+/** Task 24: what a publisher may scout. Public, and not withdrawn from the editor space by its group (CS-11). */
+export const SCOUTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('espace_editeurs') };
+
+const EDITOR_PICKS_RAIL = 12;
+const PLATFORM_PICKER = 'Encre & Plume'; // Task 31: a platform pick (`editorId: null`) in the rail's « Repéré par … » // ponytail: the rail's cap; paginate if the vitrines ever outgrow one column
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 like events will invalidate instead of waiting out the TTL.
 
 /**
@@ -24,10 +28,12 @@ export class CatalogService {
     private readonly redis: RedisService,
   ) {}
 
-  async findWorks(query: CatalogQuery): Promise<CatalogResponse> {
+  /** `scoutedBy` (Task 24): only that publisher's « À repérer » picks, read live (personal, never cached). */
+  async findWorks(query: CatalogQuery, scoutedBy?: string): Promise<CatalogResponse> {
     const cacheKey = `catalog:list:${JSON.stringify(query)}`;
-    return this.cached(cacheKey, async () => {
+    const run = async () => {
       const where = buildWhere(query);
+      if (scoutedBy) Object.assign(where, SCOUTABLE, { scoutedBy: { some: { editorId: scoutedBy } } });
       const orderBy = buildOrderBy(query.tri);
       const skip = (query.page - 1) * CATALOG_PAGE_SIZE;
 
@@ -43,7 +49,14 @@ export class CatalogService {
         pageSize: CATALOG_PAGE_SIZE,
         totalPages: Math.ceil(total / CATALOG_PAGE_SIZE),
       };
-    });
+    };
+    return scoutedBy ? run() : this.cached(cacheKey, run);
+  }
+
+  /** Task 24: may this account filter on « Repérées »? RolesGuard's rule for the publisher space, read from the DB. */
+  async mayScout(accountId: string): Promise<boolean> {
+    const a = await this.prisma.account.findUnique({ where: { id: accountId }, select: { role: true, verified: true } });
+    return a?.role === 'admin' || (a?.role === 'editor' && a.verified);
   }
 
   /** GET /catalog/trending — top-3 "En vogue cette semaine" (same ordering as HomeService, take 3). */
@@ -90,16 +103,31 @@ export class CatalogService {
    */
   async getEditorPicks(): Promise<EditorPickItem[]> {
     const picks = await this.prisma.editorPick.findMany({
-      where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine
+      where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, OR: [{ role: 'editor', verified: true }, { role: 'admin' }] } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine (Task 22: or an admin's)
       orderBy: [{ order: 'asc' }, { id: 'desc' }],
       take: EDITOR_PICKS_RAIL * 2, // slack for the duplicates dropped below
-      select: { id: true, blurb: true, work: { select: { slug: true } } },
+      // Task 31: the work as the rail draws it, and who picked it (houseNameOf's rule: the latest approved house, else the
+      // display name), in this one query.
+      select: {
+        id: true,
+        work: { select: { id: true, slug: true, title: true, coverImage: true, genre: true, audienceRating: true } },
+        editor: { select: { displayName: true, editorVerificationRequests: { where: { status: 'approved' }, orderBy: { decidedAt: 'desc' }, take: 1, select: { houseName: true } } } },
+      },
     });
     const seen = new Set<string>();
     return picks
       .filter((p) => !seen.has(p.work.slug) && !!seen.add(p.work.slug))
       .slice(0, EDITOR_PICKS_RAIL)
-      .map((p) => ({ id: p.id, workSlug: p.work.slug, blurb: p.blurb }));
+      .map(({ id, work: w, editor }) => ({
+        id,
+        workId: w.id,
+        workSlug: w.slug,
+        title: w.title,
+        cover: w.coverImage,
+        genre: w.genre,
+        is18plus: isWork18Plus(w.audienceRating),
+        pickedBy: editor ? (editor.editorVerificationRequests[0]?.houseName ?? editor.displayName) : PLATFORM_PICKER,
+      }));
   }
 
   /** Fail-open Redis cache: any read/write error falls through to `fn` — never errors the request. */
@@ -195,7 +223,7 @@ interface WorkRow {
   audienceRating: string;
 }
 
-function mapToCard(w: WorkRow): CatalogWorkCard {
+export function mapToCard(w: WorkRow): CatalogWorkCard {
   return {
     id: w.id,
     slug: w.slug,

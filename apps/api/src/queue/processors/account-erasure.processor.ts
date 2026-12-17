@@ -275,6 +275,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // ShortlistEntry (PE-3), both directions → DELETE. Its own private list as an editor; as a talent,
       //   data about it on an editor's list it can no longer be contacted from.
       await p.shortlistEntry.deleteMany({ where: { OR: [{ editorId: accountId }, { talentId: accountId }] } });
+      // ScoutedWork (Task 24) → DELETE. Its own private « À repérer » list as a publisher.
+      await p.scoutedWork.deleteMany({ where: { editorId: accountId } });
 
       // ContestVote (PUB-7) → DELETE. A personal choice; tallies already exclude a tombstoned voter.
       await p.contestVote.deleteMany({ where: { voterId: accountId } });

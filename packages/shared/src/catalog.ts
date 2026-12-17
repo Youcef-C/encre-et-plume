@@ -63,6 +63,8 @@ export interface CatalogQuery {
   langue: CatalogLanguage[];
   tri: CatalogTri; // default 'populaires'
   page: number; // 1-based, clamped >= 1
+  /** Task 24 « Repérées » (`reperees=1`): the viewer's own « À repérer » picks. Honoured only for a verified editor or an admin. */
+  reperees?: boolean;
 }
 
 /** One catalog card. `genre` is the display fr label (not the facet id). */
@@ -98,11 +100,18 @@ export interface ActiveContest {
   href: string; // PUB-7 route target (link/banner only for now)
 }
 
-/** GET /catalog/editor-pick item. */
+/** GET /catalog/editor-pick item: the picked work as the rail draws it (Task 31, redesign DÉCOUVRIR rail). */
 export interface EditorPickItem {
   id: string;
+  workId: string;
   workSlug: string;
-  blurb: string; // "« Encre Blanche » repéré par une maison partenaire"
+  title: string;
+  cover: string | null; // same as CatalogWorkCard.cover
+  genre: string; // display fr label, like the cards
+  /** DR-10: blurred until the viewer is age-cleared. */
+  is18plus: boolean;
+  /** The picking publisher's house (approved verification), else their display name; « Encre & Plume » for a platform pick. */
+  pickedBy: string;
 }
 
 /** PE-1 / P22 « Votre vitrine »: an editor's own slots in the « Sélection éditeur » rail. */

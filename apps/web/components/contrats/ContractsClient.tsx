@@ -52,7 +52,6 @@ const MOVES: Record<ContractSide, Partial<Record<ContractStatus, Move>>> = {
   },
 };
 
-const btn = { fontSize: 12, padding: '8px 12px' } as const;
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
 function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: ContractSide; viewerId: string | null; onMoved: (c: ContractDto) => void }) {
@@ -178,14 +177,14 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
         <p style={{ margin: 0, fontSize: 12, fontWeight: 700 }}>Vous avez signé : en attente des autres titulaires des droits.</p>
       )}
       {moves.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="ep-row-actions">
           {pending ? (
             <>
               {pending.note && <span style={{ fontSize: 12, fontWeight: 700 }}>{pending.note}</span>}
-              <button type="button" className={`${pending.cls} ed-tap`} style={btn} disabled={busy} onClick={() => void move(confirming!)}>
+              <button type="button" className={`${pending.cls} ed-tap`} disabled={busy} onClick={() => void move(confirming!)}>
                 {pending.label}
               </button>
-              <button type="button" className="ep-btn-secondary ed-tap" style={btn} disabled={busy} onClick={() => setConfirming(null)}>
+              <button type="button" className="ep-btn-secondary ed-tap" disabled={busy} onClick={() => setConfirming(null)}>
                 Annuler
               </button>
             </>
@@ -195,7 +194,7 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
                 key={to}
                 type="button"
                 className={`${m.cls} ed-tap`}
-                style={btn}
+               
                 disabled={busy}
                 onClick={() => (m.confirm ? setConfirming(to) : void move(to))}
               >
@@ -247,14 +246,7 @@ export default function ContractsClient({ side }: { side: ContractSide }) {
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          {isEditor && (
-            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
-              <Link href="/espace-editeur" style={{ color: 'inherit' }}>
-                Espace édition
-              </Link>
-            </div>
-          )}
-          <h1 className="ed-title">{isEditor ? 'Contrats proposés' : 'Mes contrats'}</h1>
+          {isEditor ? <h2 className="ed-title">Contrats proposés</h2> : <h1 className="ed-title">Mes contrats</h1>}
           <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
             {isEditor ? 'Le suivi de vos propositions.' : "Les propositions de contrat reçues des maisons d'édition."}
           </p>

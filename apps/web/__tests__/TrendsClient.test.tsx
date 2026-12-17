@@ -31,6 +31,7 @@ describe('TrendsClient (PE-5)', () => {
     expect(screen.getByLabelText('Plus 58 pour cent sur 30 jours')).toBeInTheDocument();
     expect(api.getTrends).toHaveBeenCalledWith(30);
     expect(screen.getByRole('button', { name: '30 j' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('Espace édition')).toBeNull(); // Task 23 polish: the side panel names the space
   });
 
   it('refetches when the window changes', async () => {
