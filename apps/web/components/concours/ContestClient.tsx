@@ -19,11 +19,13 @@ import Parts from '../Parts';
 import RichTextView from '../richtext/RichTextView';
 import Toast from '../Toast';
 import './contests.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 const errMsg = (e: unknown, fallback: string) => (e as { message?: string } | null)?.message ?? fallback;
 
 function Participate({ contest, onEntered, notify }: { contest: ContestDetail; onEntered: () => void; notify: (m: string) => void }) {
   const { account, loading } = useSession();
+  const { lock } = useReadOnly(); // Task 25
   const [choice, setChoice] = useState('');
   const [sending, setSending] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -98,7 +100,7 @@ function Participate({ contest, onEntered, notify }: { contest: ContestDetail; o
             ))}
           </OnBrandSelect>
           {invalid && <p role="alert" style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: 0 }}>Choisissez ce que vous présentez.</p>}
-          <button type="submit" className="ep-btn-primary" disabled={sending} aria-label={`Participer au concours ${contest.title}`} style={{ minHeight: 44 }}>
+          <button type="submit" className="ep-btn-primary" disabled={sending} {...lock} aria-label={`Participer au concours ${contest.title}`} style={{ minHeight: 44 }}>
             {sending ? 'Envoi en cours…' : 'Envoyer ma participation'}
           </button>
         </>
@@ -131,6 +133,7 @@ function Feedback({ contestId, entryId }: { contestId: string; entryId: string }
 function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryItem; contest: ContestDetail; notify: (m: string) => void; onWithdrawn: () => void }) {
   const { account } = useSession();
   const gate = useAuthGate(account);
+  const { lock } = useReadOnly(); // Task 25
   const [vote, setVote] = useState({ votes: entry.votes, hasVoted: entry.hasVoted });
   const [busy, setBusy] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -189,6 +192,7 @@ function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryIte
             onClick={() => void toggle()}
             aria-busy={gate.pending || undefined}
             disabled={busy}
+            {...lock}
             aria-pressed={vote.hasVoted}
             aria-label={`${vote.hasVoted ? 'Retirer mon vote pour' : 'Voter pour'} ${s.title}`}
             className={vote.hasVoted ? 'ep-btn-dark' : 'ep-btn-secondary'}
@@ -217,7 +221,7 @@ function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryIte
               </button>
             </div>
           ) : (
-            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation, ${s.title}`} onClick={() => setConfirming(true)} style={{ minHeight: 44 }}>
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation, ${s.title}`} onClick={() => setConfirming(true)} {...lock} style={{ minHeight: 44 }}>
               Retirer la participation
             </button>
           ))}

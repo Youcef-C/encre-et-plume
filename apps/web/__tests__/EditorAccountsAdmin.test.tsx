@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AdminEditorAccountItem, AdminListResponse } from '@encre-et-plume/shared';
+import type { AccountSummary, AdminEditorAccountItem, AdminListResponse } from '@encre-et-plume/shared';
+import { SessionContext } from '../lib/session';
 import EditorAccountsAdmin from '../components/admin/EditorAccountsAdmin';
 import { EDITOR_ACCOUNTS_CHANGED } from '../components/admin/editorAccountsEvents';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'),  getAdminEditorAccountCounts: vi.fn(), decideEditorAccount: vi.fn() }));
+const api = vi.hoisted(() => ({ adminList: vi.fn(), adminBulk: vi.fn(), adminExportUrl: vi.fn(() => '/export'),  getAdminEditorAccountCounts: vi.fn(), decideEditorAccount: vi.fn(), startViewAs: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 let search = '';
@@ -31,6 +32,28 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>, row: number, i
   await user.click((await screen.findAllByRole('button', { name: /Actions/ }))[row]);
   await user.click(await screen.findByRole('menuitem', { name: item }));
 }
+
+describe('Task 25: « Voir en tant que » from « Comptes éditeurs »', () => {
+  it('an admin views the site as the publisher, landing in the publisher space; never as themself', async () => {
+    const realLocation = window.location;
+    const assign = vi.fn();
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+    api.startViewAs.mockReset().mockResolvedValue(undefined);
+    api.adminList.mockResolvedValue(page([item, { ...item, id: 'q2', accountId: 'me', accountName: 'Moi Admin', status: 'approved' }]));
+    const user = userEvent.setup();
+    render(
+      <SessionContext.Provider value={{ account: { id: 'me', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <EditorAccountsAdmin />
+      </SessionContext.Provider>,
+    );
+    await openMenu(user, 0, /Voir en tant que Mathilde Vasseur/);
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('/espace-editeur'));
+    expect(api.startViewAs).toHaveBeenCalledWith('a1');
+    await user.click(screen.getAllByRole('button', { name: /Actions/ })[1]);
+    expect(screen.queryByRole('menuitem', { name: /Voir en tant que/ })).not.toBeInTheDocument();
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+  });
+});
 
 describe('EditorAccountsAdmin (AD-3)', () => {
   it('is an admin-only section with a pending badge', () => {

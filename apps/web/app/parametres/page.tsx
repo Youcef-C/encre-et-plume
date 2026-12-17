@@ -23,6 +23,8 @@ import AdultContentSettings from '../../components/settings/AdultContentSettings
 import BlockedAccounts from '../../components/settings/BlockedAccounts';
 import { CaretDownIcon } from '../../components/icons';
 import '../../components/settings/settings.css';
+import { useReadOnly } from '../../lib/viewAs';
+import { VIEW_AS_READ_ONLY_MESSAGE } from '@encre-et-plume/shared';
 
 /** One collapsible section card. The open/closed caret is induced: the redesign draws the cards
  *  always open, but the sections stay collapsible (accordion driven by the rail). */
@@ -35,6 +37,18 @@ function Section({ id, title, children }: { id: string; title: string; children:
       </summary>
       {children}
     </details>
+  );
+}
+
+/** Task 25: while an admin views the site as someone, every control of the settings is disabled at once (a native
+ *  disabled fieldset; `display: contents` keeps the layout). Links (« Voir ») still work. */
+function ReadOnlyFieldset({ children }: { children: React.ReactNode }) {
+  const { readOnly } = useReadOnly();
+  if (!readOnly) return <>{children}</>;
+  return (
+    <fieldset disabled title={VIEW_AS_READ_ONLY_MESSAGE} style={{ display: 'contents', border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      {children}
+    </fieldset>
   );
 }
 
@@ -79,6 +93,7 @@ export default function ParametresPage() {
         <SettingsNav />
 
         <div className="ep-set-main">
+          <ReadOnlyFieldset>
           <Section id="notifications" title="Préférences de notification">
             <PreferencesNotifications />
           </Section>
@@ -149,6 +164,7 @@ export default function ParametresPage() {
               </span>
             </div>
           </Section>
+          </ReadOnlyFieldset>
         </div>
       </div>
     </main>

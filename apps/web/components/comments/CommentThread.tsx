@@ -23,6 +23,7 @@ import ConfirmDialog from '../projet/ConfirmDialog';
 import Toast from '../Toast';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import './comments.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 type Tone = 'light' | 'reader';
 const TONES: Record<Tone, React.CSSProperties> = {
@@ -45,6 +46,7 @@ function Composer({
   onCancel?: () => void;
   submitClass: string;
 }) {
+  const { lock } = useReadOnly(); // Task 25
   const id = useRef(`cm-${Math.random().toString(36).slice(2, 8)}`).current;
   const [body, setBody] = useState('');
   const [pending, setPending] = useState(false);
@@ -89,7 +91,7 @@ function Composer({
             Annuler
           </button>
         )}
-        <button type="submit" disabled={empty || pending} aria-busy={pending} className={submitClass} style={{ padding: '10px 15px', minHeight: 44, whiteSpace: 'nowrap' }}>
+        <button type="submit" disabled={empty || pending} {...lock} aria-busy={pending} className={submitClass} style={{ padding: '10px 15px', minHeight: 44, whiteSpace: 'nowrap' }}>
           {pending ? 'Publication…' : 'Publier'}
         </button>
       </div>

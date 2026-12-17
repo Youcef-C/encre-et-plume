@@ -36,6 +36,7 @@ import { useBan } from '../moderation/BanDialog';
 import { RevokedBanner, useContentModeration } from '../moderation/ContentModeration';
 import { useStaffView } from '../../lib/role';
 import './oeuvre.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
 
@@ -188,6 +189,7 @@ export default function WorkHero({
     });
   };
 
+  const { lock } = useReadOnly(); // Task 25: « Voir en tant que » is read-only
   const like = useReaction({
     targetType: 'work',
     targetId: work.slug,
@@ -256,6 +258,7 @@ export default function WorkHero({
               type="button"
               onClick={like.toggle}
               disabled={!!revoked} // AD-4: read-only while revoked (the API refuses reactions on it anyway)
+              {...lock}
               aria-pressed={like.active}
               aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
               className="ep-like-btn"
@@ -303,6 +306,7 @@ export default function WorkHero({
                 aria-pressed={save.active}
                 aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
                 className="ep-oeuvre-ghost"
+                {...lock}
               >
                 {save.active ? (
                   <CheckIcon key="check" size={13} className="ep-icon-pop" />
@@ -312,7 +316,7 @@ export default function WorkHero({
                 {save.active ? 'Dans ma liste' : 'Ma liste'}
               </button>
               {/* MR-1: the drawn « Soutenir » chooser; sign-in is asked for there, before any payment. */}
-              <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
+              <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }} {...lock}>
                 Soutenir
               </button>
               <OverflowMenu

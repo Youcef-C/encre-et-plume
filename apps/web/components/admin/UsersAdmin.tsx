@@ -10,6 +10,7 @@ import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminBul
 import { changeUserRole, resendUserVerificationEmail } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { ROLE_LABELS } from '../../lib/role';
+import { canViewAs, viewAs } from '../../lib/viewAs';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
 import { MenuItem } from '../OverflowMenu';
@@ -112,7 +113,8 @@ type DialogKind = 'role' | 'lift' | SanctionAction;
 export default function UsersAdmin() {
   const [history, setHistory] = useState<AdminUserRow | null>(null);
   const [dialog, setDialog] = useState<{ kind: DialogKind; users: AdminUserRow[] } | null>(null);
-  const me = useSession().account?.id;
+  const account = useSession().account;
+  const me = account?.id;
   const [refreshKey, setRefreshKey] = useState(0);
   // A new key reloads the table and clears its selection (what the bulk `done` does).
   const refresh = () => setRefreshKey((k) => k + 1);
@@ -193,6 +195,9 @@ export default function UsersAdmin() {
           <>
             <MenuLink href={`/admin/utilisateurs/${u.id}`} label={`Voir la fiche de ${u.displayName}`} onClick={close}>Voir la fiche</MenuLink>
             <MenuLink href={`/${u.slug}`} label={`Voir le profil public de ${u.displayName}`} onClick={close}>Voir le profil public</MenuLink>
+            {canViewAs(account, u) && (
+              <MenuItem ariaLabel={`Voir en tant que ${u.displayName}`} onClick={() => { close(); void viewAs(u, say); }}>Voir en tant que</MenuItem>
+            )}
             <MenuItem ariaLabel={`Changer le rôle de ${u.displayName}`} onClick={() => { close(); setChanging(u); }}>Changer le rôle</MenuItem>
             {/* Never oneself nor an admin account (the API skips them too); a banned account has nothing left to sanction. */}
             {u.id !== me && u.role !== 'admin' && u.status !== 'banned' && (

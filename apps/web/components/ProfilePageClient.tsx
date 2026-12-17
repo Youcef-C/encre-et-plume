@@ -43,6 +43,7 @@ import OnBrandCheckbox from './form/OnBrandCheckbox';
 import OnBrandSelect from './form/OnBrandSelect';
 import './profile/profile.css';
 import Parts from './Parts';
+import { useReadOnly } from '../lib/viewAs';
 
 // MC-1 §9 — creator-type labels: the craft, not a gendered job title (owner 2026-12-14).
 const CREATOR_ROLE_LABELS: Record<CreatorRole, string> = {
@@ -227,6 +228,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   const [blockedOverride, setBlockedOverride] = useState<boolean | null>(null);
 
   const isOwner = !!account && account.slug === slug;
+  const { lock } = useReadOnly(); // Task 25
   const ban = useBan('profil');
 
   const hasBlocked = blockedOverride ?? Boolean(feed.data?.viewerHasBlocked);
@@ -932,6 +934,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
                 type="button"
                 onClick={handleStartEdit}
                 aria-label="Modifier le profil"
+                {...lock}
                 className="ep-btn-secondary"
                 style={{ fontSize: 12, padding: '10px 14px' }}
               >

@@ -6,9 +6,11 @@
 // real endpoint, reconcile with the server response, revert + flag `error` on rejection. An
 // in-flight lock (`pending`) coalesces rapid taps instead of queueing them.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AccountSummary, ReactionKind, ReactionTargetType, ReactionToggleRequest, ReactionToggleResponse } from '@encre-et-plume/shared';
+import { VIEW_AS_READ_ONLY_MESSAGE, type AccountSummary, type ReactionKind, type ReactionTargetType, type ReactionToggleRequest, type ReactionToggleResponse } from '@encre-et-plume/shared';
 import * as api from './api';
 import { useAuthGate } from './useAuthGate';
+import { useReadOnly } from './viewAs';
+import { showNotice } from './toastBus';
 
 const TOGGLERS: Record<ReactionKind, { on: (b: ReactionToggleRequest) => Promise<ReactionToggleResponse>; off: (b: ReactionToggleRequest) => Promise<ReactionToggleResponse> }> = {
   like: { on: api.likeReaction, off: api.unlikeReaction },
@@ -25,6 +27,7 @@ export function useReaction(opts: {
 }) {
   const { targetType, targetId, kind, account, initialActive, initialCount } = opts;
   const gate = useAuthGate(account);
+  const { readOnly } = useReadOnly();
   const [active, setActive] = useState(initialActive);
   const [count, setCount] = useState(initialCount);
   const [pending, setPending] = useState(false);
@@ -69,7 +72,8 @@ export function useReaction(opts: {
         setPending(false);
       });
   }, [active, count, kind, targetType, targetId]);
-  const toggle = useCallback(() => gate(run), [gate, run]);
+  // Task 25: every ♥/★ surface stays still in « Voir en tant que » (no optimistic flip the API would refuse).
+  const toggle = useCallback(() => (readOnly ? showNotice(VIEW_AS_READ_ONLY_MESSAGE) : gate(run)), [readOnly, gate, run]);
 
   return { active, count, pending, error, toggle };
 }

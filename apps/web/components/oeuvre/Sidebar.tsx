@@ -14,6 +14,7 @@ import SupportChooser from '../soutien/SupportChooser';
 import EditorContactModal from '../espace-editeur/EditorContactModal';
 import { CheckIcon, PlusIcon } from '../icons';
 import Toast from '../Toast';
+import { useReadOnly } from '../../lib/viewAs';
 
 export const asideCard: React.CSSProperties = { background: 'var(--surface)', borderRadius: 4, padding: 17 };
 export const asideEyebrow: React.CSSProperties = {
@@ -131,6 +132,7 @@ export function FundingGoals({ goals }: { goals: FundingGoalDto[] }) {
  *  toast; « Contacter les artistes » opens the publisher space's contact flow, addressed to the credited creators. */
 export function EditorCard({ work, account }: { work: Pick<WorkDetail, 'id' | 'title' | 'team'>; account: AccountSummary | null }) {
   const [scouted, setScouted] = useState<boolean | null>(null); // null until read
+  const { lock } = useReadOnly(); // Task 25
   const [busy, setBusy] = useState(false);
   const [contact, setContact] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -175,6 +177,7 @@ export function EditorCard({ work, account }: { work: Pick<WorkDetail, 'id' | 't
         onClick={() => void toggle()}
         aria-pressed={!!scouted}
         disabled={scouted === null || busy}
+        {...lock}
         className="ep-btn-secondary ep-oeuvre-tap"
         style={{ width: '100%', fontSize: 12, padding: 9, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
       >

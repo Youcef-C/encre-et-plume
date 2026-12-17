@@ -10,6 +10,7 @@ import HoverSwapButton from './HoverSwapButton';
 import Toast from './Toast';
 import { useAuthGate } from '../lib/useAuthGate';
 import { followCreator, unfollowCreator, getFollowers } from '../lib/api';
+import { useReadOnly } from '../lib/viewAs';
 
 interface FollowState {
   isFollowing: boolean;
@@ -35,6 +36,7 @@ export default function FollowButton({
   style?: React.CSSProperties;
 }) {
   const gate = useAuthGate(account);
+  const { readOnly } = useReadOnly(); // Task 25
   const [state, setState] = useState<FollowState>(initial ?? { isFollowing: false, followers: 0 });
   const [pending, setPending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -109,7 +111,7 @@ export default function FollowButton({
         hoverLabel="Ne plus suivre"
         ariaLabel={state.isFollowing ? `Ne plus suivre ${name}` : `Suivre ${name}`}
         pressed={state.isFollowing}
-        disabled={pending}
+        disabled={pending || readOnly}
         busy={gate.pending}
         compact={compact}
         idleIntent={state.isFollowing ? undefined : 'primary'}

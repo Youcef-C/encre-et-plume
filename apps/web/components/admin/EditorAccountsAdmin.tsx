@@ -17,6 +17,8 @@ import {
 } from '@encre-et-plume/shared';
 import { adminBulk, decideEditorAccount, getAdminEditorAccountCounts } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
+import { useSession } from '../../lib/session';
+import { canViewAs, viewAs } from '../../lib/viewAs';
 import { useModalDialog } from '../../lib/useModalDialog';
 import { CheckIcon } from '../icons';
 import { MenuItem } from '../OverflowMenu';
@@ -54,6 +56,7 @@ export default function EditorAccountsAdmin() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   const onPending = useSearchParams().get('status') === 'pending';
+  const account = useSession().account;
 
   const counts = useFetchState(() => getAdminEditorAccountCounts(), []);
   const pending = counts.data?.pending ?? 0;
@@ -147,20 +150,31 @@ export default function EditorAccountsAdmin() {
         columns={columns}
         filters={FILTERS}
         searchPlaceholder="Rechercher une maison ou une personne"
-        rowActions={(r, close) =>
-          r.status === 'pending' ? (
+        rowActions={(r, close) => {
+          // Task 25: a request is an editor account's (the API still refuses an admin one).
+          const target = { id: r.accountId, role: 'editor' as const };
+          return (
             <>
-              <MenuItem ariaLabel={`Vérifier, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setDeciding({ item: r, decision: 'verify' }); }}>
-                Vérifier
-              </MenuItem>
-              <MenuItem ariaLabel={`Rejeter, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setDeciding({ item: r, decision: 'reject' }); }}>
-                Rejeter
-              </MenuItem>
+              {canViewAs(account, target) && (
+                <MenuItem ariaLabel={`Voir en tant que ${r.accountName}`} onClick={() => { close(); void viewAs(target, say); }}>
+                  Voir en tant que
+                </MenuItem>
+              )}
+              {r.status === 'pending' ? (
+                <>
+                  <MenuItem ariaLabel={`Vérifier, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setDeciding({ item: r, decision: 'verify' }); }}>
+                    Vérifier
+                  </MenuItem>
+                  <MenuItem ariaLabel={`Rejeter, ${r.accountName}, ${r.houseName}`} onClick={() => { close(); setDeciding({ item: r, decision: 'reject' }); }}>
+                    Rejeter
+                  </MenuItem>
+                </>
+              ) : (
+                <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Demande déjà traitée</p>
+              )}
             </>
-          ) : (
-            <p style={{ margin: 0, padding: '8px 13px', fontSize: 13, color: 'var(--muted)' }}>Demande déjà traitée</p>
-          )
-        }
+          );
+        }}
         bulkActions={[
           { label: 'Vérifier', intent: 'success', onRun: (rows, done) => setBulk({ decision: 'verify', rows, done }) },
           { label: 'Refuser', intent: 'danger', onRun: (rows, done) => setBulk({ decision: 'reject', rows, done }) },

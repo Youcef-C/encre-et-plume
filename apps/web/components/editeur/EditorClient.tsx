@@ -55,6 +55,7 @@ import ZoomControl from './ZoomControl';
 import { SHEET_W, WHEEL_STEP, fitZoom, stepZoom, useEditorZoom } from './zoom';
 import { CaretDownIcon } from '../icons';
 import './editeur.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 const colorForId = (id: string): string => {
   let h = 0;
@@ -288,7 +289,10 @@ export function EditorLoaded({
   const [status, setStatus] = useState<CollabStatus>('connecting');
   const [synced, setSynced] = useState(false);
   // CS-10 — the group « Écriture » permission, shipped on the sync payload (undefined → writable).
-  const [canWrite, setCanWrite] = useState(true);
+  const [writable, setCanWrite] = useState(true);
+  // Task 25: never while an admin views the site as a member (the socket is refused then, so no sync payload comes).
+  const { readOnly } = useReadOnly();
+  const canWrite = writable && !readOnly;
   const [peers, setPeers] = useState<Peer[]>([]);
   const [comments, setComments] = useState<CaseCommentDto[]>(initial.comments);
   const [toasts, setToasts] = useState<{ id: number; msg: string }[]>([]);

@@ -2,7 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AdminUserDetail } from '@encre-et-plume/shared';
+import type { AccountSummary } from '@encre-et-plume/shared';
 import UserDetailAdmin from '../components/admin/UserDetailAdmin';
+import { SessionContext } from '../lib/session';
 
 const api = vi.hoisted(() => ({
   getAdminUserDetail: vi.fn(),
@@ -11,6 +13,7 @@ const api = vi.hoisted(() => ({
   bulkUsers: vi.fn(),
   liftSanction: vi.fn(),
   resendUserVerificationEmail: vi.fn(),
+  startViewAs: vi.fn(),
 }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
@@ -49,6 +52,39 @@ const open = async (tab: string) => {
   await screen.findByRole('heading', { name: 'Yuki Moreau' });
   await userEvent.click(screen.getByRole('tab', { name: tab }));
 };
+
+describe('Task 25: « Voir en tant que » from the user page header', () => {
+  const as = (account: Partial<AccountSummary>) =>
+    render(
+      <SessionContext.Provider value={{ account: account as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <UserDetailAdmin id="u1" />
+      </SessionContext.Provider>,
+    );
+
+  it('an admin starts it from the header', async () => {
+    const realLocation = window.location;
+    const assign = vi.fn();
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+    api.startViewAs.mockReset().mockResolvedValue(undefined);
+    as({ id: 'a', role: 'admin' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Voir en tant que' }));
+    expect(api.startViewAs).toHaveBeenCalledWith('u1');
+    expect(assign).toHaveBeenCalledWith('/');
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+  });
+
+  it('is hidden on an admin account and on one’s own page', async () => {
+    api.getAdminUserDetail.mockResolvedValue({ ...USER, role: 'admin' });
+    const { unmount } = as({ id: 'a', role: 'admin' });
+    await screen.findByRole('heading', { name: 'Yuki Moreau' });
+    expect(screen.queryByRole('button', { name: 'Voir en tant que' })).not.toBeInTheDocument();
+    unmount();
+    api.getAdminUserDetail.mockResolvedValue(USER);
+    as({ id: 'u1', role: 'admin' });
+    await screen.findByRole('heading', { name: 'Yuki Moreau' });
+    expect(screen.queryByRole('button', { name: 'Voir en tant que' })).not.toBeInTheDocument();
+  });
+});
 
 describe('UserDetailAdmin', () => {
   it('shows the identity, the status and the actions in the header', async () => {

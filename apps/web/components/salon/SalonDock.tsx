@@ -31,6 +31,7 @@ import MessageLikeToggle from '../messaging/MessageLikeToggle';
 import MessageQuote from '../messaging/MessageQuote';
 import SalonRoster from './SalonRoster';
 import '../messaging/messaging.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 // Optimistic / failed local send state layered on the DTO (same shape idea as MC-9).
 type FeedMessage = SalonMessageDto & { pending?: boolean; failed?: boolean; error?: string };
@@ -57,6 +58,7 @@ function merge(list: FeedMessage[], m: FeedMessage): FeedMessage[] {
 
 export default function SalonDock() {
   const { account } = useSession();
+  const { lock } = useReadOnly(); // Task 25
   const { socket, connectionState } = useMessaging();
   const myId = account?.id ?? null;
 
@@ -939,6 +941,7 @@ export default function SalonDock() {
               <button
                 type="button"
                 onClick={send}
+                {...lock}
                 className="ep-btn-compact ep-btn-compact--secondary msg-tap"
                 style={{ borderColor: 'var(--ink)', fontSize: 12, padding: '7px 13px', whiteSpace: 'nowrap' }}
               >

@@ -311,7 +311,7 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               {/* Induced: the demo role switcher (F-2) is not drawn in the redesign; kept as the
                   menu's footer note so demos and the role suites can still switch roles. Never in a
                   deployed build unless it opts in (demoRolesEnabled). */}
-              {demoRolesEnabled() && (
+              {demoRolesEnabled() && !account?.viewAs && (
                 <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)' }}>
                   <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', marginBottom: 7 }}>
                     <Parts

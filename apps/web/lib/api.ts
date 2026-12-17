@@ -1,5 +1,5 @@
 // Thin fetch wrapper — all requests use credentials:'include' for the ep_session cookie (D3).
-import { NEWS_CATEGORY_QUERY } from '@encre-et-plume/shared';
+import { NEWS_CATEGORY_QUERY, VIEW_AS_READ_ONLY } from '@encre-et-plume/shared';
 import type {
   CreateProjectExportRequest,
   ImportProjectRequest,
@@ -60,9 +60,11 @@ import type {
   EnterContestRequest,
   ShareMeta,
   ShareTargetType,
+  StartViewAsRequest,
 } from '@encre-et-plume/shared';
 
 import { API_ORIGIN } from './api-origin';
+import { showNotice } from './toastBus';
 
 const BASE = API_ORIGIN;
 
@@ -83,6 +85,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const err: ApiError = await res
       .json()
       .catch(() => ({ statusCode: res.status, message: 'Erreur réseau', error: 'NETWORK_ERROR' }));
+    // Task 25: a write control the « Voir en tant que » lock missed still fails safely, and says why.
+    if (err.error === VIEW_AS_READ_ONLY) showNotice(err.message);
     throw err;
   }
   // 204 No Content (logout) has no body
@@ -101,6 +105,13 @@ export const logout = (): Promise<void> =>
 
 export const getMe = (): Promise<AccountSummary> =>
   request<AccountSummary>('/auth/me');
+
+/** Task 25 « Voir en tant que » (admin only): start viewing the site as an account, read-only; stop. */
+export const startViewAs = (accountId: string): Promise<void> =>
+  request<void>('/admin/view-as', { method: 'POST', body: JSON.stringify({ accountId } satisfies StartViewAsRequest) });
+
+export const stopViewAs = (): Promise<void> =>
+  request<void>('/admin/view-as/stop', { method: 'POST' });
 
 // ─── Age verification & 18+ gating (DR-10) ───────────────────────────────────
 import type { UpdateBirthdateRequest } from '@encre-et-plume/shared';

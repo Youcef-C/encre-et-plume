@@ -47,3 +47,27 @@ export function getServerCount(): 0 {
 export function retryAll(): void {
   [...entries].forEach((entry) => entry.retry());
 }
+
+// Task 25: one short notice (« Lecture seule » when the API refuses a write in the « Voir en tant que » mode), shown by
+// the same host and cleared on its own. ponytail: the latest notice replaces the previous one; no queue.
+const NOTICE_MS = 4000;
+let notice: string | null = null;
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function showNotice(message: string): void {
+  notice = message;
+  emit();
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => {
+    notice = null;
+    emit();
+  }, NOTICE_MS);
+}
+
+export function getNotice(): string | null {
+  return notice;
+}
+
+export function getServerNotice(): null {
+  return null;
+}

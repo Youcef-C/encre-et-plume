@@ -46,7 +46,8 @@ const RoleSimContext = createContext<RoleSimCtx>({
 export function RoleSimulationProvider({ children }: { children: ReactNode }) {
   const { account } = useSession();
   const [simulated, setSimulatedRole] = useState<UserRole | null>(null);
-  const simulatedRole = (demoRolesEnabled() && simulated) || null;
+  // Task 25: never while an admin views the site as someone (they see exactly that person's role).
+  const simulatedRole = (demoRolesEnabled() && !account?.viewAs && simulated) || null;
   const effectiveRole: UserRole = simulatedRole || account?.role || 'utilisateur';
 
   return (

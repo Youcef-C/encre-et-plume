@@ -55,6 +55,7 @@ import ConfirmDialog from '../projet/ConfirmDialog';
 import BlockConfirmModal from '../blocks/BlockConfirmModal';
 import './messaging.css';
 import Parts from '../Parts';
+import { useReadOnly } from '../../lib/viewAs';
 
 // Attachments accept the F-10 `attachment` allowlist (raster images ∪ PDF/TXT); the server re-validates.
 const ATTACHMENT_ACCEPT = [...UPLOAD_ALLOWED_CONTENT_TYPES, ...DOCUMENT_ALLOWED_CONTENT_TYPES].join(',');
@@ -820,6 +821,7 @@ function Composer({
   replyTo: MessageReplyRef | null;
   onCancelReply: () => void;
 }) {
+  const { lock } = useReadOnly(); // Task 25
   const [value, setValue] = useState('');
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const typingRef = useRef(false);
@@ -953,6 +955,7 @@ function Composer({
       <button
         type="submit"
         disabled={uploading}
+        {...lock}
         className="ep-btn-compact ep-btn-compact--secondary msg-tap"
         style={{ borderColor: 'var(--ink)', fontSize: 12, padding: '7px 13px', whiteSpace: 'nowrap', flex: 'none' }}
       >

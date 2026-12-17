@@ -25,6 +25,7 @@ import RichTextEditor from '../richtext/RichTextEditor';
 import RichTextView from '../richtext/RichTextView';
 import { ContestSidebar } from '../news/ArticleClient';
 import '../news/news.css';
+import { useReadOnly } from '../../lib/viewAs';
 
 const NEW_CONTEST = '';
 
@@ -58,6 +59,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
   const [contests, setContests] = useState<ContestOption[]>([]);
   const [contestCursor, setContestCursor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { lock } = useReadOnly(); // Task 25
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -251,7 +253,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
       )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16, alignItems: 'center' }}>
-        <button type="button" className="ep-btn-secondary" disabled={busy || !valid} onClick={save} style={btn}>
+        <button type="button" className="ep-btn-secondary" disabled={busy || !valid} {...lock} onClick={save} style={btn}>
           {forApproval ? 'Envoyer pour approbation' : 'Brouillon'}
         </button>
         <Link href={base} className="ep-btn-secondary" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
@@ -261,7 +263,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
           <button
             type="button"
             className={canApprove ? 'ep-btn-success' : 'ep-btn-primary'}
-            disabled={busy || !valid}
+            disabled={busy || !valid} {...lock}
             onClick={() => saveThen((aid) => publishArticle(aid, when && !canApprove ? new Date(when).toISOString() : undefined), when && !canApprove ? 'Publication programmée.' : canApprove ? 'Article approuvé et publié.' : 'Article publié.')}
             style={btn}
           >
@@ -269,14 +271,14 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
           </button>
         )}
         {staff && status === 'published' && (
-          <button type="button" className="ep-btn-dark" disabled={busy} onClick={() => act(() => unpublishArticle(id!), 'Article dépublié.')} style={btn}>
+          <button type="button" className="ep-btn-dark" disabled={busy} {...lock} onClick={() => act(() => unpublishArticle(id!), 'Article dépublié.')} style={btn}>
             Dépublier
           </button>
         )}
         {id && (
           confirmDelete ? (
             <>
-              <button type="button" className="ep-btn-danger" disabled={busy} onClick={() => act(async () => { await deleteArticle(id); router.replace(base); }, 'Article supprimé.')} style={btn}>
+              <button type="button" className="ep-btn-danger" disabled={busy} {...lock} onClick={() => act(async () => { await deleteArticle(id); router.replace(base); }, 'Article supprimé.')} style={btn}>
                 Confirmer la suppression
               </button>
               <button type="button" className="ep-btn-secondary" onClick={() => setConfirmDelete(false)} style={btn}>
@@ -284,7 +286,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
               </button>
             </>
           ) : (
-            <button type="button" className="ep-btn-danger-outline" disabled={busy} onClick={() => setConfirmDelete(true)} style={btn}>
+            <button type="button" className="ep-btn-danger-outline" disabled={busy} {...lock} onClick={() => setConfirmDelete(true)} style={btn}>
               Supprimer
             </button>
           )
@@ -299,7 +301,7 @@ export default function ArticleEditor({ id, mode = 'staff', contestId: initialCo
             <textarea className="ep-input" rows={3} value={reason} maxLength={500} aria-invalid={needReason} onChange={(e) => { setReason(e.target.value); setNeedReason(false); }} />
           </label>
           {needReason && <p role="alert" style={{ color: 'var(--red-text)', fontSize: 13, margin: '6px 0 0' }}>Indiquez le motif du refus.</p>}
-          <button type="button" className="ep-btn-danger-outline" disabled={busy} onClick={() => (reason.trim() ? act(() => rejectArticle(id!, reason), 'Article refusé.') : setNeedReason(true))} style={{ ...btn, marginTop: 10 }}>
+          <button type="button" className="ep-btn-danger-outline" disabled={busy} {...lock} onClick={() => (reason.trim() ? act(() => rejectArticle(id!, reason), 'Article refusé.') : setNeedReason(true))} style={{ ...btn, marginTop: 10 }}>
             Refuser
           </button>
         </div>
