@@ -9,7 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
 import { QueueService } from '../queue.service';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../../payments/payment-provider';
-import { SUBSCRIPTION_CANCEL_JOB } from '../../payments/stop-supports';
+import { CHECKOUT_EXPIRE_JOB, SUBSCRIPTION_CANCEL_JOB, SUPPORT_SELECT, tellSupporters } from '../../payments/stop-supports';
 import { ProjectDeletionService } from '../../projects/project-deletion.service';
 import { deleteSoleProjects } from '../../projects/project-purge';
 import { redistributeShare, snapshotSplit } from '../../payments/ledger';
@@ -27,10 +27,11 @@ interface SubscriptionCancelJob {
   providerRef: string;
 }
 /** …and an open checkout of the erased account, expired (a subscription's names its row: it may get paid meanwhile). */
-export const CHECKOUT_EXPIRE_JOB = 'checkout-expire';
 interface CheckoutExpireJob {
   sessionId: string;
   subscriptionId?: string;
+  /** CS-16 reuses the job for a deleted project's open checkouts: nobody was erased there. */
+  reason?: 'project_deleted';
 }
 const LIVE = ['active', 'past_due'];
 // ponytail: ~4 h of exponential retries, then the dead-letter queue (kept for inspection).
@@ -539,7 +540,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
    * with no access, and its refund job ends it at the provider (ledger.ts, refunds.ts). Such a subscription is
    * already cancelled when this job sees it.
    */
-  private async expireCheckout({ sessionId, subscriptionId }: CheckoutExpireJob): Promise<void> {
+  private async expireCheckout({ sessionId, subscriptionId, reason }: CheckoutExpireJob): Promise<void> {
     try {
       await this.provider.expireCheckout(sessionId);
       return;
@@ -547,16 +548,24 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       if (!(e instanceof ConflictException)) throw e; // the provider is down: retry
     }
     if (!subscriptionId) return;
-    const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { status: true, providerRef: true, supporterId: true } });
+    const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { status: true, providerRef: true, supporterId: true, scopeId: true } });
     if (!sub || !LIVE.includes(sub.status)) {
       if (sub?.status === 'pending') throw new Error(`checkout ${sessionId} paid, subscription ${subscriptionId} not active yet`);
       return;
     }
     if (sub.providerRef) await this.provider.cancelSubscription(sub.providerRef, { atPeriodEnd: false });
+    const deleted = reason === 'project_deleted';
     await this.prisma.subscription.updateMany({
       where: { id: subscriptionId, status: { in: LIVE } },
-      data: { status: 'cancelled', cancelledAt: new Date(), cancelledByErasure: sub.supporterId },
+      data: { status: 'cancelled', cancelledAt: new Date(), ...(deleted ? {} : { cancelledByErasure: sub.supporterId }) },
     });
+    if (!deleted) return;
+    // CS-16: paid just before the delete, activated after it: told like every other support the delete stopped.
+    const [support, work] = await Promise.all([
+      this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: SUPPORT_SELECT }),
+      this.prisma.work.findUnique({ where: { id: sub.scopeId }, select: { title: true } }),
+    ]);
+    if (support && work) await tellSupporters({ queue: this.queues, email: this.email, logger: this.logger }, work.title, [support], 'project-deleted');
   }
 }
 

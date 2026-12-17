@@ -65,6 +65,8 @@ describe('ProjectDeletionService (CS-16)', () => {
       projectCall: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(0) },
       // the work's live supports (none by default)
       subscription: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), count: jest.fn().mockResolvedValue(0) },
+      // its open (pending) donation checkouts (none by default)
+      donation: { findMany: jest.fn().mockResolvedValue([]) },
       groupEvent: { create: jest.fn().mockResolvedValue({}) },
       account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya Tanaka' }) },
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -246,9 +248,12 @@ describe('ProjectDeletionService (CS-16)', () => {
   describe('supports', () => {
     const LEA = { id: 'sub-1', providerRef: 'sub_stripe_1', supporterId: 'fan-1', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } };
     const GONE = { id: 'sub-2', providerRef: null, supporterId: 'fan-2', tier: { priceCents: 300 }, supporter: { email: 'x@deleted', displayName: 'Utilisateur supprimé', deletedAt: new Date() } };
+    /** The live supports query answers `subs`; the open-checkout query (status 'pending') answers `open`. */
+    const liveAre = (subs: unknown[], open: unknown[] = []) =>
+      prisma.subscription.findMany.mockImplementation(async (a: { where: { status: unknown } }) => (a.where.status === 'pending' ? open : subs));
 
     it('queues every provider cancel in one bulk call INSIDE the transaction (all or none), keyed per subscription, and cancels the rows there', async () => {
-      prisma.subscription.findMany.mockResolvedValue([LEA, GONE]);
+      liveAre([LEA, GONE]);
       const order: string[] = [];
       prisma.groupEvent.create.mockImplementation(async (a: { data: { kind: string } }) => (order.push(a.data.kind), {}));
       queue.enqueueBulk.mockImplementation(async () => (order.push('enqueue'), undefined));
@@ -269,7 +274,7 @@ describe('ProjectDeletionService (CS-16)', () => {
     });
 
     it('tells each live supporter once, in-app and by mail, with the collection path copy; an erased one is told nothing', async () => {
-      prisma.subscription.findMany.mockResolvedValue([LEA, GONE]);
+      liveAre([LEA, GONE]);
       await service.remove('acc-lead', 'lames-de-brume', OK);
       const notice = 'La page de soutien de « Lames de brume » a fermé : votre abonnement de 4,50 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
       expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', { recipientId: 'fan-1', type: 'support', refId: 'sub-1', message: notice }, { idempotencyKey: 'project-deleted-notice-sub-1' });
@@ -279,8 +284,23 @@ describe('ProjectDeletionService (CS-16)', () => {
       expect(notice).not.toMatch(/—|·/);
     });
 
+    // Task 30c: the open checkouts are expired with the erasure's job, in the SAME bulk call (all or none).
+    it('expires every open checkout of the work (subscription and gift) in the same bulk call, keyed per checkout', async () => {
+      liveAre([LEA], [{ id: 'sub-p', checkoutRef: 'cs_sub' }]);
+      prisma.donation.findMany.mockResolvedValue([{ id: 'don-p', checkoutRef: 'cs_don' }]);
+      await service.remove('acc-lead', 'lames-de-brume', OK);
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { scope: 'project', scopeId: 'work-1', status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } });
+      expect(prisma.donation.findMany).toHaveBeenCalledWith({ where: { scope: 'project', scopeId: 'work-1', status: 'pending', checkoutRef: { not: null } }, select: { id: true, checkoutRef: true } });
+      expect(queue.enqueueBulk).toHaveBeenCalledTimes(1);
+      expect(queue.enqueueBulk).toHaveBeenCalledWith('account-erasure', [
+        { name: 'subscription-cancel', data: { providerRef: 'sub_stripe_1' }, opts: { idempotencyKey: 'project-deleted-cancel-sub-1', attempts: 10, backoffMs: 30_000 } },
+        { name: 'checkout-expire', data: { sessionId: 'cs_sub', subscriptionId: 'sub-p', reason: 'project_deleted' }, opts: { idempotencyKey: 'project-deleted-expire-sub-p', attempts: 10, backoffMs: 30_000 } },
+        { name: 'checkout-expire', data: { sessionId: 'cs_don' }, opts: { idempotencyKey: 'project-deleted-expire-don-p', attempts: 10, backoffMs: 30_000 } },
+      ]);
+    });
+
     it('a provider cancel that cannot be queued fails the delete: nothing commits, nobody is told', async () => {
-      prisma.subscription.findMany.mockResolvedValue([LEA]);
+      liveAre([LEA]);
       queue.enqueueBulk.mockRejectedValue(new Error('redis down'));
       await expect(service.remove('acc-lead', 'lames-de-brume', OK)).rejects.toThrow('redis down');
       expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
@@ -290,13 +310,13 @@ describe('ProjectDeletionService (CS-16)', () => {
 
     it('a refused delete (readers not acknowledged) queues no cancel', async () => {
       prisma.chapter.findMany.mockResolvedValue(ONLINE);
-      prisma.subscription.findMany.mockResolvedValue([LEA]);
+      liveAre([LEA]);
       await expect(service.remove('acc-lead', 'lames-de-brume', OK)).rejects.toThrow(BadRequestException);
       expect(queue.enqueueBulk).not.toHaveBeenCalled();
     });
 
     it('the group history counts the supports stopped', async () => {
-      prisma.subscription.findMany.mockResolvedValue([LEA, GONE]);
+      liveAre([LEA, GONE]);
       await service.remove('acc-lead', 'lames-de-brume', OK);
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'project_deleted', after: expect.objectContaining({ supportsStopped: 2 }) }) });
     });

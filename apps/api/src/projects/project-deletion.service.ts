@@ -10,7 +10,15 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RedisService } from '../redis/redis.service';
 import { QueueService } from '../queue/queue.service';
 import { EmailService } from '../email/email.service';
-import { LIVE_SUBSCRIPTION, cancelSupportRows, liveSupports, queueSupportCancels, tellSupporters } from '../payments/stop-supports';
+import {
+  LIVE_SUBSCRIPTION,
+  cancelSupportRows,
+  checkoutExpireJob,
+  liveSupports,
+  openCheckouts,
+  supportCancelJobs,
+  tellSupporters,
+} from '../payments/stop-supports';
 import { GROUP_GATE_CREATORS, isGroupLeader } from './members.service';
 import { afterChaptersOffline, takeChaptersOffline } from './chapter-unpublish';
 
@@ -25,6 +33,8 @@ const dates = (deletedAt: Date): DeleteProjectResponse => ({
 const LEADER_ONLY = 'Seuls les responsables du projet peuvent le supprimer.';
 const TITLE_MISMATCH = 'Le titre saisi ne correspond pas au titre du projet.';
 const NOT_ACKNOWLEDGED = 'Confirmez que le lectorat n’aura plus accès aux chapitres en ligne et programmés.';
+/** The idempotency-key prefix of every job and notice a project delete queues for its supporters. */
+const DELETED = 'project-deleted';
 
 /**
  * CS-16 « Supprimer le projet »: soft delete with a grace window, then the hard purge, a maintenance
@@ -88,14 +98,20 @@ export class ProjectDeletionService {
       // The board lists calls without joining the project: close them so a deleted project recruits no one.
       await tx.projectCall.updateMany({ where: { projectId: project.id, status: 'open' }, data: { status: 'closed', closedReason: 'manual' } });
       const supports = await liveSupports(tx, project.workId);
+      const open = await openCheckouts(tx, project.workId);
       await tx.groupEvent.create({
         data: { projectId: project.id, workId: project.workId, actorId: accountId, kind: 'project_deleted', after: { ...dates(now), supportsStopped: supports.length } as never },
       });
       // The supports stop the way a removed collection's do, decided last so nothing above can still refuse: every
       // provider cancel queued in one bulk call (a queue outage rolls the whole delete back, nothing kept), then the
-      // rows, both before the commit. Queued AFTER it instead, an outage would leave the supporters charged with no
-      // safety net: the ledger refunds charges only for a work with no live credit, and a deleted project keeps its own.
-      await queueSupportCancels(this.queue, supports, 'project-deleted');
+      // rows, both before the commit (controller ruling: safer than after it, the collections trade-off). The open
+      // checkouts ride the same call with the erasure's expire job; one that still completes is caught by the ledger
+      // (a deleted project's work is closed: ledger.ts closedAt) or, paid just before, by that job.
+      await this.queue.enqueueBulk('account-erasure', [
+        ...supportCancelJobs(supports, DELETED),
+        ...open.subscriptions.map((c) => checkoutExpireJob(c.id, { sessionId: c.checkoutRef!, subscriptionId: c.id, reason: 'project_deleted' }, DELETED)),
+        ...open.donations.map((c) => checkoutExpireJob(c.id, { sessionId: c.checkoutRef! }, DELETED)),
+      ]);
       await cancelSupportRows(tx, supports);
       return { chapters: live.map((c) => c.id), supports };
     });
@@ -103,7 +119,7 @@ export class ProjectDeletionService {
     const purge = new Date(now.getTime() + graceMs).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
     const gone = offline.chapters.length ? ' Ses chapitres en ligne et programmés sont retirés de la lecture.' : '';
     await this.notifyOthers(project, accountId, (who) => `${who} a supprimé le projet « ${project.title} ».${gone} Il sera supprimé définitivement le ${purge}.`);
-    await tellSupporters({ queue: this.queue, email: this.email, logger: this.logger }, project.work.title, offline.supports, 'project-deleted');
+    await tellSupporters({ queue: this.queue, email: this.email, logger: this.logger }, project.work.title, offline.supports, DELETED);
     // The deletion is committed: a counter or cache failure must not answer an error for it.
     await afterChaptersOffline(this.prisma, this.redis, this.logger, project.workId, offline.chapters).catch((e: Error) =>
       this.logger.error(`CS-16 post-delete sync failed for ${project.id}: ${e.message}`),

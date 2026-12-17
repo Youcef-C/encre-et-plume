@@ -717,6 +717,21 @@ describe('AccountErasureProcessor', () => {
         data: { status: 'cancelled', cancelledAt: expect.any(Date), cancelledByErasure: ACCOUNT_ID },
       });
     });
+
+    // Task 30c: CS-16 reuses this job for a deleted project's open checkouts; nobody was erased there.
+    it('a deleted project checkout PAID meanwhile: cancelled now, NOT marked as an erasure, the supporter told with the support-stop copy', async () => {
+      provider.expireCheckout.mockRejectedValue(new ConflictException('Un paiement est déjà en cours de confirmation pour ce soutien.'));
+      prisma.subscription.findUnique
+        .mockResolvedValueOnce({ status: 'active', providerRef: 'sub_stripe_9', supporterId: 'fan-9', scopeId: 'work-9' })
+        .mockResolvedValueOnce({ id: 'sub-p', providerRef: 'sub_stripe_9', supporterId: 'fan-9', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } });
+      (prisma.work as unknown as Record<string, jest.Mock>).findUnique = jest.fn().mockResolvedValue({ title: 'Lames de brume' });
+      await processor.process({ sessionId: 'cs_sub', subscriptionId: 'sub-p', reason: 'project_deleted' } as never, { name: 'checkout-expire' } as never);
+      expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_9', { atPeriodEnd: false });
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-p', status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: expect.any(Date) } });
+      const notice = 'La page de soutien de « Lames de brume » a fermé : votre abonnement de 4,50 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', { recipientId: 'fan-9', type: 'support', refId: 'sub-p', message: notice }, { idempotencyKey: 'project-deleted-notice-sub-p' });
+      expect(email.send).toHaveBeenCalledWith('support_page_closed', 'lea@example.test', { displayName: 'Léa', notice }, { idempotencyKey: 'project-deleted-notice-mail-sub-p' });
+    });
   });
 
   // ── RGPD follow-up part 2 (2026-12-14) ─────────────────────────────────────

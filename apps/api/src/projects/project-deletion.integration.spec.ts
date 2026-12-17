@@ -16,6 +16,8 @@ process.env['DATABASE_URL'] = (
 import { ProjectDeletionService } from './project-deletion.service';
 import { AccountErasureProcessor } from '../queue/processors/account-erasure.processor';
 import { stripeProvider } from '../payments/payment-provider';
+import { applyPaymentEvent } from '../payments/ledger';
+import { executeRefund } from '../payments/refunds';
 import { dbUnreachable } from '../prisma/db-gate';
 
 const prisma = new PrismaClient();
@@ -61,7 +63,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (dbAvailable && works.length) {
+    await prisma.refund.deleteMany({ where: { payment: { scopeId: { in: works } } } });
     await prisma.payment.deleteMany({ where: { scopeId: { in: works } } });
+    await prisma.donation.deleteMany({ where: { scopeId: { in: works } } });
     await prisma.earning.deleteMany({ where: { scopeId: { in: works } } });
     await prisma.subscription.deleteMany({ where: { scopeId: { in: works } } });
     await prisma.supportTier.deleteMany({ where: { scopeId: { in: works } } });
@@ -225,4 +229,78 @@ it('stops the live supports: one provider cancel queued per live one, run twice 
   const told = queue.enqueue.mock.calls.filter(([q]) => q === 'notifications-fanout').map(([, , d]) => (d as { recipientId: string }).recipientId);
   expect(told.sort()).toEqual(live.map((s) => s.supporterId).sort());
   expect(email.send).toHaveBeenCalledTimes(2);
+});
+
+// Task 30c (controller, 2026-12-17): open checkouts are expired with the delete, and a checkout that still completes
+// afterwards leaves no live charge.
+it('expires the open checkouts of the deleted work; a charge landing after the delete starts no subscription and stops it at the provider', async () => {
+  if (!dbAvailable) return;
+  queue.enqueueBulk.mockClear();
+  queue.enqueue.mockClear();
+  email.send.mockClear();
+  const lead = await account('lead5');
+  const member = await account('member5');
+  const fan = await account('fan5');
+  const racer = await account('racer5');
+  const giver = await account('giver5');
+  const { work, project } = await group('checkout', lead, member, new Date(Date.now() - 48 * HOUR));
+  await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: work.id, version: 1, shares: [{ accountId: lead, pct: 60 }, { accountId: member, pct: 40 }], createdAt: new Date(Date.now() - 72 * HOUR) } });
+  const tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: work.id, name: 'Lecture', priceCents: 450 } });
+  const open = await prisma.subscription.create({ data: { supporterId: fan, scope: 'project', scopeId: work.id, tierId: tier.id, status: 'pending', checkoutRef: `cs_cs16_${tag}_a` } });
+  const race = await prisma.subscription.create({ data: { supporterId: racer, scope: 'project', scopeId: work.id, tierId: tier.id, status: 'pending', checkoutRef: `cs_cs16_${tag}_b` } });
+  const gift = await prisma.donation.create({ data: { donorId: giver, scope: 'project', scopeId: work.id, amountCents: 500, status: 'pending', checkoutRef: `cs_cs16_${tag}_c` } });
+
+  await service.remove(lead, project.slug!, { title: project.title });
+
+  // Every open checkout gets the erasure's expire job, in the same bulk call as the cancels, keyed per checkout.
+  const jobs = queue.enqueueBulk.mock.calls[0][1] as { name: string; data: Record<string, unknown>; opts: { idempotencyKey: string } }[];
+  const expire = jobs.filter((j) => j.name === 'checkout-expire');
+  expect(expire.map((j) => [j.data, j.opts.idempotencyKey]).sort((a, b) => String(a[1]).localeCompare(String(b[1])))).toEqual(
+    [
+      [{ sessionId: open.checkoutRef, subscriptionId: open.id, reason: 'project_deleted' }, `project-deleted-expire-${open.id}`],
+      [{ sessionId: race.checkoutRef, subscriptionId: race.id, reason: 'project_deleted' }, `project-deleted-expire-${race.id}`],
+      [{ sessionId: gift.checkoutRef }, `project-deleted-expire-${gift.id}`],
+    ].sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
+  );
+
+  // A checkout that still completes AFTER the delete: its first charge starts no subscription (no access), it is
+  // refunded in full, and the refund job stops it at the provider.
+  const paidAfter = {
+    id: `evt_cs16_${tag}`,
+    object: 'event',
+    type: 'invoice.paid',
+    created: Math.floor(Date.now() / 1000) + 5,
+    data: {
+      object: {
+        id: `in_cs16_${tag}_after`,
+        amount_paid: 450,
+        currency: 'eur',
+        parent: { subscription_details: { subscription: `sub_cs16_${tag}_after`, metadata: { subscriptionId: open.id, tierId: tier.id } } },
+        lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 2_592_000 } }] },
+      },
+    },
+  };
+  const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, paidAfter as never));
+  expect(notices.map((n) => n.kind)).toEqual(['closed_refund']);
+  const after = await prisma.subscription.findUnique({ where: { id: open.id } });
+  expect(after!.status).toBe('cancelled');
+  expect(after!.currentPeriodEnd!.getTime()).toBeLessThanOrEqual(Date.now());
+  const refund = await prisma.refund.findFirst({ where: { payment: { refId: open.id } } });
+  expect(refund).toMatchObject({ reason: 'closed', status: 'pending' });
+  const provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined), refund: jest.fn().mockResolvedValue({ status: 'pending', ref: `re_cs16_${tag}` }) };
+  const lock = { setNx: jest.fn().mockResolvedValue(true), delIfEquals: jest.fn().mockResolvedValue(undefined) };
+  await executeRefund({ prisma: prisma as never, provider, redis: lock }, refund!.id);
+  expect(provider.cancelSubscription).toHaveBeenCalledWith(`sub_cs16_${tag}_after`, { atPeriodEnd: false });
+
+  // The race: a checkout PAID just before the delete, activated after it: the expire job finds it paid, stops it at
+  // the provider now and tells the supporter with the same copy (no erasure marker: nobody was erased).
+  await prisma.subscription.update({ where: { id: race.id }, data: { status: 'active', providerRef: `sub_cs16_${tag}_race`, startedAt: new Date(), currentPeriodEnd: new Date(Date.now() + 30 * 24 * HOUR), checkoutRef: null } });
+  const raced = expire.find((j) => j.data['subscriptionId'] === race.id)!;
+  const paidStripe = { checkout: { sessions: { retrieve: jest.fn().mockResolvedValue({ status: 'complete' }), expire: jest.fn() } }, subscriptions: { retrieve: jest.fn().mockResolvedValue({ status: 'active' }), cancel: jest.fn().mockResolvedValue({}) } };
+  const worker = new AccountErasureProcessor(prisma as never, {} as never, {} as never, queue as never, stripeProvider(paidStripe as never, 'whsec_test'), email as never);
+  await worker.process(raced.data as never, { name: raced.name } as never);
+  expect(paidStripe.subscriptions.cancel).toHaveBeenCalledWith(`sub_cs16_${tag}_race`);
+  expect(await prisma.subscription.findUnique({ where: { id: race.id } })).toMatchObject({ status: 'cancelled', cancelledByErasure: null });
+  expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', expect.objectContaining({ recipientId: racer, refId: race.id }), { idempotencyKey: `project-deleted-notice-${race.id}` });
+  expect(email.send).toHaveBeenCalledWith('support_page_closed', expect.any(String), expect.anything(), { idempotencyKey: `project-deleted-notice-mail-${race.id}` });
 });

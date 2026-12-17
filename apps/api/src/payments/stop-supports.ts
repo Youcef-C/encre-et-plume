@@ -7,8 +7,12 @@ import type { EmailService } from '../email/email.service';
 export const LIVE_SUBSCRIPTION = ['active', 'past_due'];
 /** The provider cancel, run by the account-erasure queue: now, not at the period end (account-erasure.processor.ts). */
 export const SUBSCRIPTION_CANCEL_JOB = 'subscription-cancel';
+/** An open checkout expired at the provider, by the same queue (account-erasure.processor.ts expireCheckout). */
+export const CHECKOUT_EXPIRE_JOB = 'checkout-expire';
+// ponytail: ~4 h of exponential retries, then the dead-letter queue (kept for inspection).
+const RETRY = { attempts: 10, backoffMs: 30_000 };
 
-const SUPPORT_SELECT = {
+export const SUPPORT_SELECT = {
   id: true,
   providerRef: true,
   supporterId: true,
@@ -25,6 +29,7 @@ export type LiveSupport = {
 };
 
 type SubscriptionDb = Pick<Prisma.TransactionClient, 'subscription'>;
+type BulkJob = { name: string; data: unknown; opts: { idempotencyKey: string; attempts: number; backoffMs: number } };
 
 /**
  * MR-7 carry: a work whose support page closes (a removed collection, CS-16 a deleted project) stops its supporters'
@@ -41,13 +46,26 @@ export function liveSupports(db: SubscriptionDb, workId: string): Promise<LiveSu
   return db.subscription.findMany({ where: { scope: 'project', scopeId: workId, status: { in: LIVE_SUBSCRIPTION } }, select: SUPPORT_SELECT });
 }
 
+export function supportCancelJobs(subs: LiveSupport[], key: string): BulkJob[] {
+  return subs
+    .filter((sub) => sub.providerRef)
+    .map((sub) => ({ name: SUBSCRIPTION_CANCEL_JOB, data: { providerRef: sub.providerRef }, opts: { idempotencyKey: `${key}-cancel-${sub.id}`, ...RETRY } }));
+}
+
 export function queueSupportCancels(queue: Pick<QueueService, 'enqueueBulk'>, subs: LiveSupport[], key: string): Promise<void> {
-  return queue.enqueueBulk(
-    'account-erasure',
-    subs
-      .filter((sub) => sub.providerRef)
-      .map((sub) => ({ name: SUBSCRIPTION_CANCEL_JOB, data: { providerRef: sub.providerRef }, opts: { idempotencyKey: `${key}-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 } })),
-  );
+  return queue.enqueueBulk('account-erasure', supportCancelJobs(subs, key));
+}
+
+/** The work's open checkouts (a subscription or a gift not paid yet), for the erasure's expire job. */
+export async function openCheckouts(db: Pick<Prisma.TransactionClient, 'subscription' | 'donation'>, workId: string) {
+  const where = { scope: 'project', scopeId: workId, status: 'pending', checkoutRef: { not: null } };
+  const select = { id: true, checkoutRef: true } as const;
+  return { subscriptions: await db.subscription.findMany({ where, select }), donations: await db.donation.findMany({ where, select }) };
+}
+
+/** The erasure's expire job for one checkout, keyed by its row (`<key>-expire-<id>`) so a retry never doubles it. */
+export function checkoutExpireJob(rowId: string, data: { sessionId: string; subscriptionId?: string; reason?: 'project_deleted' }, key: string): BulkJob {
+  return { name: CHECKOUT_EXPIRE_JOB, data, opts: { idempotencyKey: `${key}-expire-${rowId}`, ...RETRY } };
 }
 
 /** Not awaited here: a batch `$transaction([...])` takes it as is, an interactive one awaits it. */
