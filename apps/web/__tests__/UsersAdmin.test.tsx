@@ -68,7 +68,7 @@ describe('AdminNav', () => {
 
   it('maintainer only sees the moderation sections', async () => {
     navAs('maintainer');
-    await screen.findAllByText('à traiter');
+    await screen.findAllByRole('img', { name: /à traiter/ }); // the panel counts are CountBadges
     expect(screen.getByRole('link', { name: /Signalements/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: "Files d'attente" })).not.toBeInTheDocument();

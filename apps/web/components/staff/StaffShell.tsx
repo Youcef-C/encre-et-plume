@@ -9,6 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { getAdminContestCounts, getAdminEditorAccountCounts, getAdminReportCounts } from '../../lib/api';
 import { REPORTS_CHANGED } from '../admin/reportsEvents';
 import { EDITOR_ACCOUNTS_CHANGED } from '../admin/editorAccountsEvents';
+import CountBadge from '../CountBadge';
 import './staff-shell.css';
 
 export interface StaffSection {
@@ -25,7 +26,6 @@ export interface StaffLink {
   label: string;
 }
 
-const srOnly = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' } as const;
 const matches = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
 /** A count from `load`, re-read on each navigation and on `event`; a failed fetch just hides the badge. */
@@ -68,12 +68,8 @@ export function StaffNav({ label, sections, extraLinks = [] }: { label: string; 
           return (
             <Link key={s.href} href={s.queueHref ?? s.href} aria-current={s === current ? 'page' : undefined} className="adm-nav-link">
               <span>{s.label}</span>
-              {n ? (
-                <span style={{ fontSize: 11 }}>
-                  <b>{n}</b>
-                  <span style={srOnly}>{' à traiter'}</span>
-                </span>
-              ) : null}
+              {/* Owner 2026-12-17: the app's red square badge, as in the account menu. */}
+              <CountBadge count={n ?? 0} label={`${n} à traiter`} />
             </Link>
           );
         })}

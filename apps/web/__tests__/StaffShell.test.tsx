@@ -113,6 +113,10 @@ describe('StaffShell', () => {
       </StaffShell>,
     );
     const link = await screen.findByRole('link', { name: 'Signalements 3 à traiter' });
+    // Owner 2026-12-17: the panel's counts use the app's red square badge (CountBadge), like the account menu.
+    const badge = within(link).getByRole('img', { name: '3 à traiter' });
+    expect(badge).toHaveTextContent(/^3$/);
+    expect(badge).toHaveStyle({ background: 'var(--accent)', color: '#fff', borderRadius: '4px' });
     expect(link).toHaveAttribute('href', '/admin/signalements?status=a_traiter');
   });
 });
