@@ -49,7 +49,10 @@ test('the editor replaces a slot from a search and the vitrine shows the saved s
   await dialog.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(dialog).toHaveCount(0);
   expect(puts).toEqual([{ workIds: ['quai-nord', 'fil-de-sel'] }]);
-  await expect(page.getByRole('link', { name: 'Le Fil de sel' })).toBeVisible();
+  // The title also shows in « À repérer » (its title and « Lire » links): the saved set is read in the vitrine card.
+  const vitrine = page.getByRole('complementary').filter({ hasText: 'Votre vitrine' });
+  await expect(vitrine.getByRole('link', { name: 'Le Fil de sel' })).toBeVisible();
+  await expect(vitrine.getByRole('link', { name: 'Quai nord' })).toBeVisible();
 });
 
 test('the vitrine dialog fits a phone screen', async ({ page }) => {

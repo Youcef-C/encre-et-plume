@@ -103,6 +103,6 @@ test.describe('PUB-1 Dépublier — signed in (e2e-cs12-owner)', () => {
     // The online chapter 1 says why instead of offering the delete.
     await page.getByRole('button', { name: 'Options du chapitre 1' }).click();
     await page.getByRole('menuitem', { name: 'Supprimer le chapitre' }).click();
-    await expect(page.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' })).toContainText('dépubliez-le d’abord depuis Publier');
+    await expect(page.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' })).toContainText('Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet.');
   });
 });

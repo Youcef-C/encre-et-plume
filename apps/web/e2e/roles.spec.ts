@@ -399,18 +399,22 @@ test('Task 22: an admin opens the publisher space and the moderation desk', asyn
   await expect(page.getByRole('heading', { level: 1, name: 'Modération' })).toBeVisible();
 });
 
-test('FE-AC2: an admin opens /admin and lands on the first section', async ({ page }) => {
+// Ruling (final review): /admin is the console home (« Accueil », the queues waiting for staff), no longer a redirect
+// to /admin/signalements.
+test('FE-AC2: an admin opens /admin on the console home', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Real Admin', false, 'admin');
   await page.goto('/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Administration' })).toBeVisible();
-  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Accueil' })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
 });
 
-test('AD-2: a maintainer lands on Signalements and has no Utilisateurs tab', async ({ page }) => {
+test('AD-2: a maintainer opens /admin on the moderation home and has no Utilisateurs tab', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Real Maintainer', false, 'maintainer');
   await page.goto('/admin');
-  await expect(page).toHaveURL(/\/admin\/signalements$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Modération' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Accueil' })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);
 });
